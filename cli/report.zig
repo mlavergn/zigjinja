@@ -188,21 +188,19 @@ test "an unknown filter surfaces as an error rather than partial output" {
     );
 }
 
-test "a malformed tag truncates the render instead of failing" {
+test "a malformed tag is reported rather than silently truncating the render" {
     var vars: mod.Vars = .init(std.testing.allocator);
     defer vars.deinit();
 
-    // Documents engine behaviour rather than endorsing it. The parser reports no
-    // syntax error for a malformed tag, so text before the bad tag renders and
-    // everything after it is silently dropped. A newline anywhere inside a
-    // `{% %}` tag does the same thing.
-    //
-    // The web demo therefore cannot rely on an error to tell a visitor their
-    // template is wrong: truncated output is the only signal there is.
-    var outcome = try Report.render(std.testing.allocator, "before{% for %}after", vars, "malformed", .strict);
-    defer outcome.deinit(std.testing.allocator);
-
-    try std.testing.expectEqualStrings("before", outcome.output);
+    // This used to render "before" and drop everything after the bad tag: the
+    // parser recovered from the syntax error and never reported it, so a typo
+    // produced a shorter document and a successful exit. The error now reaches
+    // the caller, which is what lets the playground tell a visitor their
+    // template is wrong instead of showing them a quietly truncated render.
+    try std.testing.expectError(
+        error.SyntaxError,
+        Report.render(std.testing.allocator, "before{% for %}after", vars, "malformed", .strict),
+    );
 }
 
 test "every undefined-behavior name maps, and nothing else does" {

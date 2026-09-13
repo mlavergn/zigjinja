@@ -541,10 +541,14 @@ pub const Lexer = struct {
             return self.tokenizeOperator(kind, self.source[self.cursor .. self.cursor + 1], start_line, start_column);
         }
         if (byte == '\n') {
+            // Inside a tag a newline is whitespace, not content. Emitted as DATA
+            // it terminated the tag's token run, so `{% if a ==\n b %}` silently
+            // truncated the template from that point — Jinja2 accepts newlines
+            // anywhere inside `{% %}` and `{{ }}`.
             self.cursor += 1;
             self.lineno += 1;
             self.column = 1;
-            return Token.init(.DATA, "\n", start_line, start_column, self.filename);
+            return Token.init(.WHITESPACE, "\n", start_line, start_column, self.filename);
         }
         if (byte == '\'' or byte == '"') return try self.tokenizeString(start_line, start_column);
         if (std.ascii.isWhitespace(byte)) return self.tokenizeWhitespace(start_line, start_column);

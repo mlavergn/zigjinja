@@ -4,6 +4,22 @@ All notable changes to Zig Jinja are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-09-13
+
+Three engine fixes, each with a regression test. No API changes.
+
+### Fixed
+
+- **A filter returning its input unchanged was a use-after-free.** The bytecode VM frees a filter's input and then the result it pushed, so a pass-through arm handed back memory about to be freed twice — `{{ x | list }}` segfaulted and `{{ x | list | length }}` panicked with a garbage length. All 15 pass-through returns in `src/filters.zig` now copy; `abs`, `sum`, and `random` take the allocator they previously discarded.
+- **A newline inside a `{% %}` or `{{ }}` tag silently truncated the template.** It lexed as `DATA`, which ended the tag's token run: text before the tag rendered, everything after it was dropped, and the parse still succeeded. Newlines inside a tag are now whitespace, as Jinja2 allows, so multi-line conditions and multi-line list literals work.
+- **A syntax error is now reported instead of silently swallowed.** The parser recovers past a bad tag so it can scan the whole template, but the first error is re-raised when parsing finishes rather than discarded — a malformed tag previously produced a *successful* parse of whatever preceded it.
+- **An unknown tag inside a loop body consumed the token after it**, swallowing the loop's content and running the body parse to EOF. `parseBodyUntil` now advances only when the statement parse consumed nothing.
+
+### Compatibility
+
+- An **unknown tag stays skipped** rather than raising, and its body still renders. Jinja2 raises here; llama.cpp's minja does not, and real model chat templates carry tags this engine does not implement — `{% generation %}`, HuggingFace's assistant-token masking marker, is the common one. Failing a whole template over an annotation would make the engine unusable for the GGUF templates it exists to render. A stray end tag stays tolerated for the same reason.
+- All 18 chat-template fixtures in `test/integration/templates/` render byte-identically to 2.0.0.
+
 ## [2.0.0] - 2026-09-13
 
 Renamed from Vibe Jinja, with breaking changes to the module name, several
@@ -30,12 +46,6 @@ public functions, and the handling of malformed templates.
 - The AOT compiler emits 0.16 code: generated templates now build their output with `std.Io.Writer.Allocating` instead of the removed `std.ArrayList(u8).writer()`.
 - Benchmarks time over `std.Io.Clock.awake`: `time.Timer` replaces the removed `std.time.Timer` for the roots that used it, and `aot_bench`'s own timer keeps its API. Measured resolution is unchanged at ~41.67ns on Apple Silicon.
 - `root.zig` now references every re-exported module from a test, so `zig build test` actually compiles `src/`. This raised the suite from 620 to 664 tests.
-
-### Fixed
-
-- **A filter returning its input unchanged was a use-after-free.** The bytecode VM frees a filter's input and then the result it pushed, so a pass-through arm handed back memory about to be freed twice — `{{ x | list }}` segfaulted and `{{ x | list | length }}` panicked with a garbage length. All 15 pass-through returns across `src/filters.zig` now copy; `abs`, `sum`, and `random` take the allocator they previously discarded.
-- **A newline inside a `{% %}` or `{{ }}` tag silently truncated the template.** It lexed as `DATA`, which ended the tag's token run: text before the tag rendered, everything after it was dropped, and the parse still succeeded. Newlines inside a tag are now whitespace, as Jinja2 has always allowed, so multi-line conditions and multi-line list literals work.
-- **Syntax errors are now reported instead of silently swallowed.** The parser recovers past a bad tag so it can scan the whole template, but the first error is re-raised when parsing finishes rather than discarded — a malformed tag produced a *successful* parse of whatever preceded it. An unknown tag is a syntax error too, matching Jinja2. A stray end tag (`{% endif %}` with no `{% if %}`) stays tolerated: real Hugging Face templates ship them and `test/unit/chat_template_regressions.zig` pins that behaviour.
 
 ## [1.3.1] - 2026-07-25
 

@@ -281,7 +281,7 @@ pub inline fn getBuiltinFilter(name: []const u8) ?FilterFn {
 /// Built-in filters
 pub const BuiltinFilters = struct {
     /// Return the absolute value of a number
-    pub fn abs(_: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+    pub fn abs(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
         _ = ctx;
@@ -305,7 +305,7 @@ pub const BuiltinFilters = struct {
         const num = val.toInteger() orelse {
             const float_val = val.toFloat() orelse {
                 // If not a number, return as-is
-                return val;
+                return try val.deepCopy(allocator);
             };
             const abs_val = if (float_val < 0) -float_val else float_val;
             return Value{ .float = abs_val };
@@ -463,7 +463,7 @@ pub const BuiltinFilters = struct {
         _ = env;
 
         if (args.len < 2) {
-            return val;
+            return try val.deepCopy(allocator);
         }
 
         const str = try val.toString(allocator);
@@ -670,7 +670,7 @@ pub const BuiltinFilters = struct {
         _ = env;
 
         if (args.len == 0) {
-            return val;
+            return try val.deepCopy(allocator);
         }
 
         const attr_name_val = try args[0].toString(allocator);
@@ -1297,11 +1297,14 @@ pub const BuiltinFilters = struct {
         _ = env;
 
         return switch (val) {
-            .list => val, // Already a list
+            // Already a list. Copied rather than passed through: the caller frees the
+            // input after the filter returns, so handing the same payload back is a
+            // use-after-free.
+            .list => try val.deepCopy(allocator),
             .string => |s| {
                 const result_list = try createList(allocator, s.len);
                 for (s) |c| {
-                    // fallow-zig-ignore-next-line zig-alloc-inside-token-loop: list filter returns owned one-byte strings; Value has no borrowed-string variant.
+                    // List filter returns owned one-byte strings; Value has no borrowed-string variant.
                     var char_str = try allocator.alloc(u8, 1);
                     char_str[0] = c;
                     result_list.items.appendAssumeCapacity(Value{ .string = char_str });
@@ -1373,7 +1376,7 @@ pub const BuiltinFilters = struct {
 
                 return Value{ .list = result_list };
             },
-            else => val,
+            else => try val.deepCopy(allocator),
         };
     }
 
@@ -1396,7 +1399,7 @@ pub const BuiltinFilters = struct {
 
                 return Value{ .list = result_list };
             },
-            else => val,
+            else => try val.deepCopy(allocator),
         };
     }
 
@@ -1419,7 +1422,7 @@ pub const BuiltinFilters = struct {
 
                 return Value{ .list = result_list };
             },
-            else => val,
+            else => try val.deepCopy(allocator),
         };
     }
 
@@ -1442,7 +1445,7 @@ pub const BuiltinFilters = struct {
 
                 return Value{ .list = result_list };
             },
-            else => val,
+            else => try val.deepCopy(allocator),
         };
     }
 
@@ -1489,7 +1492,7 @@ pub const BuiltinFilters = struct {
                 var i: usize = 0;
                 while (i < s.len) {
                     const end = @min(i + slice_size, s.len);
-                    // fallow-zig-ignore-next-line zig-alloc-inside-token-loop: slice filter returns owned string slices; borrowing source storage would outlive the input Value.
+                    // Slice filter returns owned string slices; borrowing source storage would outlive the input Value.
                     const slice_str = try allocator.dupe(u8, s[i..end]);
                     result_list.items.appendAssumeCapacity(Value{ .string = slice_str });
                     i += slice_size;
@@ -1556,7 +1559,7 @@ pub const BuiltinFilters = struct {
             attribute = arg.string;
         };
 
-        if (val != .list) return val;
+        if (val != .list) return try val.deepCopy(allocator);
 
         const Entry = struct {
             value: Value,
@@ -1599,7 +1602,7 @@ pub const BuiltinFilters = struct {
     }
 
     /// Sum values
-    pub fn sum(_: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+    pub fn sum(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
         _ = ctx;
@@ -1612,7 +1615,7 @@ pub const BuiltinFilters = struct {
                 var has_float = false;
 
                 for (l.items.items) |item| {
-                    // fallow-zig-ignore-next-line jinja-filter-arg-loop-bound: sum converts list ITEMS to integers for totalling; no template argument reaches a loop bound
+                    // Sum converts list ITEMS to integers for totalling; no template argument reaches a loop bound.
                     if (item.toInteger()) |int_val| {
                         if (has_float) {
                             total_float += @as(f64, @floatFromInt(int_val));
@@ -1634,7 +1637,7 @@ pub const BuiltinFilters = struct {
                     return Value{ .integer = total_int };
                 }
             },
-            else => val,
+            else => try val.deepCopy(allocator),
         };
     }
 
@@ -1670,7 +1673,7 @@ pub const BuiltinFilters = struct {
 
                 return Value{ .list = result_list };
             },
-            else => val,
+            else => try val.deepCopy(allocator),
         };
     }
 
@@ -1778,7 +1781,7 @@ pub const BuiltinFilters = struct {
         _ = ctx;
         _ = env;
 
-        if (val != .dict) return val;
+        if (val != .dict) return try val.deepCopy(allocator);
         const case_sensitive = args.len > 0 and try args[0].toBoolean();
         const by = if (args.len > 1 and args[1] == .string) args[1].string else "key";
         if (!std.mem.eql(u8, by, "key") and !std.mem.eql(u8, by, "value")) {
@@ -1825,10 +1828,10 @@ pub const BuiltinFilters = struct {
         try result.items.ensureTotalCapacity(allocator, entries.items.len);
 
         for (entries.items) |entry| {
-            // fallow-zig-ignore-next-line zig-alloc-inside-token-loop: dictsort's public result owns one key/value dictionary per source entry.
+            // Dictsort's public result owns one key/value dictionary per source entry.
             const pair = try createDict(allocator, 2);
             errdefer pair.deinit(allocator);
-            // fallow-zig-ignore-next-line zig-alloc-inside-token-loop: each returned pair must own its key and value independently of the source mapping.
+            // Each returned pair must own its key and value independently of the source mapping.
             try pair.set("key", .{ .string = try allocator.dupe(u8, entry.key) });
             try pair.set("value", try entry.value.deepCopy(allocator));
             result.items.appendAssumeCapacity(.{ .dict = pair });
@@ -1849,10 +1852,10 @@ pub const BuiltinFilters = struct {
 
                 var iter = d.map.iterator();
                 while (iter.next()) |entry| {
-                    // fallow-zig-ignore-next-line zig-alloc-inside-token-loop: items returns owned key/value pair lists; nested list values must own their containers.
+                    // Items returns owned key/value pair lists; nested list values must own their containers.
                     const entry_list = try createList(allocator, 2);
                     errdefer entry_list.deinit(allocator);
-                    // fallow-zig-ignore-next-line zig-alloc-inside-token-loop: items result owns the copied key string in each returned pair.
+                    // Items result owns the copied key string in each returned pair.
                     entry_list.items.appendAssumeCapacity(Value{ .string = try allocator.dupe(u8, entry.key_ptr.*) });
                     entry_list.items.appendAssumeCapacity(try entry.value_ptr.*.deepCopy(allocator));
                     result_list.items.appendAssumeCapacity(Value{ .list = entry_list });
@@ -1964,7 +1967,7 @@ pub const BuiltinFilters = struct {
 
                 return Value{ .list = result_list };
             },
-            else => val,
+            else => try val.deepCopy(allocator),
         };
     }
 
@@ -1981,7 +1984,7 @@ pub const BuiltinFilters = struct {
     }
 
     /// Random item
-    pub fn random(_: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+    pub fn random(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
         _ = ctx;
@@ -1996,7 +1999,7 @@ pub const BuiltinFilters = struct {
                 const index: usize = @intCast(@mod(time.timestamp(), @as(i64, @intCast(l.items.items.len))));
                 return l.items.items[index];
             },
-            else => val,
+            else => try val.deepCopy(allocator),
         };
     }
 
@@ -2009,7 +2012,7 @@ pub const BuiltinFilters = struct {
 
         // If already escaped, return as-is
         if (val.isEscaped()) {
-            return val;
+            return try val.deepCopy(allocator);
         }
 
         // Convert to string and mark as safe

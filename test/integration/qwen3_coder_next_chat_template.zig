@@ -84,8 +84,12 @@ test "filtered loop retains nested conditional expressions in its iterable" {
 }
 
 test "malformed filtered loop recovery releases partial expressions" {
+    // `for ... if` with no condition is malformed, and is now reported as such
+    // rather than recovered from and left to fail later as UndefinedError. The
+    // test's subject is unchanged: recovery must release the partial expressions
+    // it built, which `testing.allocator` is what checks.
     try testing.expectError(
-        error.UndefinedError,
+        error.SyntaxError,
         renderTemplate(
             "{% for key in payload if %}{{ key }}{% endfor %}",
             "{\"payload\":{\"extra\":\"value\"}}",

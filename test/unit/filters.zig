@@ -1603,3 +1603,48 @@ test "filter truncate clamps negative length instead of crashing" {
     try testing.expect(result == .string);
     try testing.expectEqualStrings("...", result.string);
 }
+
+test "a filter never hands back its own input, which the caller frees" {
+    // The bytecode VM frees the filter's input (`defer val.deinit()`) and then
+    // frees the result it pushed. A filter returning `val` unchanged therefore
+    // hands back a payload that is about to be freed twice — `{{ x | list }}`
+    // segfaulted and `{{ x | list | length }}` panicked with a garbage length.
+    //
+    // `deepCopy` at every pass-through arm is the fix; this asserts the copy is
+    // genuinely independent by freeing the input first and then reading the
+    // result, which is exactly the order the VM uses.
+    const allocator = std.testing.allocator;
+
+    const source = try allocator.create(value.List);
+    source.* = value.List.init(allocator);
+    try source.append(.{ .string = try allocator.dupe(u8, "alpha") });
+    try source.append(.{ .string = try allocator.dupe(u8, "beta") });
+    var input = value.Value{ .list = source };
+
+    var result = try callFilter(filters.BuiltinFilters.list, allocator, input, &[_]value.Value{});
+    defer result.deinit(allocator);
+
+    // Free the input before touching the result, as the VM does.
+    input.deinit(allocator);
+
+    try std.testing.expect(result == .list);
+    try std.testing.expectEqual(@as(usize, 2), result.list.items.items.len);
+    try std.testing.expectEqualStrings("alpha", result.list.items.items[0].string);
+    try std.testing.expectEqualStrings("beta", result.list.items.items[1].string);
+}
+
+test "a pass-through filter arm copies a string input" {
+    // `sort` on a non-list, `dictsort` on a non-dict, `random` on a non-list and
+    // friends all take a pass-through arm. Each must copy for the same reason.
+    const allocator = std.testing.allocator;
+
+    var input = value.Value{ .string = try allocator.dupe(u8, "not a list") };
+
+    var result = try callFilter(filters.BuiltinFilters.sort, allocator, input, &[_]value.Value{});
+    defer result.deinit(allocator);
+
+    input.deinit(allocator);
+
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("not a list", result.string);
+}

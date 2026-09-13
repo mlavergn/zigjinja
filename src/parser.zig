@@ -39,6 +39,14 @@ pub const Parser = struct {
     /// A for-loop iterable suppresses a conditional expression only at its
     /// outer parse depth; parenthesized and collection expressions retain it.
     conditional_expression_suppression_depth: ?usize = null,
+    /// First syntax error seen while parsing, if any.
+    ///
+    /// Recovery continues past an error so the whole template is scanned rather
+    /// than abandoned at the first bad tag, but the error is not forgotten: it
+    /// is re-raised when parsing finishes. Without this a malformed tag produced
+    /// a *successful* parse of whatever came before it, so `{% for %}after`
+    /// rendered the text before the tag and silently dropped the rest.
+    first_syntax_error: ?exceptions.TemplateError = null,
 
     const Self = @This();
 
@@ -76,6 +84,7 @@ pub const Parser = struct {
                 // On error, try to recover by skipping to next statement boundary
                 switch (err) {
                     exceptions.TemplateError.SyntaxError => {
+                        if (self.first_syntax_error == null) self.first_syntax_error = exceptions.TemplateError.SyntaxError;
                         self.recoverToNextStatement();
                     },
                     else => return err,
@@ -99,6 +108,16 @@ pub const Parser = struct {
             if (!self.stream.hasNext()) {
                 break;
             }
+        }
+
+        // A recovered-from error is still an error. Reporting it here rather than
+        // at the point of failure is what lets recovery scan the whole template
+        // first; what it must not do is hand back a template that silently omits
+        // everything after a bad tag.
+        if (self.first_syntax_error) |err| {
+            template.deinit(self.allocator);
+            self.allocator.destroy(template);
+            return err;
         }
 
         return template;
@@ -298,15 +317,31 @@ pub const Parser = struct {
                         }
                     }
 
-                    // Unknown block statement — skip the whole {% ... %} block so
-                    // the caller's parse loop makes forward progress
+                    // Unknown block statement — skip the whole `{% ... %}` so the
+                    // caller's parse loop makes forward progress.
+                    //
+                    // **Skipped, not reported, and that is deliberate.** Jinja2
+                    // raises on an unknown tag, but this engine's job is to
+                    // render the chat templates that ship with real models, and
+                    // those carry tags it does not implement — `{% generation %}`,
+                    // which HuggingFace uses for assistant-token masking, is the
+                    // common one. llama.cpp's minja skips them and renders the
+                    // body; raising instead would fail the whole template over a
+                    // tag that only annotates it.
+                    //
+                    // A malformed *known* tag is still a syntax error: that path
+                    // runs through `parse`, which re-raises what recovery caught.
                     self.skipToBlockEnd();
                     return null;
                 }
             }
 
-            // Orphaned or unrecognized block tag (e.g. a stray {% endif %} left
-            // behind by error recovery) — skip it rather than spinning on it
+            // Orphaned end tag (a stray `{% endif %}`, or one left behind by
+            // error recovery). Skipped rather than reported, deliberately: real
+            // Hugging Face chat templates ship these, and
+            // `test/unit/chat_template_regressions.zig` pins the behaviour.
+            // Jinja2 raises here; this engine does not, and that divergence is a
+            // compatibility choice rather than an oversight.
             self.skipToBlockEnd();
             return null;
         }
@@ -1682,6 +1717,7 @@ pub const Parser = struct {
                 }
             }
 
+            const cursor_before = self.stream.cursor;
             if (try self.parseStatement()) |stmt| {
                 try statements.append(self.allocator, stmt);
                 continue;
@@ -1689,7 +1725,13 @@ pub const Parser = struct {
 
             const token = self.stream.current() orelse return exceptions.TemplateError.SyntaxError;
             if (token.kind == .EOF) return exceptions.TemplateError.SyntaxError;
-            _ = self.stream.next();
+
+            // Only advance when the statement parse consumed nothing. A skipped
+            // tag — an unknown `{% generation %}`, or a comment — returns null
+            // having already consumed itself, and stepping again here ate the
+            // token after it, which is how an unknown tag inside a `{% for %}`
+            // body swallowed the loop's content and ran to EOF.
+            if (self.stream.cursor == cursor_before) _ = self.stream.next();
         }
         return exceptions.TemplateError.SyntaxError;
     }
