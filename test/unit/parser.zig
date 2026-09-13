@@ -1,10 +1,10 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const parser = vibe_jinja.parser;
-const lexer = vibe_jinja.lexer;
-const nodes = vibe_jinja.nodes;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const parser = zigjinja.parser;
+const lexer = zigjinja.lexer;
+const nodes = zigjinja.nodes;
 
 test "parse plain text" {
     var gpa = std.heap.DebugAllocator(.{}){};
@@ -29,7 +29,7 @@ test "parse plain text" {
     try testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
     try testing.expect(stmt.tag == .output);
-    const output = @as(*nodes.Output, @ptrCast(@alignCast(stmt)));
+    const output: *nodes.Output = @ptrCast(@alignCast(stmt));
     try testing.expectEqualStrings("Hello, World!", output.content);
 }
 
@@ -56,7 +56,7 @@ test "parse string literal expression" {
     try testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
     try testing.expect(stmt.tag == .output);
-    const output = @as(*nodes.Output, @ptrCast(@alignCast(stmt)));
+    const output: *nodes.Output = @ptrCast(@alignCast(stmt));
     try testing.expect(output.nodes.items.len == 1);
     try testing.expect(output.nodes.items[0] == .string_literal);
 }
@@ -84,7 +84,7 @@ test "parse integer literal expression" {
     try testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
     try testing.expect(stmt.tag == .output);
-    const output = @as(*nodes.Output, @ptrCast(@alignCast(stmt)));
+    const output: *nodes.Output = @ptrCast(@alignCast(stmt));
     try testing.expect(output.nodes.items.len == 1);
     try testing.expect(output.nodes.items[0] == .integer_literal);
     const int_lit = output.nodes.items[0].integer_literal;
@@ -114,7 +114,7 @@ test "parse boolean literal expression" {
     try testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
     try testing.expect(stmt.tag == .output);
-    const output = @as(*nodes.Output, @ptrCast(@alignCast(stmt)));
+    const output: *nodes.Output = @ptrCast(@alignCast(stmt));
     try testing.expect(output.nodes.items.len == 1);
     try testing.expect(output.nodes.items[0] == .boolean_literal);
     const bool_lit = output.nodes.items[0].boolean_literal;
@@ -144,7 +144,7 @@ test "parse name expression" {
     try testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
     try testing.expect(stmt.tag == .output);
-    const output = @as(*nodes.Output, @ptrCast(@alignCast(stmt)));
+    const output: *nodes.Output = @ptrCast(@alignCast(stmt));
     try testing.expect(output.nodes.items.len == 1);
     try testing.expect(output.nodes.items[0] == .name);
     const name_expr = output.nodes.items[0].name;
@@ -174,7 +174,7 @@ test "parse binary addition expression" {
     try testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
     try testing.expect(stmt.tag == .output);
-    const output = @as(*nodes.Output, @ptrCast(@alignCast(stmt)));
+    const output: *nodes.Output = @ptrCast(@alignCast(stmt));
     try testing.expect(output.nodes.items.len == 1);
     try testing.expect(output.nodes.items[0] == .bin_expr);
     const bin_expr = output.nodes.items[0].bin_expr;
@@ -204,7 +204,7 @@ test "parse filter expression" {
     try testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
     try testing.expect(stmt.tag == .output);
-    const output = @as(*nodes.Output, @ptrCast(@alignCast(stmt)));
+    const output: *nodes.Output = @ptrCast(@alignCast(stmt));
     try testing.expect(output.nodes.items.len == 1);
     try testing.expect(output.nodes.items[0] == .filter);
     const filter_expr = output.nodes.items[0].filter;
@@ -259,14 +259,14 @@ test "parse autoescape block" {
     try testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
     try testing.expect(stmt.tag == .autoescape);
-    
+
     // Cast to Autoescape to check internals
-    const autoescape_stmt = @as(*nodes.Autoescape, @ptrCast(@alignCast(stmt)));
-    
+    const autoescape_stmt: *nodes.Autoescape = @ptrCast(@alignCast(stmt));
+
     // Check that the enabled expression is a boolean literal (true)
     try testing.expect(autoescape_stmt.enabled == .boolean_literal);
     try testing.expect(autoescape_stmt.enabled.boolean_literal.value == true);
-    
+
     // Check that body has one item (the "Hello" text)
     try testing.expect(autoescape_stmt.body.items.len == 1);
 }

@@ -1,0 +1,218 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zig Jinja playground</title>
+<style>
+  :root { color-scheme: light dark; --line: color-mix(in oklab, currentColor 18%, transparent); }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; padding: 2rem 1.25rem 4rem; max-width: 72rem;
+         font: 15px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  h1 { font-size: 1.35rem; margin: 0 0 .25rem; }
+  h2 { font-size: .8rem; margin: 0 0 .4rem; text-transform: uppercase;
+       letter-spacing: .06em; opacity: .6; font-weight: 600; }
+  p.lede { margin: 0 0 1.5rem; opacity: .75; max-width: 46rem; }
+  code, pre, textarea, button, select { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .panes { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: .9rem; }
+  @media (max-width: 60rem) { .panes { grid-template-columns: 1fr; } }
+  textarea { width: 100%; padding: .6rem .7rem; border: 1px solid var(--line); border-radius: 6px;
+             background: transparent; color: inherit; font-size: 12.5px; line-height: 1.5;
+             resize: vertical; tab-size: 2; }
+  #template { min-height: 24rem; }
+  #vars { min-height: 24rem; }
+  .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-bottom: .9rem; }
+  button, select { padding: .45rem .8rem; border: 1px solid var(--line); border-radius: 6px;
+                   background: transparent; color: inherit; cursor: pointer; font-size: 13px; }
+  button:hover, select:hover { background: color-mix(in oklab, currentColor 8%, transparent); }
+  button.primary { border-color: color-mix(in oklab, currentColor 45%, transparent); font-weight: 600; }
+  label { font-size: 13px; opacity: .75; }
+  .badge { margin-left: auto; font-size: 12.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+           padding: .3rem .55rem; border-radius: 6px; border: 1px solid var(--line); }
+  .badge.bad { border-color: color-mix(in oklab, currentColor 35%, red);
+               background: color-mix(in oklab, red 8%, transparent); }
+  .badge .dim { opacity: .6; }
+  .tabs { display: flex; gap: .3rem; margin-bottom: -1px; }
+  .tabs button { border-radius: 6px 6px 0 0; border-bottom-color: transparent; font-size: 12.5px; }
+  .tabs button[aria-selected="true"] { background: color-mix(in oklab, currentColor 8%, transparent);
+                                       border-bottom-color: transparent; font-weight: 600; }
+  .output { border: 1px solid var(--line); border-radius: 0 6px 6px 6px; overflow: hidden; }
+  pre#markdown { margin: 0; padding: .8rem .9rem; overflow-x: auto; font-size: 12.5px;
+                 white-space: pre-wrap; word-break: break-word; min-height: 12rem; }
+  iframe#preview { width: 100%; min-height: 24rem; border: 0; display: block; }
+  .note { font-size: 12.5px; opacity: .7; margin: 1.5rem 0 0; max-width: 46rem; }
+  .note code { background: color-mix(in oklab, currentColor 8%, transparent);
+               padding: .1em .3em; border-radius: 3px; }
+</style>
+
+<h1>Zig Jinja playground</h1>
+<p class="lede">
+  The template on the left renders against the JSON on the right — both editable,
+  both live. The context is read fresh from this process on every reload: your
+  login name, this directory, and the UTC clock. The badge reports which of the
+  engine's two backends executed the render.
+</p>
+
+<div class="panes">
+  <div>
+    <h2>Template</h2>
+    <textarea id="template" spellcheck="false" aria-label="Template source"></textarea>
+  </div>
+  <div>
+    <h2>Context</h2>
+    <textarea id="vars" spellcheck="false" aria-label="Context JSON"></textarea>
+  </div>
+</div>
+
+<div class="row">
+  <button class="primary" onclick="render()">Render</button>
+  <button onclick="reset()">Reset</button>
+  <label for="behavior">undefined</label>
+  <select id="behavior" onchange="render()">
+    <option value="strict" selected>strict</option>
+    <option value="lenient">lenient</option>
+    <option value="debug">debug</option>
+    <option value="chainable">chainable</option>
+  </select>
+  <span class="badge" id="badge">not rendered yet</span>
+</div>
+
+<div class="tabs" role="tablist">
+  <button role="tab" id="tab-preview" aria-selected="true" onclick="show('preview')">Preview</button>
+  <button role="tab" id="tab-markdown" aria-selected="false" onclick="show('markdown')">Markdown</button>
+</div>
+<div class="output">
+  <iframe id="preview" sandbox title="Rendered preview"></iframe>
+  <pre id="markdown" hidden></pre>
+</div>
+
+<p class="note">
+  Try it: the badge says <code>bytecode VM</code> for this template. Add a
+  <code>{% filter upper %}…{% endfilter %}</code> block and it flips to
+  <code>AST interpreter</code> — <code>filter_block</code> is one of the forms the
+  compiler excludes from bytecode, so the whole template falls back. Switching
+  <em>undefined</em> to <code>lenient</code> makes a misspelled variable render
+  blank instead of failing.
+</p>
+<p class="note">
+  Note that a malformed tag does not report an error: the engine's parser returns
+  no syntax error, so a typo silently truncates the output at that point. If the
+  render stops early, look for a bad tag — or a newline inside one.
+</p>
+
+<script src="/vendor/marked.umd.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+let defaults = { template: "", vars: "" };
+
+/// Renders markdown into the sandboxed preview frame.
+///
+/// The frame has no `allow-scripts`, so output containing a `<script>` tag is
+/// displayed rather than executed. The whole point of the page is that a visitor
+/// types a template and sees what comes out, and modern marked ships no
+/// sanitizer — the sandbox is what makes that safe to show.
+const preview = (markdown) => {
+  const body = marked.parse(markdown, { gfm: true, breaks: false });
+  // Every colour is stated outright, and the body paints its own background.
+  // Inheriting the parent's computed colour paints white on white, and leaning
+  // on the canvas default leaves the frame blank against a transparent iframe —
+  // both were live bugs here. A framed document defines its own pair.
+  const style = `
+    :root { color-scheme: light dark;
+            --fg: #1a1a1a; --bg: #ffffff; --line: #d4d4d4; --soft: #f2f2f2; }
+    @media (prefers-color-scheme: dark) {
+      :root { --fg: #e6e6e6; --bg: #171717; --line: #3a3a3a; --soft: #242424; }
+    }
+    body { margin: 0; padding: .8rem .9rem; background: var(--bg); color: var(--fg);
+           font: 15px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+    h1 { font-size: 1.3rem; } h2 { font-size: 1.05rem; } h3 { font-size: .95rem; }
+    table { border-collapse: collapse; font-size: 13px; }
+    th, td { border: 1px solid var(--line); padding: .3rem .5rem; text-align: left; }
+    code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+    pre { background: var(--soft); padding: .6rem .7rem; border-radius: 6px; overflow-x: auto; }
+    blockquote { margin: 0 0 1rem; padding-left: .9rem; opacity: .85;
+                 border-left: 3px solid var(--line); }
+  `;
+  $("preview").srcdoc = `<!doctype html><meta charset="utf-8"><style>${style}</style>${body}`;
+};
+
+const show = (which) => {
+  $("preview").hidden = which !== "preview";
+  $("markdown").hidden = which !== "markdown";
+  $("tab-preview").setAttribute("aria-selected", String(which === "preview"));
+  $("tab-markdown").setAttribute("aria-selected", String(which === "markdown"));
+};
+
+const say = (text, ok = true) => {
+  const badge = $("badge");
+  badge.textContent = text;
+  badge.classList.toggle("bad", !ok);
+};
+
+const render = async () => {
+  let vars;
+  try {
+    vars = JSON.parse($("vars").value || "{}");
+  } catch (error) {
+    return say(`context is not valid JSON — ${error.message}`, false);
+  }
+
+  say("rendering…");
+  let answer;
+  try {
+    const response = await fetch("/api/render", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        template: $("template").value,
+        vars,
+        undefined_behavior: $("behavior").value,
+      }),
+    });
+    answer = await response.json();
+  } catch (error) {
+    return say(`request failed — ${error.message}`, false);
+  }
+
+  if (!answer.ok) {
+    say(answer.error, false);
+    $("markdown").textContent = "";
+    preview("");
+    return;
+  }
+
+  $("markdown").textContent = answer.output;
+  preview(answer.output);
+  say(`${answer.backend} · ${answer.elapsed_us}µs · ${answer.bytes} bytes`);
+};
+
+const reset = () => {
+  $("template").value = defaults.template;
+  $("vars").value = defaults.vars;
+  render();
+};
+
+const load = async () => {
+  try {
+    const [template, context] = await Promise.all([
+      fetch("/api/template").then((response) => response.text()),
+      fetch("/api/context").then((response) => response.json()),
+    ]);
+    defaults = { template, vars: JSON.stringify(context, null, 2) };
+    reset();
+  } catch (error) {
+    say(`could not load the demo — ${error.message}`, false);
+  }
+};
+
+// Cmd/Ctrl-Enter renders from either pane, which is the shortcut anyone editing
+// in a textarea reaches for first.
+for (const id of ["template", "vars"]) {
+  $(id).addEventListener("keydown", (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
+      event.preventDefault();
+      render();
+    }
+  });
+}
+
+load();
+</script>

@@ -122,12 +122,10 @@ pub const AsyncResult = struct {
 /// Function signature for callable values
 /// Takes allocator, args array, optional context, optional environment
 /// Returns a Value or an error
-pub const FunctionFn = *const fn (
-    allocator: std.mem.Allocator,
-    args: []Value,
-    ctx: ?*anyopaque, // context.Context pointer (using anyopaque to avoid circular import)
-    env: ?*anyopaque, // environment.Environment pointer
-) CallError!Value;
+///
+/// `ctx` is a `context.Context` pointer and `env` an `environment.Environment`
+/// pointer, both erased to `anyopaque` to avoid a circular import.
+pub const FunctionFn = *const fn (allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) CallError!Value;
 
 /// Error set for callable function execution
 pub const CallError = std.mem.Allocator.Error || error{

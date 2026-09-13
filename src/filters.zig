@@ -117,14 +117,7 @@ const deinitGroups = support.deinitGroups;
 /// - `kwargs` - Keyword arguments passed to the filter (e.g., tojson(indent=4))
 /// - `ctx` - Optional template context
 /// - `env` - Optional environment
-pub const FilterFn = *const fn (
-    allocator: std.mem.Allocator,
-    val: Value,
-    args: []Value,
-    kwargs: *const std.StringHashMap(Value),
-    ctx: ?*anyopaque,
-    env: ?*anyopaque,
-) FilterError!Value;
+pub const FilterFn = *const fn (allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) FilterError!Value;
 
 /// Async filter function signature
 ///
@@ -275,8 +268,8 @@ pub const BuiltinFilterMap = std.StaticStringMap(FilterFn).initComptime(.{
     .{ "safe", BuiltinFilters.safe },
     .{ "string", BuiltinFilters.string },
     .{ "tojson", BuiltinFilters.tojson },
-    .{ "mark_safe", BuiltinFilters.mark_safe },
-    .{ "mark_unsafe", BuiltinFilters.mark_unsafe },
+    .{ "mark_safe", BuiltinFilters.markSafe },
+    .{ "mark_unsafe", BuiltinFilters.markUnsafe },
 });
 
 /// Fast path for looking up builtin filters
@@ -712,8 +705,8 @@ pub const BuiltinFilters = struct {
             return Value{ .string = try allocator.dupe(u8, str) };
         }
 
-        const padding = @as(usize, @intCast(@divTrunc(width - @as(i64, @intCast(str.len)), 2)));
-        const total_len = @as(usize, @intCast(width));
+        const padding: usize = @intCast(@divTrunc(width - @as(i64, @intCast(str.len)), 2));
+        const total_len: usize = @intCast(width);
 
         var result = try allocator.alloc(u8, total_len);
         errdefer allocator.free(result);
@@ -958,7 +951,7 @@ pub const BuiltinFilters = struct {
             return Value{ .string = try allocator.dupe(u8, str) };
         }
 
-        const trunc_len = @as(usize, @intCast(max_length - @as(i64, @intCast(end_str.len))));
+        const trunc_len: usize = @intCast(max_length - @as(i64, @intCast(end_str.len)));
 
         if (killwords or trunc_len == 0) {
             var result = try allocator.alloc(u8, trunc_len + end_str.len);
@@ -2000,7 +1993,7 @@ pub const BuiltinFilters = struct {
                     return Value{ .null = {} };
                 }
                 // Simple random - use index based on current time
-                const index = @as(usize, @intCast(@mod(time.timestamp(), @as(i64, @intCast(l.items.items.len)))));
+                const index: usize = @intCast(@mod(time.timestamp(), @as(i64, @intCast(l.items.items.len))));
                 return l.items.items[index];
             },
             else => val,
@@ -2030,7 +2023,7 @@ pub const BuiltinFilters = struct {
 
     /// Mark value as safe (alias for safe) - matches Jinja2's do_mark_safe
     /// Usage: {{ "<b>bold</b>"|mark_safe }}
-    pub fn mark_safe(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+    pub fn markSafe(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         // Simply delegate to safe filter
         return BuiltinFilters.safe(allocator, val, args, kwargs, ctx, env);
     }
@@ -2038,7 +2031,7 @@ pub const BuiltinFilters = struct {
     /// Mark value as unsafe (remove safe marking) - matches Jinja2's do_mark_unsafe
     /// Converts Markup back to plain string, removing safe marking
     /// Usage: {{ markup_value|mark_unsafe }}
-    pub fn mark_unsafe(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+    pub fn markUnsafe(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
         _ = ctx;

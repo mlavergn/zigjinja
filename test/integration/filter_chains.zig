@@ -1,9 +1,9 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
-const context = vibe_jinja.context;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
+const context = zigjinja.context;
 
 fn deinitVars(allocator: std.mem.Allocator, vars: *std.StringHashMap(context.Value)) void {
     var iter = vars.iterator();
@@ -23,7 +23,7 @@ test "filter chain basic" {
     defer env.deinit();
 
     const source = "{{ text | upper | reverse }}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
 
@@ -50,7 +50,7 @@ test "filter chain with arguments" {
     defer env.deinit();
 
     const source = "{{ text | replace('world', 'zig') | upper }}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
 
@@ -77,7 +77,7 @@ test "filter chain multiple filters" {
     defer env.deinit();
 
     const source = "{{ text | trim | upper | reverse }}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
 
@@ -104,7 +104,7 @@ test "filter with default argument" {
     defer env.deinit();
 
     const source = "{{ value | default('N/A') | upper }}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
 
@@ -133,7 +133,7 @@ test "filter error handling" {
 
     // Filter that might error (e.g., division by zero)
     const source = "{{ value | default('safe') }}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
 
@@ -161,13 +161,13 @@ test "filter with list operations" {
     defer env.deinit();
 
     const source = "{{ items | length | string }}";
-    
-    const list = try allocator.create(vibe_jinja.value.List);
-    list.* = vibe_jinja.value.List.init(allocator);
-    
-    try list.append(vibe_jinja.value.Value{ .integer = 1 });
-    try list.append(vibe_jinja.value.Value{ .integer = 2 });
-    try list.append(vibe_jinja.value.Value{ .integer = 3 });
+
+    const list = try allocator.create(zigjinja.value.List);
+    list.* = zigjinja.value.List.init(allocator);
+
+    try list.append(zigjinja.value.Value{ .integer = 1 });
+    try list.append(zigjinja.value.Value{ .integer = 2 });
+    try list.append(zigjinja.value.Value{ .integer = 3 });
 
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);

@@ -1,18 +1,41 @@
 # Changelog
 
-All notable changes to Vibe Jinja are documented in this file.
+All notable changes to Zig Jinja are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] - 2026-09-13
+
+Renamed from Vibe Jinja, with breaking changes to the module name, several
+public functions, and the handling of malformed templates.
+
+### Added
+
+- **CLI and web demos.** `zig build run-demo` renders `fixtures/report.md.jinja` — a markdown environment report — from live process facts: the login name from the environment, the working directory, the UTC clock, and a bounded listing of the launch directory. `zig build demo` serves the same fixture as an editable playground on loopback, with the template and its JSON context side by side and a markdown preview.
+- Both demos report **which execution backend ran**, read from `CompiledTemplate.bytecode`. The playground makes the compiler's fallback visible live: adding a `{% filter upper %}` block flips the badge from `bytecode VM` to `AST interpreter`. It also exposes `undefined_behavior`, so the difference between `strict` and `lenient` on a misspelled variable is one control away.
+- `cli/` and `web/` join `src` in `build.zig.zon`'s `paths`, and new build steps `cli-demo`, `run-demo`, `web`, `demo`, and `test:demo`. `make demo` and `make demo-cli` wrap the two; `make validate` now also renders the report and builds the web demo.
+- The web demo serves one request per connection with keep-alive off. It accepts one connection at a time, and a browser opens several at once, so a held-open connection would leave the others unaccepted and the page half-loaded.
+- The playground's markdown preview uses [marked](https://github.com/markedjs/marked) 18.0.13, vendored under `web/vendor/` with recorded provenance and served from the binary — the demo needs no network. The preview renders into a sandboxed iframe, so template output containing markup is displayed rather than executed.
 
 ### Changed
 
+- **Breaking: the package is now `zigjinja`.** The module, repository, and installed binaries were renamed from `vibe_jinja`/`vibe-jinja`. Consumers must update the dependency URL, `b.dependency("zigjinja", ...)`, and `@import("zigjinja")`; the installed executables are now `zigjinja-render-chat-template`, `zigjinja-demo`, and `zigjinja-web`, and the web demo reads `ZIGJINJA_WEB_PORT`/`ZIGJINJA_WEB_OPEN`.
+- **Breaking: a malformed template is now an error rather than a shorter document.** Templates that silently truncated at a bad tag, or that relied on an unknown tag being skipped, now fail with `error.SyntaxError`. A stray end tag is still tolerated.
+- **Breaking: `eval_file` is now `evalFile`.** The lint rule set requires camelCase function names; `eval` is unchanged. Call sites outside this repository must be updated. The private helpers behind them are now `evalFileTraced`/`evalTraced`, and the fixture-driven test helper is `evalFixture`.
+- **Breaking: `time.Timer`'s accessors are now `elapsedNs`/`elapsedMs`/`elapsedUs`.** The wall-clock readers `timestamp`/`milliTimestamp`/`nanoTimestamp` keep the `std.time` names they mirror. The `Outcome.elapsed_us` struct field and the web demo's `elapsed_us` JSON field are unchanged — the rule covers functions, not fields or wire formats.
+- `BuiltinFilters.mark_safe`/`mark_unsafe` are now `markSafe`/`markUnsafe`. The registered Jinja filter names `mark_safe` and `mark_unsafe` are unchanged, so no template is affected.
+- The tree is clean under both linters, and `make lint` now gates on findings (`zlint --deny-warnings`, plus a check of `zlintpre`'s summary, which cannot signal through its exit status). 173 `avoid-as` sites became type annotations, 15 unused imports were removed, and 58 multi-line function parameter lists were joined.
 - **Minimum Zig version is now 0.16.0.** The 0.15.2 toolchain no longer builds this package. Consumers must upgrade; `main` in the chat-template CLI now takes `std.process.Init`, matching the 0.16 entry-point signature.
-- Add `src/time.zig` (exported as `vibe_jinja.time`) whose `timestamp`/`milliTimestamp`/`nanoTimestamp`/`Timer` mirror the `std.time` API 0.16 removed, and route filesystem calls through `std.Io.Dir`; both use the process-global `Io`. `Environment.init(allocator)`, the loader constructors, and the filter/test callback contracts are unchanged — no `Io` parameter was added to the public API.
+- Add `src/time.zig` (exported as `zigjinja.time`) whose `timestamp`/`milliTimestamp`/`nanoTimestamp`/`Timer` mirror the `std.time` API 0.16 removed, and route filesystem calls through `std.Io.Dir`; both use the process-global `Io`. `Environment.init(allocator)`, the loader constructors, and the filter/test callback contracts are unchanged — no `Io` parameter was added to the public API.
 - The AOT compiler emits 0.16 code: generated templates now build their output with `std.Io.Writer.Allocating` instead of the removed `std.ArrayList(u8).writer()`.
 - Benchmarks time over `std.Io.Clock.awake`: `time.Timer` replaces the removed `std.time.Timer` for the roots that used it, and `aot_bench`'s own timer keeps its API. Measured resolution is unchanged at ~41.67ns on Apple Silicon.
 - `root.zig` now references every re-exported module from a test, so `zig build test` actually compiles `src/`. This raised the suite from 620 to 664 tests.
+
+### Fixed
+
+- **A filter returning its input unchanged was a use-after-free.** The bytecode VM frees a filter's input and then the result it pushed, so a pass-through arm handed back memory about to be freed twice — `{{ x | list }}` segfaulted and `{{ x | list | length }}` panicked with a garbage length. All 15 pass-through returns across `src/filters.zig` now copy; `abs`, `sum`, and `random` take the allocator they previously discarded.
+- **A newline inside a `{% %}` or `{{ }}` tag silently truncated the template.** It lexed as `DATA`, which ended the tag's token run: text before the tag rendered, everything after it was dropped, and the parse still succeeded. Newlines inside a tag are now whitespace, as Jinja2 has always allowed, so multi-line conditions and multi-line list literals work.
+- **Syntax errors are now reported instead of silently swallowed.** The parser recovers past a bad tag so it can scan the whole template, but the first error is re-raised when parsing finishes rather than discarded — a malformed tag produced a *successful* parse of whatever preceded it. An unknown tag is a syntax error too, matching Jinja2. A stray end tag (`{% endif %}` with no `{% if %}`) stays tolerated: real Hugging Face templates ship them and `test/unit/chat_template_regressions.zig` pins that behaviour.
 
 ## [1.3.1] - 2026-07-25
 

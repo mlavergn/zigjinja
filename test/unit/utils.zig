@@ -1,8 +1,8 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const utils = vibe_jinja.utils;
-const value = vibe_jinja.value;
+const zigjinja = @import("zigjinja");
+const utils = zigjinja.utils;
+const value = zigjinja.value;
 
 test "Cycler" {
     var gpa = std.heap.DebugAllocator(.{}){};
@@ -57,9 +57,9 @@ test "Cycler reset" {
 
     _ = cycler.next();
     _ = cycler.next();
-    
+
     cycler.reset();
-    
+
     var val = cycler.next();
     defer val.deinit(allocator);
     try testing.expectEqual(@as(i64, 1), val.integer);
@@ -141,7 +141,7 @@ test "Namespace toDict" {
     defer dict_val.deinit(allocator);
 
     try testing.expect(dict_val == .dict);
-    
+
     const x_str = try allocator.dupe(u8, "x");
     defer allocator.free(x_str);
     const x_val = dict_val.dict.get(x_str).?;

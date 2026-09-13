@@ -208,7 +208,7 @@ pub const FileSystemLoader = struct {
 
     /// Uptodate implementation - check file modification time
     fn uptodateImpl(loader_ptr: *Loader, name: []const u8, last_modified: i64) bool {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         // Split template path (simple split without allocation)
         var path_parts = std.ArrayList([]const u8).empty;
@@ -252,7 +252,7 @@ pub const FileSystemLoader = struct {
             // Check file modification time
             const io = std.Io.Threaded.global_single_threaded.io();
             const stat = std.Io.Dir.cwd().statFile(io, path_str, .{}) catch continue;
-            const file_mtime = @as(i64, @intCast(stat.mtime.nanoseconds));
+            const file_mtime: i64 = @intCast(stat.mtime.nanoseconds);
 
             // File is up-to-date if modification time hasn't changed
             return file_mtime <= last_modified;
@@ -264,7 +264,7 @@ pub const FileSystemLoader = struct {
 
     /// Load implementation
     fn loadImpl(loader_ptr: *Loader, name: []const u8, allocator: std.mem.Allocator) LoaderError![]const u8 {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         // Split template path and check for security issues
         // Store slices of the original name (no allocation needed)
@@ -320,7 +320,7 @@ pub const FileSystemLoader = struct {
 
     /// List templates implementation
     fn listTemplatesImpl(loader_ptr: *Loader, allocator: std.mem.Allocator) LoaderError![][]const u8 {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         var templates = std.ArrayList([]const u8).empty;
         errdefer {
@@ -353,7 +353,7 @@ pub const FileSystemLoader = struct {
 
     /// Deinit implementation
     fn deinitImpl(loader_ptr: *Loader, allocator: std.mem.Allocator) void {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         // Free search paths
         for (self.searchpath) |path| {
@@ -437,7 +437,7 @@ pub const DictLoader = struct {
 
     /// Load implementation
     fn loadImpl(loader_ptr: *Loader, name: []const u8, allocator: std.mem.Allocator) LoaderError![]const u8 {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         if (self.templates.get(name)) |content| {
             return try allocator.dupe(u8, content);
@@ -448,7 +448,7 @@ pub const DictLoader = struct {
 
     /// List templates implementation
     fn listTemplatesImpl(loader_ptr: *Loader, allocator: std.mem.Allocator) LoaderError![][]const u8 {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         var templates = std.ArrayList([]const u8).empty;
         errdefer {
@@ -469,7 +469,7 @@ pub const DictLoader = struct {
 
     /// Deinit implementation
     fn deinitImpl(loader_ptr: *Loader, allocator: std.mem.Allocator) void {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         // Free template names and values
         var iter = self.templates.iterator();
@@ -540,7 +540,7 @@ pub const FunctionLoader = struct {
     /// Checks if template is still up to date using the uptodate function
     /// returned by the load function, or falls back to legacy uptodate func
     fn uptodateImpl(loader_ptr: *Loader, name: []const u8, last_modified: i64) bool {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         // First check if we have a cached uptodate function from load_func
         if (self.uptodate_cache.get(name)) |uptodate_fn| {
@@ -559,7 +559,7 @@ pub const FunctionLoader = struct {
 
     /// Load implementation
     fn loadImpl(loader_ptr: *Loader, name: []const u8, allocator: std.mem.Allocator) LoaderError![]const u8 {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         const result = self.load_func(name, allocator) catch return exceptions.TemplateError.RuntimeError;
 
@@ -590,7 +590,7 @@ pub const FunctionLoader = struct {
 
     /// Deinit implementation
     fn deinitImpl(loader_ptr: *Loader, allocator: std.mem.Allocator) void {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
         _ = allocator;
 
         // Free cached uptodate keys
@@ -603,10 +603,7 @@ pub const FunctionLoader = struct {
 
     /// Initialize a function loader with a function that returns FunctionLoaderResult
     /// This is the preferred initialization method matching Python's FunctionLoader
-    pub fn init(
-        allocator: std.mem.Allocator,
-        load_func: *const fn (name: []const u8, allocator: std.mem.Allocator) anyerror!?FunctionLoaderResult,
-    ) Self {
+    pub fn init(allocator: std.mem.Allocator, load_func: *const fn (name: []const u8, allocator: std.mem.Allocator) anyerror!?FunctionLoaderResult) Self {
         return Self{
             .loader = Loader{
                 .vtable = &vtable,
@@ -622,11 +619,7 @@ pub const FunctionLoader = struct {
 
     /// Initialize a function loader with legacy uptodate function
     /// For backwards compatibility with code that uses separate uptodate functions
-    pub fn initWithLegacyUptodate(
-        allocator: std.mem.Allocator,
-        load_func: *const fn (name: []const u8, allocator: std.mem.Allocator) anyerror!?FunctionLoaderResult,
-        uptodate_func: ?*const fn (name: []const u8, last_modified: i64) bool,
-    ) Self {
+    pub fn initWithLegacyUptodate(allocator: std.mem.Allocator, load_func: *const fn (name: []const u8, allocator: std.mem.Allocator) anyerror!?FunctionLoaderResult, uptodate_func: ?*const fn (name: []const u8, last_modified: i64) bool) Self {
         return Self{
             .loader = Loader{
                 .vtable = &vtable,
@@ -672,7 +665,7 @@ pub const PrefixLoader = struct {
 
     /// Uptodate implementation
     fn uptodateImpl(loader_ptr: *Loader, name: []const u8, last_modified: i64) bool {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         // Split name by delimiter
         if (std.mem.indexOf(u8, name, self.delimiter)) |delim_pos| {
@@ -689,7 +682,7 @@ pub const PrefixLoader = struct {
 
     /// Load implementation
     fn loadImpl(loader_ptr: *Loader, name: []const u8, allocator: std.mem.Allocator) LoaderError![]const u8 {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
         _ = allocator; // Suppress unused warning
 
         // Split name by delimiter
@@ -707,7 +700,7 @@ pub const PrefixLoader = struct {
 
     /// List templates implementation
     fn listTemplatesImpl(loader_ptr: *Loader, allocator: std.mem.Allocator) LoaderError![][]const u8 {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         var templates = std.ArrayList([]const u8).empty;
         errdefer {
@@ -747,7 +740,7 @@ pub const PrefixLoader = struct {
 
     /// Deinit implementation
     fn deinitImpl(loader_ptr: *Loader, allocator: std.mem.Allocator) void {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         // Free prefix strings
         var iter = self.mapping.iterator();
@@ -761,11 +754,7 @@ pub const PrefixLoader = struct {
     }
 
     /// Initialize a prefix loader
-    pub fn init(
-        allocator: std.mem.Allocator,
-        mapping: std.StringHashMap(*Loader),
-        delimiter: []const u8,
-    ) !Self {
+    pub fn init(allocator: std.mem.Allocator, mapping: std.StringHashMap(*Loader), delimiter: []const u8) !Self {
         // Copy delimiter
         const delimiter_copy = try allocator.dupe(u8, delimiter);
         errdefer allocator.free(delimiter_copy);
@@ -830,7 +819,7 @@ pub const ChoiceLoader = struct {
 
     /// Uptodate implementation
     fn uptodateImpl(loader_ptr: *Loader, name: []const u8, last_modified: i64) bool {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         // Try each loader until one succeeds
         for (self.loaders.items) |sub_loader| {
@@ -844,7 +833,7 @@ pub const ChoiceLoader = struct {
 
     /// Load implementation
     fn loadImpl(loader_ptr: *Loader, name: []const u8, allocator: std.mem.Allocator) LoaderError![]const u8 {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
         _ = allocator; // Suppress unused warning
 
         // Try each loader until one succeeds
@@ -864,7 +853,7 @@ pub const ChoiceLoader = struct {
 
     /// List templates implementation
     fn listTemplatesImpl(loader_ptr: *Loader, allocator: std.mem.Allocator) LoaderError![][]const u8 {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         var templates = std.ArrayList([]const u8).empty;
         errdefer {
@@ -960,7 +949,7 @@ pub const PackageLoader = struct {
 
     /// Uptodate implementation - check file modification time
     fn uptodateImpl(loader_ptr: *Loader, name: []const u8, last_modified: i64) bool {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         // Build full path
         var full_path = std.ArrayList(u8).empty;
@@ -981,14 +970,14 @@ pub const PackageLoader = struct {
 
         // Check file modification time
         const stat = std.Io.Dir.cwd().statFile(std.Io.Threaded.global_single_threaded.io(), path_str, .{}) catch return false;
-        const file_mtime = @as(i64, @intCast(stat.mtime.nanoseconds));
+        const file_mtime: i64 = @intCast(stat.mtime.nanoseconds);
 
         return file_mtime <= last_modified;
     }
 
     /// Load implementation
     fn loadImpl(loader_ptr: *Loader, name: []const u8, allocator: std.mem.Allocator) LoaderError![]const u8 {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         // Build full path
         var full_path = std.ArrayList(u8).empty;
@@ -1017,7 +1006,7 @@ pub const PackageLoader = struct {
 
     /// List templates implementation
     fn listTemplatesImpl(loader_ptr: *Loader, allocator: std.mem.Allocator) LoaderError![][]const u8 {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         var templates = std.ArrayList([]const u8).empty;
         errdefer {
@@ -1060,7 +1049,7 @@ pub const PackageLoader = struct {
 
     /// Deinit implementation
     fn deinitImpl(loader_ptr: *Loader, allocator: std.mem.Allocator) void {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         allocator.free(self.package_path);
         allocator.free(self.package_name);
@@ -1068,12 +1057,7 @@ pub const PackageLoader = struct {
     }
 
     /// Initialize a package loader
-    pub fn init(
-        allocator: std.mem.Allocator,
-        package_path: []const u8,
-        package_name: []const u8,
-        resource_path: []const u8,
-    ) !Self {
+    pub fn init(allocator: std.mem.Allocator, package_path: []const u8, package_name: []const u8, resource_path: []const u8) !Self {
         const package_path_copy = try allocator.dupe(u8, package_path);
         errdefer allocator.free(package_path_copy);
 
@@ -1191,7 +1175,7 @@ pub const ModuleLoader = struct {
 
     /// Load implementation
     fn loadImpl(loader_ptr: *Loader, name: []const u8, allocator: std.mem.Allocator) LoaderError![]const u8 {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         // First check registered templates
         if (self.registered_templates.get(name)) |content| {
@@ -1228,7 +1212,7 @@ pub const ModuleLoader = struct {
 
     /// List templates implementation
     fn listTemplatesImpl(loader_ptr: *Loader, allocator: std.mem.Allocator) LoaderError![][]const u8 {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
 
         var templates = std.ArrayList([]const u8).empty;
         errdefer {
@@ -1261,7 +1245,7 @@ pub const ModuleLoader = struct {
 
     /// Deinit implementation
     fn deinitImpl(loader_ptr: *Loader, allocator: std.mem.Allocator) void {
-        const self = @as(*Self, @ptrCast(@alignCast(loader_ptr.impl)));
+        const self: *Self = @ptrCast(@alignCast(loader_ptr.impl));
         _ = allocator;
 
         // Free paths
@@ -1281,10 +1265,7 @@ pub const ModuleLoader = struct {
 
     /// Initialize a module loader with search paths
     /// Supports multiple paths, matching Python's ModuleLoader behavior
-    pub fn init(
-        allocator: std.mem.Allocator,
-        paths: []const []const u8,
-    ) !Self {
+    pub fn init(allocator: std.mem.Allocator, paths: []const []const u8) !Self {
         // Copy paths
         const paths_copy = try allocator.alloc([]const u8, paths.len);
         errdefer allocator.free(paths_copy);

@@ -10,11 +10,7 @@ pub fn toValue(allocator: std.mem.Allocator, input: std.json.Value) (std.mem.All
     return toValueAtDepth(allocator, input, 0);
 }
 
-fn toValueAtDepth(
-    allocator: std.mem.Allocator,
-    input: std.json.Value,
-    depth: usize,
-) (std.mem.Allocator.Error || ConversionError)!value.Value {
+fn toValueAtDepth(allocator: std.mem.Allocator, input: std.json.Value, depth: usize) (std.mem.Allocator.Error || ConversionError)!value.Value {
     return switch (input) {
         .null => .{ .null = {} },
         .bool => |item| .{ .boolean = item },

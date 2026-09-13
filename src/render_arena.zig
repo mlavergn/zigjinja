@@ -146,11 +146,7 @@ pub const RenderArena = struct {
     }
 
     /// Estimate output size based on template characteristics
-    pub fn estimateOutputSize(
-        static_content_size: usize,
-        variable_count: usize,
-        loop_count: usize,
-    ) usize {
+    pub fn estimateOutputSize(static_content_size: usize, variable_count: usize, loop_count: usize) usize {
         var estimate: usize = static_content_size;
 
         // Estimate ~20 bytes per variable on average

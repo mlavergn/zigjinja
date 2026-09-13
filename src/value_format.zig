@@ -69,14 +69,7 @@ fn appendJsonScalar(output: *std.ArrayList(u8), allocator: std.mem.Allocator, va
     }
 }
 
-fn appendJsonList(
-    output: *std.ArrayList(u8),
-    allocator: std.mem.Allocator,
-    list: *value_mod.List,
-    indent: ?usize,
-    depth: usize,
-    traversal: *Traversal,
-) FormatError!void {
+fn appendJsonList(output: *std.ArrayList(u8), allocator: std.mem.Allocator, list: *value_mod.List, indent: ?usize, depth: usize, traversal: *Traversal) FormatError!void {
     try traversal.enter(@intFromPtr(list));
     defer traversal.leave();
     try output.append(allocator, '[');
@@ -92,14 +85,7 @@ fn appendJsonList(
     try output.append(allocator, ']');
 }
 
-fn appendJsonDict(
-    output: *std.ArrayList(u8),
-    allocator: std.mem.Allocator,
-    dict: *value_mod.Dict,
-    indent: ?usize,
-    depth: usize,
-    traversal: *Traversal,
-) FormatError!void {
+fn appendJsonDict(output: *std.ArrayList(u8), allocator: std.mem.Allocator, dict: *value_mod.Dict, indent: ?usize, depth: usize, traversal: *Traversal) FormatError!void {
     try traversal.enter(@intFromPtr(dict));
     defer traversal.leave();
     try output.append(allocator, '{');
@@ -128,14 +114,7 @@ fn appendJsonDict(
     try output.append(allocator, '}');
 }
 
-fn appendJsonValue(
-    output: *std.ArrayList(u8),
-    allocator: std.mem.Allocator,
-    value: value_mod.Value,
-    indent: ?usize,
-    depth: usize,
-    traversal: *Traversal,
-) FormatError!void {
+fn appendJsonValue(output: *std.ArrayList(u8), allocator: std.mem.Allocator, value: value_mod.Value, indent: ?usize, depth: usize, traversal: *Traversal) FormatError!void {
     if (depth >= max_depth) return exceptions.TemplateError.RuntimeError;
     switch (value) {
         .list => |list| try appendJsonList(output, allocator, list, indent, depth, traversal),

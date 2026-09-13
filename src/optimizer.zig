@@ -210,7 +210,7 @@ pub const Optimizer = struct {
 
             switch (stmt.tag) {
                 .if_stmt => {
-                    const if_stmt = @as(*nodes.If, @ptrCast(@alignCast(stmt)));
+                    const if_stmt: *nodes.If = @ptrCast(@alignCast(stmt));
                     // Try to optimize the condition
                     const cond_val = try self.optimizeExpression(&if_stmt.condition);
 
@@ -262,25 +262,25 @@ pub const Optimizer = struct {
                     }
                 },
                 .for_loop => {
-                    const for_loop = @as(*nodes.For, @ptrCast(@alignCast(stmt)));
+                    const for_loop: *nodes.For = @ptrCast(@alignCast(stmt));
                     // Optimize loop body
                     try self.optimizeStatements(&for_loop.body, depth + 1);
                     try self.optimizeStatements(&for_loop.else_body, depth + 1);
                 },
                 .block => {
-                    const block = @as(*nodes.Block, @ptrCast(@alignCast(stmt)));
+                    const block: *nodes.Block = @ptrCast(@alignCast(stmt));
                     try self.optimizeStatements(&block.body, depth + 1);
                 },
                 .with => {
-                    const with_stmt = @as(*nodes.With, @ptrCast(@alignCast(stmt)));
+                    const with_stmt: *nodes.With = @ptrCast(@alignCast(stmt));
                     try self.optimizeStatements(&with_stmt.body, depth + 1);
                 },
                 .filter_block => {
-                    const filter_block = @as(*nodes.FilterBlock, @ptrCast(@alignCast(stmt)));
+                    const filter_block: *nodes.FilterBlock = @ptrCast(@alignCast(stmt));
                     try self.optimizeStatements(&filter_block.body, depth + 1);
                 },
                 .call_block => {
-                    const call_block = @as(*nodes.CallBlock, @ptrCast(@alignCast(stmt)));
+                    const call_block: *nodes.CallBlock = @ptrCast(@alignCast(stmt));
                     try self.optimizeStatements(&call_block.body, depth + 1);
                 },
                 else => {},
@@ -313,7 +313,7 @@ pub const Optimizer = struct {
 
             // Check if this is an output statement
             if (stmt.tag == .output) {
-                const output = @as(*nodes.Output, @ptrCast(@alignCast(stmt)));
+                const output: *nodes.Output = @ptrCast(@alignCast(stmt));
 
                 // Check if output is empty (no content and no expressions)
                 const is_empty = (output.content.len == 0 and output.nodes.items.len == 0);
@@ -333,7 +333,7 @@ pub const Optimizer = struct {
                 if (i + 1 < statements.items.len) {
                     const next_stmt = statements.items[i + 1];
                     if (next_stmt.tag == .output) {
-                        const next_output = @as(*nodes.Output, @ptrCast(@alignCast(next_stmt)));
+                        const next_output: *nodes.Output = @ptrCast(@alignCast(next_stmt));
 
                         // Only merge if current output has NO expressions
                         // This ensures content ordering is preserved
@@ -381,33 +381,33 @@ pub const Optimizer = struct {
                 // Recursively optimize nested statements
                 switch (stmt.tag) {
                     .if_stmt => {
-                        const if_stmt = @as(*nodes.If, @ptrCast(@alignCast(stmt)));
+                        const if_stmt: *nodes.If = @ptrCast(@alignCast(stmt));
                         try self.optimizeOutputStatements(&if_stmt.body, depth + 1);
                         try self.optimizeOutputStatements(&if_stmt.else_body, depth + 1);
                     },
                     .for_loop => {
-                        const for_loop = @as(*nodes.For, @ptrCast(@alignCast(stmt)));
+                        const for_loop: *nodes.For = @ptrCast(@alignCast(stmt));
                         try self.optimizeOutputStatements(&for_loop.body, depth + 1);
                         try self.optimizeOutputStatements(&for_loop.else_body, depth + 1);
                     },
                     .block => {
-                        const block = @as(*nodes.Block, @ptrCast(@alignCast(stmt)));
+                        const block: *nodes.Block = @ptrCast(@alignCast(stmt));
                         try self.optimizeOutputStatements(&block.body, depth + 1);
                     },
                     .with => {
-                        const with_stmt = @as(*nodes.With, @ptrCast(@alignCast(stmt)));
+                        const with_stmt: *nodes.With = @ptrCast(@alignCast(stmt));
                         try self.optimizeOutputStatements(&with_stmt.body, depth + 1);
                     },
                     .filter_block => {
-                        const filter_block = @as(*nodes.FilterBlock, @ptrCast(@alignCast(stmt)));
+                        const filter_block: *nodes.FilterBlock = @ptrCast(@alignCast(stmt));
                         try self.optimizeOutputStatements(&filter_block.body, depth + 1);
                     },
                     .call_block => {
-                        const call_block = @as(*nodes.CallBlock, @ptrCast(@alignCast(stmt)));
+                        const call_block: *nodes.CallBlock = @ptrCast(@alignCast(stmt));
                         try self.optimizeOutputStatements(&call_block.body, depth + 1);
                     },
                     .set => {
-                        const set_stmt = @as(*nodes.Set, @ptrCast(@alignCast(stmt)));
+                        const set_stmt: *nodes.Set = @ptrCast(@alignCast(stmt));
                         if (set_stmt.body) |*body| {
                             try self.optimizeOutputStatements(body, depth + 1);
                         }

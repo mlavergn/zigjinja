@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Python Jinja2 Benchmark Suite
-Compare against vibe-jinja (Zig) implementation
+Compare against Zig Jinja (Zig) implementation
 
 Run: python3 test/benchmarks/benchmark_python.py
 """
@@ -75,7 +75,7 @@ def main():
     print("╔═══════════════════════════════════════════════════════════╗")
     print("║          Python Jinja2 Performance Benchmarks             ║")
     print("╠═══════════════════════════════════════════════════════════╣")
-    print("║  Reference implementation for comparison with vibe-jinja  ║")
+    print("║  Reference implementation for comparison with Zig Jinja   ║")
     print("╚═══════════════════════════════════════════════════════════╝")
     print()
     

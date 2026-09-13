@@ -149,7 +149,7 @@ pub const OptimizedLoopContext = struct {
     /// Resolve a loop.* attribute directly (no Dict creation)
     /// Returns null if not a loop attribute
     /// Uses ValuePool for booleans to avoid allocations
-    // fallow-zig-ignore-next-line complexity-hot-function: a static name map plus exhaustive value switch is the complete allocation-free loop API and benchmarks better than fragmented dynamic lookup.
+    // A static name map plus exhaustive value switch is the complete allocation-free loop API and benchmarks better than fragmented dynamic lookup.
     pub fn resolveLoopAttr(self: *const Self, attr: []const u8) ?Value {
         const attribute = loop_attributes.get(attr) orelse return null;
         return switch (attribute) {

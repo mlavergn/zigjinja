@@ -1,14 +1,11 @@
 const std = @import("std");
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
-const context = vibe_jinja.context;
-const utils = vibe_jinja.utils;
-const time = vibe_jinja.time;
-const filters = vibe_jinja.filters;
-const tests = vibe_jinja.tests;
-const value_mod = vibe_jinja.value;
-const compiler = vibe_jinja.compiler;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
+const context = zigjinja.context;
+const time = zigjinja.time;
+const filters = zigjinja.filters;
+const value_mod = zigjinja.value;
 
 /// Benchmark result for reporting
 pub const BenchmarkResult = struct {
@@ -106,7 +103,7 @@ fn printResult(result: BenchmarkResult) void {
 /// Simple benchmark runner
 pub fn runBenchmark(allocator: std.mem.Allocator) !void {
     std.debug.print("╔═══════════════════════════════════════════════════════════╗\n", .{});
-    std.debug.print("║          vibe-jinja Performance Benchmarks                ║\n", .{});
+    std.debug.print("║           Zig Jinja Performance Benchmarks                ║\n", .{});
     std.debug.print("╠═══════════════════════════════════════════════════════════╣\n", .{});
     std.debug.print("║  Phase 6 optimizations: comptime filter lookup,           ║\n", .{});
     std.debug.print("║  arena allocator for filter chains, value fast paths      ║\n", .{});
@@ -169,7 +166,7 @@ fn benchmarkSimpleTemplate(allocator: std.mem.Allocator) !void {
             const result_str = try rt.renderString(source, vars, "test");
             allocator.free(result_str);
 
-            try samples.add(timer.elapsed_ns());
+            try samples.add(timer.elapsedNs());
         }
 
         const result = samples.stats("Simple Template (full pipeline)");
@@ -184,7 +181,7 @@ fn benchmarkSimpleTemplate(allocator: std.mem.Allocator) !void {
 
         // Pre-compile once
         const template = try env.fromString(source, "precompiled");
-        var compiled = try vibe_jinja.compiler.compile(&env, template, "precompiled", allocator);
+        var compiled = try zigjinja.compiler.compile(&env, template, "precompiled", allocator);
         defer compiled.deinit();
 
         for (0..iterations) |_| {
@@ -202,7 +199,7 @@ fn benchmarkSimpleTemplate(allocator: std.mem.Allocator) !void {
             const result_str = try compiled.render(&ctx, allocator);
             allocator.free(result_str);
 
-            try samples.add(timer.elapsed_ns());
+            try samples.add(timer.elapsedNs());
         }
 
         const result = samples.stats("Simple Template (pre-compiled)");
@@ -243,7 +240,7 @@ fn benchmarkLoopTemplate(allocator: std.mem.Allocator) !void {
         const result_str = try rt.renderString(source, vars, "test");
         allocator.free(result_str);
 
-        try samples.add(timer.elapsed_ns());
+        try samples.add(timer.elapsedNs());
     }
 
     const result = samples.stats("Loop Template");
@@ -273,7 +270,7 @@ fn benchmarkConditionalTemplate(allocator: std.mem.Allocator) !void {
         const result_str = try rt.renderString(source, vars, "test");
         allocator.free(result_str);
 
-        try samples.add(timer.elapsed_ns());
+        try samples.add(timer.elapsedNs());
     }
 
     const result = samples.stats("Conditional Template");
@@ -305,7 +302,7 @@ fn benchmarkNestedTemplates(allocator: std.mem.Allocator) !void {
         const result_str = try rt.renderString(source, vars, "test");
         allocator.free(result_str);
 
-        try samples.add(timer.elapsed_ns());
+        try samples.add(timer.elapsedNs());
     }
 
     const result = samples.stats("Nested Conditionals");
@@ -343,7 +340,7 @@ fn benchmarkFilters(allocator: std.mem.Allocator) !void {
         const result_str = try rt.renderString(source, vars, "test");
         allocator.free(result_str);
 
-        try samples.add(timer.elapsed_ns());
+        try samples.add(timer.elapsedNs());
     }
 
     const result = samples.stats("Filter Chain");
@@ -372,7 +369,7 @@ fn benchmarkFilterLookup(allocator: std.mem.Allocator) !void {
             const func = filters.getBuiltinFilter(name);
             std.mem.doNotOptimizeAway(func);
 
-            try samples.add(timer.elapsed_ns());
+            try samples.add(timer.elapsedNs());
         }
 
         const result = samples.stats("Comptime filter lookup");
@@ -394,7 +391,7 @@ fn benchmarkFilterLookup(allocator: std.mem.Allocator) !void {
             const filter = env.getFilter(name);
             std.mem.doNotOptimizeAway(filter);
 
-            try samples.add(timer.elapsed_ns());
+            try samples.add(timer.elapsedNs());
         }
 
         const result = samples.stats("Dynamic filter lookup");
@@ -420,7 +417,7 @@ fn benchmarkValueComparison(allocator: std.mem.Allocator) !void {
             const result = try val1.isEqual(val2);
             std.mem.doNotOptimizeAway(result);
 
-            try samples.add(timer.elapsed_ns());
+            try samples.add(timer.elapsedNs());
         }
 
         const result = samples.stats("Integer comparison (same type)");
@@ -446,7 +443,7 @@ fn benchmarkValueComparison(allocator: std.mem.Allocator) !void {
             const result = try val1.isEqual(val2);
             std.mem.doNotOptimizeAway(result);
 
-            try samples.add(timer.elapsed_ns());
+            try samples.add(timer.elapsedNs());
         }
 
         const result = samples.stats("String comparison");
@@ -467,7 +464,7 @@ fn benchmarkValueComparison(allocator: std.mem.Allocator) !void {
             const result = try val1.isEqual(val2);
             std.mem.doNotOptimizeAway(result);
 
-            try samples.add(timer.elapsed_ns());
+            try samples.add(timer.elapsedNs());
         }
 
         const result = samples.stats("Cross-type comparison (int/float)");
@@ -492,7 +489,7 @@ fn benchmarkValueConversion(allocator: std.mem.Allocator) !void {
             const str = try val.toString(allocator);
             allocator.free(str);
 
-            try samples.add(timer.elapsed_ns());
+            try samples.add(timer.elapsedNs());
         }
 
         const result = samples.stats("Integer to string");
@@ -514,7 +511,7 @@ fn benchmarkValueConversion(allocator: std.mem.Allocator) !void {
             const int_val = val.toInteger();
             std.mem.doNotOptimizeAway(int_val);
 
-            try samples.add(timer.elapsed_ns());
+            try samples.add(timer.elapsedNs());
         }
 
         const result = samples.stats("String to integer");
@@ -534,7 +531,7 @@ fn benchmarkValueConversion(allocator: std.mem.Allocator) !void {
             const truthy = val.isTruthy() catch false;
             std.mem.doNotOptimizeAway(truthy);
 
-            try samples.add(timer.elapsed_ns());
+            try samples.add(timer.elapsedNs());
         }
 
         const result = samples.stats("Truthiness check");
@@ -560,7 +557,7 @@ fn benchmarkCache(allocator: std.mem.Allocator) !void {
 
     var timer1 = time.Timer.start();
     const result1 = try rt1.renderString(source, vars1, "test");
-    const first_render_time = timer1.elapsed_ns();
+    const first_render_time = timer1.elapsedNs();
     allocator.free(result1);
 
     // Second render (cache hit)
@@ -575,7 +572,7 @@ fn benchmarkCache(allocator: std.mem.Allocator) !void {
 
     var timer2 = time.Timer.start();
     const result2 = try rt2.renderString(source, vars2, "test");
-    const second_render_time = timer2.elapsed_ns();
+    const second_render_time = timer2.elapsedNs();
     allocator.free(result2);
 
     const speedup = @as(f64, @floatFromInt(first_render_time)) / @as(f64, @floatFromInt(second_render_time));
@@ -623,7 +620,7 @@ fn benchmarkAllocators(allocator: std.mem.Allocator) !void {
             const result_str = try rt.renderString(source, vars, "test");
             allocator.free(result_str);
 
-            try samples.add(timer.elapsed_ns());
+            try samples.add(timer.elapsedNs());
         }
 
         const result = samples.stats("General Purpose Allocator");

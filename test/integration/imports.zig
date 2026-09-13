@@ -1,10 +1,10 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
-const context = vibe_jinja.context;
-const loaders = vibe_jinja.loaders;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
+const context = zigjinja.context;
+const loaders = zigjinja.loaders;
 
 test "import basic" {
     var gpa = std.heap.DebugAllocator(.{}){};

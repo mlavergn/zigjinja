@@ -1,6 +1,6 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
+const zigjinja = @import("zigjinja");
 
 const qwen_fixed = @embedFile("templates/qwen3.5-3.6-froggeric-v21.3.jinja");
 
@@ -9,7 +9,7 @@ fn renderCase(json_source: []const u8) ![]const u8 {
     var parsed = try std.json.parseFromSlice(std.json.Value, allocator, json_source, .{});
     defer parsed.deinit();
 
-    var vars = std.StringHashMap(vibe_jinja.Value).init(allocator);
+    var vars = std.StringHashMap(zigjinja.Value).init(allocator);
     defer {
         var iterator = vars.iterator();
         while (iterator.next()) |entry| entry.value_ptr.deinit(allocator);
@@ -18,16 +18,16 @@ fn renderCase(json_source: []const u8) ![]const u8 {
 
     var iterator = parsed.value.object.iterator();
     while (iterator.next()) |entry| {
-        const converted = try vibe_jinja.json_value.toValue(allocator, entry.value_ptr.*);
+        const converted = try zigjinja.json_value.toValue(allocator, entry.value_ptr.*);
         errdefer converted.deinit(allocator);
         try vars.put(entry.key_ptr.*, converted);
     }
 
-    var environment = vibe_jinja.Environment.init(allocator);
+    var environment = zigjinja.Environment.init(allocator);
     defer environment.deinit();
     environment.undefined_behavior = .strict;
 
-    var runtime = vibe_jinja.runtime.Runtime.init(&environment, allocator);
+    var runtime = zigjinja.runtime.Runtime.init(&environment, allocator);
     defer runtime.deinit();
     return runtime.renderString(qwen_fixed, vars, "qwen3.5-3.6-froggeric-v21.3");
 }

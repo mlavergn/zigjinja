@@ -1,8 +1,8 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const optimizer = vibe_jinja.optimizer;
-const nodes = vibe_jinja.nodes;
+const zigjinja = @import("zigjinja");
+const optimizer = zigjinja.optimizer;
+const nodes = zigjinja.nodes;
 
 fn integerExpression(allocator: std.mem.Allocator, number: i64) !nodes.Expression {
     const literal = try allocator.create(nodes.IntegerLiteral);
@@ -78,7 +78,7 @@ test "optimizer transfers constant branches before destroying the if node" {
 
     try testing.expectEqual(@as(usize, 1), template.body.items.len);
     try testing.expectEqual(nodes.StmtTag.output, template.body.items[0].tag);
-    const retained = @as(*nodes.Output, @ptrCast(@alignCast(template.body.items[0])));
+    const retained: *nodes.Output = @ptrCast(@alignCast(template.body.items[0]));
     try testing.expectEqualStrings("reachable", retained.content);
 }
 
@@ -101,6 +101,6 @@ test "optimizer eliminates false branch and merges adjacent output" {
     try opt.optimize(&template);
 
     try testing.expectEqual(@as(usize, 1), template.body.items.len);
-    const merged = @as(*nodes.Output, @ptrCast(@alignCast(template.body.items[0])));
+    const merged: *nodes.Output = @ptrCast(@alignCast(template.body.items[0]));
     try testing.expectEqualStrings("hello world", merged.content);
 }

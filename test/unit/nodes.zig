@@ -1,9 +1,9 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const nodes = vibe_jinja.nodes;
-const value = vibe_jinja.value;
-const context = vibe_jinja.context;
+const zigjinja = @import("zigjinja");
+const nodes = zigjinja.nodes;
+const value = zigjinja.value;
+const context = zigjinja.context;
 
 fn integerExpression(allocator: std.mem.Allocator, number: i64) !nodes.Expression {
     const literal = try allocator.create(nodes.IntegerLiteral);
@@ -47,7 +47,7 @@ test "node name expression eval" {
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
-    var env = vibe_jinja.environment.Environment.init(allocator);
+    var env = zigjinja.environment.Environment.init(allocator);
     defer env.deinit();
 
     var vars = std.StringHashMap(value.Value).init(allocator);
@@ -73,7 +73,7 @@ test "node binary expression eval" {
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
-    var env = vibe_jinja.environment.Environment.init(allocator);
+    var env = zigjinja.environment.Environment.init(allocator);
     defer env.deinit();
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();

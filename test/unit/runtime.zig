@@ -1,10 +1,10 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const runtime = vibe_jinja.runtime;
-const environment = vibe_jinja.environment;
-const context = vibe_jinja.context;
-const value = vibe_jinja.value;
+const zigjinja = @import("zigjinja");
+const runtime = zigjinja.runtime;
+const environment = zigjinja.environment;
+const context = zigjinja.context;
+const value = zigjinja.value;
 
 test "runtime context initialization and local resolution" {
     var gpa = std.heap.DebugAllocator(.{}){};
@@ -102,9 +102,9 @@ test "runtime template reference initialization" {
     defer vars.deinit();
     var ctx = try context.Context.init(&env, vars, "test", allocator);
     defer ctx.deinit();
-    var compiler_instance = vibe_jinja.compiler.Compiler.init(&env, "test", allocator);
+    var compiler_instance = zigjinja.compiler.Compiler.init(&env, "test", allocator);
     defer compiler_instance.deinit();
-    var template = vibe_jinja.nodes.Template.init(allocator, 1, "test.jinja");
+    var template = zigjinja.nodes.Template.init(allocator, 1, "test.jinja");
     template.name = try allocator.dupe(u8, "test_template");
     defer template.deinit(allocator);
 

@@ -1,11 +1,10 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const extensions = vibe_jinja.extensions;
-const filters = vibe_jinja.filters;
-const value = vibe_jinja.value;
-const context = vibe_jinja.context;
-const environment = vibe_jinja.environment;
+const zigjinja = @import("zigjinja");
+const extensions = zigjinja.extensions;
+const filters = zigjinja.filters;
+const value = zigjinja.value;
+const environment = zigjinja.environment;
 
 test "extension registry init" {
     const allocator = testing.allocator;
@@ -135,14 +134,7 @@ test "extension add filter" {
     defer ext.deinit();
 
     const filterFn = struct {
-        fn filter(
-            alloc: std.mem.Allocator,
-            val: value.Value,
-            args: []value.Value,
-            kwargs: *const std.StringHashMap(value.Value),
-            ctx: ?*anyopaque,
-            env: ?*anyopaque,
-        ) filters.FilterError!value.Value {
+        fn filter(alloc: std.mem.Allocator, val: value.Value, args: []value.Value, kwargs: *const std.StringHashMap(value.Value), ctx: ?*anyopaque, env: ?*anyopaque) filters.FilterError!value.Value {
             _ = val;
             _ = args;
             _ = kwargs;
@@ -165,12 +157,7 @@ test "extension add test" {
     defer ext.deinit();
 
     const testFn = struct {
-        fn testImpl(
-            val: value.Value,
-            args: []const value.Value,
-            ctx: ?*anyopaque,
-            env: ?*anyopaque,
-        ) bool {
+        fn testImpl(val: value.Value, args: []const value.Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
             _ = val;
             _ = args;
             _ = ctx;
@@ -226,10 +213,10 @@ test "extension bind to environment" {
 
 test "do extension init" {
     const allocator = testing.allocator;
-    
+
     var do_ext = try extensions.DoExtension.init(allocator);
     defer do_ext.deinit();
-    
+
     try testing.expectEqualStrings("jinja2.ext.do", do_ext.extension.name);
     try testing.expect(do_ext.extension.tags.items.len == 1);
     try testing.expectEqualStrings("do", do_ext.extension.tags.items[0]);
@@ -237,10 +224,10 @@ test "do extension init" {
 
 test "debug extension init" {
     const allocator = testing.allocator;
-    
+
     var debug_ext = try extensions.DebugExtension.init(allocator);
     defer debug_ext.deinit();
-    
+
     try testing.expectEqualStrings("jinja2.ext.debug", debug_ext.extension.name);
     try testing.expect(debug_ext.extension.tags.items.len == 1);
     try testing.expectEqualStrings("debug", debug_ext.extension.tags.items[0]);
@@ -248,10 +235,10 @@ test "debug extension init" {
 
 test "loop control extension init" {
     const allocator = testing.allocator;
-    
+
     var lc_ext = try extensions.LoopControlExtension.init(allocator);
     defer lc_ext.deinit();
-    
+
     try testing.expectEqualStrings("jinja2.ext.loopcontrols", lc_ext.extension.name);
     try testing.expect(lc_ext.extension.tags.items.len == 2);
     try testing.expectEqualStrings("break", lc_ext.extension.tags.items[0]);

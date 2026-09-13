@@ -1,4 +1,4 @@
-//! Async Utilities for Vibe Jinja
+//! Async Utilities for Zig Jinja
 //!
 //! This module provides utilities for working with async operations in Jinja templates.
 //! It includes helpers for checking if values are awaitable, auto-awaiting async results,
@@ -214,15 +214,7 @@ pub const AsyncCallback = *const fn (result: AsyncResult) void;
 ///
 /// For now, executes synchronously and calls callback immediately.
 /// Future: integrate with event loop for true async execution.
-pub fn executeAsyncFilter(
-    filter: filters.Filter,
-    allocator: std.mem.Allocator,
-    val: Value,
-    args: []Value,
-    ctx: ?*context.Context,
-    env: ?*environment.Environment,
-    callback: AsyncCallback,
-) void {
+pub fn executeAsyncFilter(filter: filters.Filter, allocator: std.mem.Allocator, val: Value, args: []Value, ctx: ?*context.Context, env: ?*environment.Environment, callback: AsyncCallback) void {
     // Execute synchronously and call callback with result
     const result = filter.func(allocator, val, args, ctx, env) catch |err| {
         // Create failed async result
@@ -238,14 +230,7 @@ pub fn executeAsyncFilter(
 
 /// Execute an async test with callback
 /// Same pattern as executeAsyncFilter but for test functions.
-pub fn executeAsyncTest(
-    test_fn: *const fn (Value, []const Value, ?*context.Context, ?*environment.Environment) bool,
-    val: Value,
-    args: []const Value,
-    ctx: ?*context.Context,
-    env: ?*environment.Environment,
-    callback: AsyncCallback,
-) void {
+pub fn executeAsyncTest(test_fn: *const fn (Value, []const Value, ?*context.Context, ?*environment.Environment) bool, val: Value, args: []const Value, ctx: ?*context.Context, env: ?*environment.Environment, callback: AsyncCallback) void {
     // Execute test synchronously
     const result = test_fn(val, args, ctx, env);
 
@@ -256,14 +241,6 @@ pub fn executeAsyncTest(
 
 /// Common primitive types that are never awaitable
 /// These types can be returned immediately without checking
-const CommonPrimitives = enum {
-    integer,
-    float,
-    boolean,
-    string,
-    null_type,
-};
-
 /// Check if a value type is a common primitive (never awaitable)
 fn isCommonPrimitive(val: Value) bool {
     return switch (val) {

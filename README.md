@@ -1,27 +1,25 @@
-# Vibe Jinja
+# Zig Jinja
 
-![Vibe Jinja - A Jinja2 implementation in pure Zig](public/gremlinlabs-vibe-jinja.jpg)
+Zig Jinja - A Jinja2 implementation in pure Zig
 
 **A high-performance, Jinja2-compatible template engine for Zig.**
 
-Vibe Jinja implements the Jinja syntax and runtime features used by web templates, code generators, configuration tools, and Hugging Face chat templates. It is written in Zig 0.16.0, has no runtime dependencies beyond the Zig standard library, and exposes both AST and bytecode-backed rendering paths.
+Zig Jinja implements the Jinja syntax and runtime features used by web templates, code generators, configuration tools, and Hugging Face chat templates. It is written in Zig 0.16.0, has no runtime dependencies beyond the Zig standard library, and exposes both AST and bytecode-backed rendering paths.
 
 The project targets practical Jinja2 compatibility. Its unit and integration suites cover inheritance, includes, imports, macros, filters, tests, autoescaping, slicing, and production chat-template fixtures. Compatibility is not claimed for every Python/Jinja2 extension or edge case; consumers should test their own templates against both engines.
 
-Vibe Jinja is also a core component of [Vibe Mode](https://vibemode.ai).
-
 ## Performance
 
-On the checked-in render-only comparison suite, Vibe Jinja is faster than Python Jinja2 in all four comparable scenarios:
+On the checked-in render-only comparison suite, Zig Jinja is faster than Python Jinja2 in all four comparable scenarios:
 
-| Benchmark | Python Jinja2 avg | Vibe Jinja avg | Speedup |
+| Benchmark | Python Jinja2 avg | Zig Jinja avg | Speedup |
 | --- | ---: | ---: | ---: |
 | Simple template | 3,450 ns | 877 ns | 3.93x |
 | Loop template | 4,485 ns | 652 ns | 6.88x |
 | Conditional | 3,414 ns | 139 ns | 24.56x |
 | Filter chain | 4,006 ns | 222 ns | 18.05x |
 
-Measured on 2026-07-14 on Apple Silicon with Zig 0.15.2 ReleaseFast, Python 3.13.3, and Jinja2 3.1.6. Templates are precompiled and only rendering is timed. Each steady-state Vibe Jinja render made one backing-allocator allocation for the returned string.
+Measured on 2026-07-14 on Apple Silicon with Zig 0.15.2 ReleaseFast, Python 3.13.3, and Jinja2 3.1.6. Templates are precompiled and only rendering is timed. Each steady-state Zig Jinja render made one backing-allocator allocation for the returned string.
 
 Benchmark numbers are machine- and load-dependent. Regenerate the Python reference immediately before comparing:
 
@@ -36,7 +34,7 @@ zig build bench-compare -Doptimize=ReleaseFast
 zig build bench-check -Doptimize=ReleaseFast
 ```
 
-`bench-check` requires references for all four render scenarios and fails if Vibe Jinja is not faster than Python by both average and median timing. The current reference metadata is stored in `test/benchmarks/python_reference.json`.
+`bench-check` requires references for all four render scenarios and fails if Zig Jinja is not faster than Python by both average and median timing. The current reference metadata is stored in `test/benchmarks/python_reference.json`.
 
 ## Features
 
@@ -60,25 +58,25 @@ zig build bench-check -Doptimize=ReleaseFast
 Add the package:
 
 ```sh
-zig fetch --save git+https://github.com/gremlin-labs/vibe-jinja
+zig fetch --save git+https://github.com/inferise/zigjinja
 ```
 
 Then import its module in `build.zig`:
 
 ```zig
-const vibe_jinja = b.dependency("vibe_jinja", .{
+const zigjinja = b.dependency("zigjinja", .{
     .target = target,
     .optimize = optimize,
 });
 
-exe.root_module.addImport("vibe_jinja", vibe_jinja.module("vibe_jinja"));
+exe.root_module.addImport("zigjinja", zigjinja.module("zigjinja"));
 ```
 
 ## Quick start
 
 ```zig
 const std = @import("std");
-const jinja = @import("vibe_jinja");
+const jinja = @import("zigjinja");
 
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
@@ -168,6 +166,51 @@ try env.addFilter("shout", shout);
 
 The public callback contracts are `jinja.filters.FilterFn` and `jinja.tests.TestFn`.
 
+## Demos
+
+Two front ends over one fixture, `fixtures/report.md.jinja` — a markdown
+environment report rendered from live process facts: your login name, the working
+directory, the UTC clock, and a bounded listing of the directory the demo was
+launched from.
+
+```sh
+# Render the report once, to standard output.
+zig build run-demo
+
+# Print the JSON context instead of rendering it.
+zig build run-demo -- --context
+
+# Render a different template, or write the result to a file.
+zig build run-demo -- --template path/to/other.jinja --out report.md
+
+# Serve the playground: edit the template and the context side by side,
+# re-render on demand, preview the markdown.
+zig build demo
+```
+
+`zig build cli-demo` and `zig build web` build the two executables without
+running them.
+
+Both report **which backend executed the render**. `compile` picks bytecode
+unless the template uses a form on the fallback list, and nothing else in the
+repository makes that choice visible to a human — in the playground, adding a
+`{% filter upper %}` block flips the badge from `bytecode VM` to
+`AST interpreter` as you type. The playground also exposes `undefined_behavior`,
+so the difference between `strict` and `lenient` on a misspelled variable is one
+dropdown away.
+
+The web demo serves on loopback at a random port and opens a browser:
+
+| Variable | Effect |
+| --- | --- |
+| `ZIGJINJA_WEB_PORT` | Bind this port instead of a random one |
+| `ZIGJINJA_WEB_OPEN=0` | Do not launch a browser |
+
+It is a demo, not a server: one connection at a time, no TLS, no authentication.
+The markdown preview uses [marked](https://github.com/markedjs/marked), vendored
+under `web/vendor/` and served from the binary so the demo needs no network at
+all — see [web/vendor/README.md](web/vendor/README.md) for provenance.
+
 ## Build, test, and benchmark
 
 ```sh
@@ -187,6 +230,15 @@ zig build bench-diagnostic -Doptimize=ReleaseFast
 zig build bench-aot -Doptimize=ReleaseFast
 ```
 
+Formatting and linting run through `make`, and both fail on findings:
+
+```sh
+make format        # zig fmt .
+make format-check  # report what format would change, without writing
+make lint          # zlintpre + zlint against styleguide/zlint.json
+make validate      # clean -> format -> lint -> build -> test -> bench -> demos
+```
+
 See [test/README.md](test/README.md) for the complete test-step list, benchmark methodology, and reference setup.
 
 ## Compatibility notes
@@ -202,4 +254,4 @@ MIT. See [LICENSE.md](LICENSE.md).
 
 ## Acknowledgments
 
-Vibe Jinja is inspired by [Jinja2](https://github.com/pallets/jinja), maintained by the Pallets project.
+Zig Jinja is inspired by [Jinja2](https://github.com/pallets/jinja), maintained by the Pallets project.

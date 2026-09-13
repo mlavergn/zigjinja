@@ -784,7 +784,7 @@ pub const Lexer = struct {
         return Token.init(.STRING, self.source[start..], lineno, column, self.filename);
     }
 
-    // fallow-zig-ignore-next-line complexity-hot-function: this cohesive allocation-free scanner advances one cursor through integer, fraction, and exponent states; the token golden suite covers all transitions.
+    // This cohesive allocation-free scanner advances one cursor through integer, fraction, and exponent states; the token golden suite covers all transitions.
     fn tokenizeNumber(self: *Self, lineno: usize, column: usize) !Token {
         const start = self.cursor;
         var has_dot = false;

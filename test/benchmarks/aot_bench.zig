@@ -2,9 +2,9 @@
 //! Compares ahead-of-time compiled templates vs runtime interpreted templates
 
 const std = @import("std");
-const vibe_jinja = @import("vibe_jinja");
-const aot = vibe_jinja.aot_compiler;
-const time = vibe_jinja.time;
+const zigjinja = @import("zigjinja");
+const aot = zigjinja.aot_compiler;
+const time = zigjinja.time;
 
 fn runAotBenchmark(allocator: std.mem.Allocator, template: []const u8, name: []const u8, iterations: usize) !f64 {
     // Compile template once
@@ -20,35 +20,35 @@ fn runAotBenchmark(allocator: std.mem.Allocator, template: []const u8, name: []c
         allocator.free(result);
     }
 
-    return timer.elapsed_us() / @as(f64, @floatFromInt(iterations));
+    return timer.elapsedUs() / @as(f64, @floatFromInt(iterations));
 }
 
 fn runJitBenchmark(allocator: std.mem.Allocator, template: []const u8, iterations: usize) !f64 {
     // Create environment
-    var env = vibe_jinja.Environment.init(allocator);
+    var env = zigjinja.Environment.init(allocator);
     defer env.deinit();
 
     // Parse and compile template once
     const parsed = try env.fromString(template, "benchmark");
-    var compiled = try vibe_jinja.compiler.compile(&env, parsed, "benchmark", allocator);
+    var compiled = try zigjinja.compiler.compile(&env, parsed, "benchmark", allocator);
     defer compiled.deinit();
 
     // Create context once (reuse for all iterations)
-    var ctx_vars = std.StringHashMap(vibe_jinja.value.Value).init(allocator);
+    var ctx_vars = std.StringHashMap(zigjinja.value.Value).init(allocator);
     defer ctx_vars.deinit();
-    try ctx_vars.put("name", vibe_jinja.value.Value{ .string = "World" });
-    try ctx_vars.put("show", vibe_jinja.value.Value{ .boolean = true });
+    try ctx_vars.put("name", zigjinja.value.Value{ .string = "World" });
+    try ctx_vars.put("show", zigjinja.value.Value{ .boolean = true });
 
     // Add items list for loop templates
-    const list_ptr = try allocator.create(vibe_jinja.value.List);
-    list_ptr.* = vibe_jinja.value.List.init(allocator);
+    const list_ptr = try allocator.create(zigjinja.value.List);
+    list_ptr.* = zigjinja.value.List.init(allocator);
     defer list_ptr.deinit(allocator);
     for (0..5) |i| {
-        try list_ptr.append(vibe_jinja.value.Value{ .integer = @intCast(i) });
+        try list_ptr.append(zigjinja.value.Value{ .integer = @intCast(i) });
     }
-    try ctx_vars.put("items", vibe_jinja.value.Value{ .list = list_ptr });
+    try ctx_vars.put("items", zigjinja.value.Value{ .list = list_ptr });
 
-    var ctx = try vibe_jinja.context.Context.init(&env, ctx_vars, "benchmark", allocator);
+    var ctx = try zigjinja.context.Context.init(&env, ctx_vars, "benchmark", allocator);
     defer ctx.deinit();
 
     // Benchmark render iterations
@@ -59,7 +59,7 @@ fn runJitBenchmark(allocator: std.mem.Allocator, template: []const u8, iteration
         allocator.free(result);
     }
 
-    return timer.elapsed_us() / @as(f64, @floatFromInt(iterations));
+    return timer.elapsedUs() / @as(f64, @floatFromInt(iterations));
 }
 
 pub fn main() !void {
@@ -139,7 +139,7 @@ pub fn main() !void {
     std.debug.print("║                   SIMD String Operations Benchmark                      ║\n", .{});
     std.debug.print("╚════════════════════════════════════════════════════════════════════════╝\n\n", .{});
 
-    const simd = vibe_jinja.simd_utils;
+    const simd = zigjinja.simd_utils;
 
     // Create a large template-like string
     var large_template: [8192]u8 = undefined;
@@ -160,14 +160,14 @@ pub fn main() !void {
         for (0..simd_iterations) |_| {
             _ = simd.findOpenBrace(&large_template);
         }
-        const simd_time = timer.elapsed_us() / @as(f64, @floatFromInt(simd_iterations));
+        const simd_time = timer.elapsedUs() / @as(f64, @floatFromInt(simd_iterations));
 
         // Compare with std.mem.indexOfScalar
         timer = time.Timer.start();
         for (0..simd_iterations) |_| {
             _ = std.mem.indexOfScalar(u8, &large_template, '{');
         }
-        const std_time = timer.elapsed_us() / @as(f64, @floatFromInt(simd_iterations));
+        const std_time = timer.elapsedUs() / @as(f64, @floatFromInt(simd_iterations));
 
         const speedup = std_time / simd_time;
         std.debug.print("findOpenBrace (8KB): SIMD={d:.3}µs, std={d:.3}µs, speedup={d:.1}x\n", .{ simd_time, std_time, speedup });
@@ -179,7 +179,7 @@ pub fn main() !void {
         for (0..simd_iterations) |_| {
             _ = simd.containsHtmlSpecial(&large_template);
         }
-        const simd_time = timer.elapsed_us() / @as(f64, @floatFromInt(simd_iterations));
+        const simd_time = timer.elapsedUs() / @as(f64, @floatFromInt(simd_iterations));
 
         // Scalar comparison
         timer = time.Timer.start();
@@ -188,7 +188,7 @@ pub fn main() !void {
                 if (c == '<' or c == '>' or c == '&' or c == '"' or c == '\'') break;
             }
         }
-        const scalar_time = timer.elapsed_us() / @as(f64, @floatFromInt(simd_iterations));
+        const scalar_time = timer.elapsedUs() / @as(f64, @floatFromInt(simd_iterations));
 
         const speedup = scalar_time / simd_time;
         std.debug.print("containsHtmlSpecial (8KB): SIMD={d:.3}µs, scalar={d:.3}µs, speedup={d:.1}x\n", .{ simd_time, scalar_time, speedup });

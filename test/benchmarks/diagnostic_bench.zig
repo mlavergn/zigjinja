@@ -1,7 +1,7 @@
 //! Diagnostic Benchmark Suite
 //!
 //! This benchmark suite provides detailed diagnostics for performance profiling
-//! to identify bottlenecks in the vibe-jinja template engine.
+//! to identify bottlenecks in the Zig Jinja template engine.
 //!
 //! # Running the Diagnostics
 //!
@@ -21,15 +21,15 @@
 //! - **context_derive**: Context derivation cost
 
 const std = @import("std");
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
-const context = vibe_jinja.context;
-const value_mod = vibe_jinja.value;
-const compiler = vibe_jinja.compiler;
-const diagnostics = vibe_jinja.diagnostics;
-const CountingAllocator = vibe_jinja.counting_allocator.CountingAllocator;
-const time = vibe_jinja.time;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
+const context = zigjinja.context;
+const value_mod = zigjinja.value;
+const compiler = zigjinja.compiler;
+const diagnostics = zigjinja.diagnostics;
+const CountingAllocator = zigjinja.counting_allocator.CountingAllocator;
+const time = zigjinja.time;
 
 /// Benchmark scenario configuration
 const Scenario = struct {
@@ -255,11 +255,7 @@ fn freeContext(allocator: std.mem.Allocator, vars: *std.StringHashMap(context.Va
 }
 
 /// Run a single scenario with diagnostics
-fn runScenario(
-    allocator: std.mem.Allocator,
-    scenario: *const Scenario,
-    diag: *diagnostics.RenderDiagnostics,
-) !void {
+fn runScenario(allocator: std.mem.Allocator, scenario: *const Scenario, diag: *diagnostics.RenderDiagnostics) !void {
     var env = environment.Environment.init(allocator);
     defer env.deinit();
 
@@ -297,7 +293,7 @@ fn runScenario(
         };
         allocator.free(result);
 
-        const elapsed = timer.elapsed_ns();
+        const elapsed = timer.elapsedNs();
         total_ns += elapsed;
         min_ns = @min(min_ns, elapsed);
         max_ns = @max(max_ns, elapsed);
@@ -350,8 +346,8 @@ pub fn runDiagnostics() !void {
     std.debug.print(
         \\
         \\╔═══════════════════════════════════════════════════════════════════════════╗
-        \\║           vibe-jinja Diagnostic Benchmark Suite                            ║
-        \\║           Phase 0: Profiling & Diagnosis                                   ║
+        \\║           Zig Jinja Diagnostic Benchmark Suite                            ║
+        \\║           Phase 0: Profiling & Diagnosis                                  ║
         \\╚═══════════════════════════════════════════════════════════════════════════╝
         \\
     , .{});

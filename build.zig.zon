@@ -1,17 +1,20 @@
 .{
-    .name = .vibe_jinja,
-    .version = "1.4.0",
-    .fingerprint = 0x2cc7375cfe3711db, // Changing this has security and trust implications.
+    .name = .zigjinja,
+    .version = "2.0.0",
+    .fingerprint = 0x212f8749e3fa39b4, // Changing this has security and trust implications.
     .minimum_zig_version = "0.16.0",
     .dependencies = .{},
     .paths = .{
         "build.zig",
         "build.zig.zon",
         "src",
+        "cli",
+        "web",
+        "fixtures",
         "LICENSE.md",
     },
     .modules = .{
-        .vibe_jinja = .{
+        .zigjinja = .{
             .path = "src/root.zig",
             .dependencies = .{},
         },

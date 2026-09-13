@@ -227,12 +227,7 @@ pub const Extension = struct {
     /// Call a method of the extension
     /// This is a shortcut for attr() + Call node
     /// Matches Python's Extension.call_method() method
-    pub fn callMethod(
-        self: *const Self,
-        method_name: []const u8,
-        args: ?std.ArrayList(nodes.Expression),
-        lineno: ?usize,
-    ) !nodes.Expression {
+    pub fn callMethod(self: *const Self, method_name: []const u8, args: ?std.ArrayList(nodes.Expression), lineno: ?usize) !nodes.Expression {
         // Create extension attribute reference
         const ext_attr = try self.attr(method_name, lineno);
 

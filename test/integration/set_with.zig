@@ -1,9 +1,9 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
-const context = vibe_jinja.context;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
+const context = zigjinja.context;
 
 test "set statement" {
     var gpa = std.heap.DebugAllocator(.{}){};
@@ -152,7 +152,7 @@ test "namespace dict access" {
     var rt = runtime.Runtime.init(&env, allocator);
     defer rt.deinit();
 
-    const value = vibe_jinja.value;
+    const value = zigjinja.value;
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer {
         var iter = vars.iterator();

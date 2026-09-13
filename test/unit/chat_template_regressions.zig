@@ -7,10 +7,10 @@
 //! - split() string method / filter
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
-const value = vibe_jinja.value;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
+const value = zigjinja.value;
 
 /// Render a template with no variables and compare against expected output
 fn expectRender(expected: []const u8, source: []const u8) !void {
@@ -79,8 +79,8 @@ test "string predicate methods support chat-template guards" {
 
 test "mapping items method supports tuple loop targets" {
     try expectRender(
-        "name=vibe-jinja",
-        "{% for key, item in dict(name='vibe-jinja').items() %}{{ key }}={{ item }}{% endfor %}",
+        "name=zigjinja",
+        "{% for key, item in dict(name='zigjinja').items() %}{{ key }}={{ item }}{% endfor %}",
     );
 }
 

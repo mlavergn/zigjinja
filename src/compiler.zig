@@ -292,12 +292,7 @@ pub const CompiledTemplate = struct {
     ///     .debug_trace = true, // Enable filter tracing
     /// });
     /// ```
-    pub fn renderWithOptions(
-        self: *Self,
-        ctx: *context.Context,
-        allocator: std.mem.Allocator,
-        options: environment.RenderOptions,
-    ) ![]const u8 {
+    pub fn renderWithOptions(self: *Self, ctx: *context.Context, allocator: std.mem.Allocator, options: environment.RenderOptions) ![]const u8 {
         // Record start time for timeout checking
         const render_timer = time.Timer.start();
 
@@ -317,7 +312,7 @@ pub const CompiledTemplate = struct {
 
         // Check timeout before starting
         if (options.timeout_ms) |timeout| {
-            const elapsed = render_timer.elapsed_ms();
+            const elapsed = render_timer.elapsedMs();
             if (elapsed > timeout) {
                 if (options.debug_trace) {
                     std.debug.print("[RENDER] TIMEOUT before start (elapsed={d}ms, limit={d}ms)\n", .{ elapsed, timeout });
@@ -349,7 +344,7 @@ pub const CompiledTemplate = struct {
 
         // Final timeout check
         if (options.timeout_ms) |timeout| {
-            const elapsed = render_timer.elapsed_ms();
+            const elapsed = render_timer.elapsedMs();
             if (elapsed > timeout) {
                 if (options.debug_trace) {
                     std.debug.print("[RENDER] TIMEOUT after completion (elapsed={d}ms, limit={d}ms)\n", .{ elapsed, timeout });
@@ -359,7 +354,7 @@ pub const CompiledTemplate = struct {
         }
 
         if (options.debug_trace) {
-            const elapsed = render_timer.elapsed_ms();
+            const elapsed = render_timer.elapsedMs();
             std.debug.print("[RENDER] COMPLETE template={s} elapsed={d}ms\n", .{ self.template.base.filename orelse "<string>", elapsed });
         }
 
@@ -458,7 +453,7 @@ pub const Compiler = struct {
                     // Multiple extends - error (Jinja2 allows only one at top level)
                     return exceptions.TemplateError.RuntimeError;
                 }
-                const extends_stmt = @as(*nodes.Extends, @ptrCast(@alignCast(stmt)));
+                const extends_stmt: *nodes.Extends = @ptrCast(@alignCast(stmt));
                 try self.visitExtends(extends_stmt, frame, ctx, node);
                 extends_processed = true;
                 body_start_idx = i + 1;
@@ -502,17 +497,17 @@ pub const Compiler = struct {
         for (statements) |stmt| {
             switch (stmt.tag) {
                 .block => {
-                    const block = @as(*nodes.Block, @ptrCast(@alignCast(stmt)));
+                    const block: *nodes.Block = @ptrCast(@alignCast(stmt));
                     if (prepend) try ctx.prependBlock(block.name, block) else try ctx.addBlock(block.name, block);
                     try self.registerBlocks(ctx, block.body.items, prepend, depth + 1);
                 },
                 .for_loop => {
-                    const for_loop = @as(*nodes.For, @ptrCast(@alignCast(stmt)));
+                    const for_loop: *nodes.For = @ptrCast(@alignCast(stmt));
                     try self.registerBlocks(ctx, for_loop.body.items, prepend, depth + 1);
                     try self.registerBlocks(ctx, for_loop.else_body.items, prepend, depth + 1);
                 },
                 .if_stmt => {
-                    const if_stmt = @as(*nodes.If, @ptrCast(@alignCast(stmt)));
+                    const if_stmt: *nodes.If = @ptrCast(@alignCast(stmt));
                     try self.registerBlocks(ctx, if_stmt.body.items, prepend, depth + 1);
                     for (if_stmt.elif_bodies.items) |body| try self.registerBlocks(ctx, body.items, prepend, depth + 1);
                     try self.registerBlocks(ctx, if_stmt.else_body.items, prepend, depth + 1);
@@ -534,7 +529,7 @@ pub const Compiler = struct {
         // Use switch statement for type-safe dispatch
         return switch (stmt.tag) {
             .output => {
-                const output = @as(*nodes.Output, @ptrCast(@alignCast(stmt)));
+                const output: *nodes.Output = @ptrCast(@alignCast(stmt));
                 return try self.visitOutput(output, frame, ctx);
             },
             .comment => {
@@ -542,51 +537,51 @@ pub const Compiler = struct {
                 return try self.allocator.dupe(u8, "");
             },
             .for_loop => {
-                const for_stmt = @as(*nodes.For, @ptrCast(@alignCast(stmt)));
+                const for_stmt: *nodes.For = @ptrCast(@alignCast(stmt));
                 return try self.visitFor(for_stmt, frame, ctx);
             },
             .if_stmt => {
-                const if_stmt = @as(*nodes.If, @ptrCast(@alignCast(stmt)));
+                const if_stmt: *nodes.If = @ptrCast(@alignCast(stmt));
                 return try self.visitIf(if_stmt, frame, ctx);
             },
             .continue_stmt => {
-                const continue_stmt = @as(*nodes.ContinueStmt, @ptrCast(@alignCast(stmt)));
+                const continue_stmt: *nodes.ContinueStmt = @ptrCast(@alignCast(stmt));
                 return try self.visitContinue(continue_stmt, frame, ctx);
             },
             .break_stmt => {
-                const break_stmt = @as(*nodes.BreakStmt, @ptrCast(@alignCast(stmt)));
+                const break_stmt: *nodes.BreakStmt = @ptrCast(@alignCast(stmt));
                 return try self.visitBreak(break_stmt, frame, ctx);
             },
             .macro => {
-                const macro_stmt = @as(*nodes.Macro, @ptrCast(@alignCast(stmt)));
+                const macro_stmt: *nodes.Macro = @ptrCast(@alignCast(stmt));
                 return try self.visitMacro(macro_stmt, frame, ctx);
             },
             .call => {
-                const call_stmt = @as(*nodes.Call, @ptrCast(@alignCast(stmt)));
+                const call_stmt: *nodes.Call = @ptrCast(@alignCast(stmt));
                 return try self.visitCall(call_stmt, frame, ctx);
             },
             .call_block => {
-                const call_block_stmt = @as(*nodes.CallBlock, @ptrCast(@alignCast(stmt)));
+                const call_block_stmt: *nodes.CallBlock = @ptrCast(@alignCast(stmt));
                 return try self.visitCallBlock(call_block_stmt, frame, ctx);
             },
             .set => {
-                const set_stmt = @as(*nodes.Set, @ptrCast(@alignCast(stmt)));
+                const set_stmt: *nodes.Set = @ptrCast(@alignCast(stmt));
                 return try self.visitSet(set_stmt, frame, ctx);
             },
             .with => {
-                const with_stmt = @as(*nodes.With, @ptrCast(@alignCast(stmt)));
+                const with_stmt: *nodes.With = @ptrCast(@alignCast(stmt));
                 return try self.visitWith(with_stmt, frame, ctx);
             },
             .filter_block => {
-                const filter_block_stmt = @as(*nodes.FilterBlock, @ptrCast(@alignCast(stmt)));
+                const filter_block_stmt: *nodes.FilterBlock = @ptrCast(@alignCast(stmt));
                 return try self.visitFilterBlock(filter_block_stmt, frame, ctx);
             },
             .autoescape => {
-                const autoescape_stmt = @as(*nodes.Autoescape, @ptrCast(@alignCast(stmt)));
+                const autoescape_stmt: *nodes.Autoescape = @ptrCast(@alignCast(stmt));
                 return try self.visitAutoescape(autoescape_stmt, frame, ctx);
             },
             .block => {
-                const block_stmt = @as(*nodes.Block, @ptrCast(@alignCast(stmt)));
+                const block_stmt: *nodes.Block = @ptrCast(@alignCast(stmt));
                 return try self.visitBlock(block_stmt, frame, ctx);
             },
             .extends => {
@@ -594,23 +589,23 @@ pub const Compiler = struct {
                 return try self.allocator.dupe(u8, "");
             },
             .include => {
-                const include_stmt = @as(*nodes.Include, @ptrCast(@alignCast(stmt)));
+                const include_stmt: *nodes.Include = @ptrCast(@alignCast(stmt));
                 return try self.visitInclude(include_stmt, frame, ctx);
             },
             .import => {
-                const import_stmt = @as(*nodes.Import, @ptrCast(@alignCast(stmt)));
+                const import_stmt: *nodes.Import = @ptrCast(@alignCast(stmt));
                 return try self.visitImport(import_stmt, frame, ctx);
             },
             .from_import => {
-                const from_import_stmt = @as(*nodes.FromImport, @ptrCast(@alignCast(stmt)));
+                const from_import_stmt: *nodes.FromImport = @ptrCast(@alignCast(stmt));
                 return try self.visitFromImport(from_import_stmt, frame, ctx);
             },
             .expr_stmt => {
-                const expr_stmt = @as(*nodes.ExprStmt, @ptrCast(@alignCast(stmt)));
+                const expr_stmt: *nodes.ExprStmt = @ptrCast(@alignCast(stmt));
                 return try self.visitExprStmt(expr_stmt, frame, ctx);
             },
             .debug_stmt => {
-                const debug_stmt = @as(*nodes.DebugStmt, @ptrCast(@alignCast(stmt)));
+                const debug_stmt: *nodes.DebugStmt = @ptrCast(@alignCast(stmt));
                 return try self.visitDebugStmt(debug_stmt, frame, ctx);
             },
         };
@@ -694,7 +689,7 @@ pub const Compiler = struct {
     fn checkTimeout(self: *Self) !void {
         if (self.render_timeout_ms) |timeout| {
             const timer = self.render_timer orelse return;
-            const elapsed = timer.elapsed_ms();
+            const elapsed = timer.elapsedMs();
             if (elapsed > timeout) {
                 if (self.debug_trace) {
                     std.debug.print("[TIMEOUT] Execution timeout exceeded (elapsed={d}ms, limit={d}ms)\n", .{ elapsed, timeout });
@@ -821,7 +816,7 @@ pub const Compiler = struct {
 
         // Debug trace: log filter exit with timing
         if (self.debug_trace) {
-            const filter_elapsed = filter_timer.?.elapsed_ms();
+            const filter_elapsed = filter_timer.?.elapsedMs();
             std.debug.print("[FILTER] {s} EXIT ({d}ms)\n", .{ node.name, filter_elapsed });
         }
 
@@ -1171,7 +1166,7 @@ pub const Compiler = struct {
 
         // Debug trace: log test exit with timing
         if (self.debug_trace) {
-            const test_elapsed = test_timer.?.elapsed_ms();
+            const test_elapsed = test_timer.?.elapsedMs();
             std.debug.print("[TEST] {s} result={} EXIT ({d}ms)\n", .{ node.name, result, test_elapsed });
         }
 
@@ -1521,9 +1516,9 @@ pub const Compiler = struct {
         }
         if (attribute.node == .name) {
             if (ctx.getImportedModule(attribute.node.name.name)) |module_handle| {
-                const module = @as(*runtime_types.TemplateModule, @ptrCast(@alignCast(module_handle)));
+                const module: *runtime_types.TemplateModule = @ptrCast(@alignCast(module_handle));
                 if (module.getMacro(attribute.attr)) |macro_handle| {
-                    const macro = @as(*nodes.Macro, @ptrCast(@alignCast(macro_handle)));
+                    const macro: *nodes.Macro = @ptrCast(@alignCast(macro_handle));
                     return .{ .string = try self.callMacro(macro, node.args.items, node.kwargs, frame, ctx, null) };
                 }
             }
@@ -1581,7 +1576,7 @@ pub const Compiler = struct {
             return try caller.deepCopy(self.allocator);
         }
         const macro_handle = ctx.getMacro(name) orelse return null;
-        const macro = @as(*nodes.Macro, @ptrCast(@alignCast(macro_handle)));
+        const macro: *nodes.Macro = @ptrCast(@alignCast(macro_handle));
         return .{ .string = try self.callMacro(macro, node.args.items, node.kwargs, frame, ctx, null) };
     }
 
@@ -1767,7 +1762,7 @@ pub const Compiler = struct {
                 const macro_handle = ctx.getMacro(name_str) orelse {
                     return exceptions.TemplateError.RuntimeError;
                 };
-                const macro = @as(*nodes.Macro, @ptrCast(@alignCast(macro_handle)));
+                const macro: *nodes.Macro = @ptrCast(@alignCast(macro_handle));
                 return try self.callMacro(macro, node.args.items, node.kwargs, frame, ctx, null);
             },
         };
@@ -1776,7 +1771,7 @@ pub const Compiler = struct {
         const macro_handle = ctx.getMacro(macro_name) orelse {
             return exceptions.TemplateError.RuntimeError;
         };
-        const macro = @as(*nodes.Macro, @ptrCast(@alignCast(macro_handle)));
+        const macro: *nodes.Macro = @ptrCast(@alignCast(macro_handle));
 
         return try self.callMacro(macro, node.args.items, node.kwargs, frame, ctx, null);
     }
@@ -1921,7 +1916,7 @@ pub const Compiler = struct {
         const macro_handle = ctx.getMacro(macro_name) orelse {
             return exceptions.TemplateError.RuntimeError;
         };
-        const macro = @as(*nodes.Macro, @ptrCast(@alignCast(macro_handle)));
+        const macro: *nodes.Macro = @ptrCast(@alignCast(macro_handle));
 
         // Render call block body to pass as caller
         var caller_body = std.ArrayList(u8).empty;
@@ -1960,16 +1955,7 @@ pub const Compiler = struct {
         return try self.callMacro(macro, args.items, kwargs, frame, ctx, caller_value);
     }
 
-    fn bindMacroParameters(
-        self: *Self,
-        macro: *nodes.Macro,
-        args: []nodes.Expression,
-        kwargs: std.StringHashMap(nodes.Expression),
-        source_frame: *Frame,
-        macro_frame: *Frame,
-        ctx: *context.Context,
-        used_kwargs: *std.StringHashMap(void),
-    ) !void {
+    fn bindMacroParameters(self: *Self, macro: *nodes.Macro, args: []nodes.Expression, kwargs: std.StringHashMap(nodes.Expression), source_frame: *Frame, macro_frame: *Frame, ctx: *context.Context, used_kwargs: *std.StringHashMap(void)) !void {
         try used_kwargs.ensureTotalCapacity(@intCast(macro.args.items.len));
         for (macro.args.items, 0..) |macro_arg, index| {
             var argument: ?value_mod.Value = null;
@@ -1993,14 +1979,7 @@ pub const Compiler = struct {
         }
     }
 
-    fn bindMacroVarargs(
-        self: *Self,
-        macro: *nodes.Macro,
-        args: []nodes.Expression,
-        source_frame: *Frame,
-        macro_frame: *Frame,
-        ctx: *context.Context,
-    ) !void {
+    fn bindMacroVarargs(self: *Self, macro: *nodes.Macro, args: []nodes.Expression, source_frame: *Frame, macro_frame: *Frame, ctx: *context.Context) !void {
         const expected = macro.args.items.len;
         if (!macro.catch_varargs) {
             if (args.len > expected) return exceptions.TemplateError.RuntimeError;
@@ -2020,15 +1999,7 @@ pub const Compiler = struct {
         try macro_frame.set("varargs", .{ .list = varargs });
     }
 
-    fn bindMacroKwargs(
-        self: *Self,
-        macro: *nodes.Macro,
-        kwargs: std.StringHashMap(nodes.Expression),
-        used_kwargs: *const std.StringHashMap(void),
-        source_frame: *Frame,
-        macro_frame: *Frame,
-        ctx: *context.Context,
-    ) !void {
+    fn bindMacroKwargs(self: *Self, macro: *nodes.Macro, kwargs: std.StringHashMap(nodes.Expression), used_kwargs: *const std.StringHashMap(void), source_frame: *Frame, macro_frame: *Frame, ctx: *context.Context) !void {
         if (!macro.catch_kwargs) {
             var iterator = kwargs.iterator();
             while (iterator.next()) |entry| {
@@ -2061,15 +2032,7 @@ pub const Compiler = struct {
     }
 
     /// Helper function to call a macro with arguments
-    fn callMacro(
-        self: *Self,
-        macro: *nodes.Macro,
-        args: []nodes.Expression,
-        kwargs: std.StringHashMap(nodes.Expression),
-        frame: *Frame,
-        ctx: *context.Context,
-        caller: ?value_mod.Value,
-    ) ![]const u8 {
+    fn callMacro(self: *Self, macro: *nodes.Macro, args: []nodes.Expression, kwargs: std.StringHashMap(nodes.Expression), frame: *Frame, ctx: *context.Context, caller: ?value_mod.Value) ![]const u8 {
         var macro_frame = Frame.init("macro", frame, self.allocator);
         defer macro_frame.deinit();
         var used_kwargs = std.StringHashMap(void).init(self.allocator);
@@ -2335,7 +2298,7 @@ pub const Compiler = struct {
         // Then process the grandparent inheritance chain.
         for (parent_template.body.items) |stmt| {
             if (stmt.tag == .extends) {
-                const extends_stmt = @as(*nodes.Extends, @ptrCast(@alignCast(stmt)));
+                const extends_stmt: *nodes.Extends = @ptrCast(@alignCast(stmt));
                 // Evaluate template name
                 var temp_frame = Frame.init("temp", null, self.allocator);
                 defer temp_frame.deinit();
@@ -2421,7 +2384,7 @@ pub const Compiler = struct {
                 },
                 .output => {
                     // Check if output is just whitespace
-                    const output = @as(*nodes.Output, @ptrCast(@alignCast(stmt)));
+                    const output: *nodes.Output = @ptrCast(@alignCast(stmt));
                     // If it has expression nodes, it's content
                     if (output.nodes.items.len > 0) {
                         return true;
@@ -2447,7 +2410,7 @@ pub const Compiler = struct {
     pub fn renderBlock(self: *Self, block_name: []const u8, current_block: *nodes.Block, frame: *Frame, ctx: *context.Context) ![]const u8 {
         // Get the super block (parent block in stack)
         if (ctx.getSuperBlock(block_name, current_block)) |super_block_handle| {
-            const super_block = @as(*nodes.Block, @ptrCast(@alignCast(super_block_handle)));
+            const super_block: *nodes.Block = @ptrCast(@alignCast(super_block_handle));
             // Render this exact parent block; ordinary visitBlock dispatch would
             // select the child override again and recurse forever.
             return try self.renderSelectedBlock(super_block, frame, ctx);
@@ -2505,12 +2468,7 @@ pub const Compiler = struct {
         return try self.visitTemplate(included_template, &include_frame, &include_ctx);
     }
 
-    fn createTemplateModule(
-        self: *Self,
-        template: *nodes.Template,
-        ctx: *context.Context,
-        owner_allocator: std.mem.Allocator,
-    ) !runtime_types.TemplateModule {
+    fn createTemplateModule(self: *Self, template: *nodes.Template, ctx: *context.Context, owner_allocator: std.mem.Allocator) !runtime_types.TemplateModule {
         var module_frame = Frame.init("module", null, self.allocator);
         defer module_frame.deinit();
 

@@ -1,9 +1,9 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
-const value = vibe_jinja.value;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
+const value = zigjinja.value;
 
 test "test expression defined" {
     var gpa = std.heap.DebugAllocator(.{}){};
@@ -17,7 +17,7 @@ test "test expression defined" {
     defer rt.deinit();
 
     const source = "{{ 'hello' is defined }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -39,7 +39,7 @@ test "test expression empty" {
     defer rt.deinit();
 
     const source = "{{ '' is empty }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -61,7 +61,7 @@ test "test expression even" {
     defer rt.deinit();
 
     const source = "{{ 4 is even }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -83,7 +83,7 @@ test "test expression odd" {
     defer rt.deinit();
 
     const source = "{{ 5 is odd }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -105,7 +105,7 @@ test "test expression divisibleby" {
     defer rt.deinit();
 
     const source = "{{ 10 is divisibleby(5) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -127,7 +127,7 @@ test "test expression equalto" {
     defer rt.deinit();
 
     const source = "{{ 5 is equalto(5) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -149,7 +149,7 @@ test "test expression string" {
     defer rt.deinit();
 
     const source = "{{ 'hello' is string }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -171,7 +171,7 @@ test "test expression number" {
     defer rt.deinit();
 
     const source = "{{ 42 is number }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -193,7 +193,7 @@ test "test expression boolean" {
     defer rt.deinit();
 
     const source = "{{ true is boolean }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -215,7 +215,7 @@ test "test expression integer" {
     defer rt.deinit();
 
     const source = "{{ 42 is integer }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -237,7 +237,7 @@ test "test expression float" {
     defer rt.deinit();
 
     const source = "{{ 3.14 is float }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -259,12 +259,12 @@ test "test expression mapping" {
     defer rt.deinit();
 
     const source = "{{ user is mapping }}";
-    
+
     // Create dict value
     const dict = try allocator.create(value.Dict);
     dict.* = value.Dict.init(allocator);
     defer dict.deinit(allocator);
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
     const user_key = try allocator.dupe(u8, "user");
@@ -289,12 +289,12 @@ test "test expression sequence" {
     defer rt.deinit();
 
     const source = "{{ items is sequence }}";
-    
+
     // Create list value
     const list = try allocator.create(value.List);
     list.* = value.List.init(allocator);
     defer list.deinit(allocator);
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
     const items_key = try allocator.dupe(u8, "items");
@@ -319,7 +319,7 @@ test "test expression iterable" {
     defer rt.deinit();
 
     const source = "{{ 'hello' is iterable }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -341,7 +341,7 @@ test "test expression none" {
     defer rt.deinit();
 
     const source = "{{ null is none }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -368,7 +368,7 @@ test "test expression lt" {
 
     // Test: {{ 2 is lt(3) }} -> true
     const source = "{{ 2 is lt(3) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -391,7 +391,7 @@ test "test expression lt false" {
 
     // Test: {{ 2 is lt(2) }} -> false
     const source = "{{ 2 is lt(2) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -414,7 +414,7 @@ test "test expression le" {
 
     // Test: {{ 2 is le(2) }} -> true
     const source = "{{ 2 is le(2) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -437,7 +437,7 @@ test "test expression le false" {
 
     // Test: {{ 2 is le(1) }} -> false
     const source = "{{ 2 is le(1) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -460,7 +460,7 @@ test "test expression gt" {
 
     // Test: {{ 2 is gt(1) }} -> true
     const source = "{{ 2 is gt(1) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -483,7 +483,7 @@ test "test expression gt false" {
 
     // Test: {{ 2 is gt(2) }} -> false
     const source = "{{ 2 is gt(2) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -506,7 +506,7 @@ test "test expression ge" {
 
     // Test: {{ 2 is ge(2) }} -> true
     const source = "{{ 2 is ge(2) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -529,7 +529,7 @@ test "test expression ge false" {
 
     // Test: {{ 2 is ge(3) }} -> false
     const source = "{{ 2 is ge(3) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -552,7 +552,7 @@ test "test expression ne" {
 
     // Test: {{ 2 is ne(3) }} -> true
     const source = "{{ 2 is ne(3) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -575,7 +575,7 @@ test "test expression ne false" {
 
     // Test: {{ 2 is ne(2) }} -> false
     const source = "{{ 2 is ne(2) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -598,7 +598,7 @@ test "test expression eq" {
 
     // Test: {{ 2 is eq(2) }} -> true (alias for equalto)
     const source = "{{ 2 is eq(2) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -621,7 +621,7 @@ test "test expression lessthan alias" {
 
     // Test: {{ 0 is lessthan(1) }} -> true
     const source = "{{ 0 is lessthan(1) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -644,7 +644,7 @@ test "test expression greaterthan alias" {
 
     // Test: {{ 1 is greaterthan(0) }} -> true
     const source = "{{ 1 is greaterthan(0) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -659,11 +659,11 @@ test "test expression greaterthan alias" {
 // Reference: test_types parametrized test
 // =============================================================================
 
-// Note: Type tests for none/true/false literals have different behavior in vibe-jinja
+// Note: Type tests for none/true/false literals have different behavior in zigjinja
 // "none is none", "true is true", "false is false" tests are skipped in template context
 // These are verified through the unit tests in tests.zig
 
-// Note: "false is false" test behavior differs in vibe-jinja vs Jinja2
+// Note: "false is false" test behavior differs in Zig Jinja vs Jinja2
 // This is tested through the unit tests in tests.zig
 
 test "test expression 42 is integer" {
@@ -750,7 +750,7 @@ test "test expression string is string" {
     try testing.expectEqualStrings("true", result);
 }
 
-// Note: String/list/dict sequence/mapping tests have different behavior in vibe-jinja
+// Note: String/list/dict sequence/mapping tests have different behavior in zigjinja
 // compared to Jinja2. These are tested through the unit tests in tests.zig
 
 // =============================================================================

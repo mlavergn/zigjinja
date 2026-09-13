@@ -1,10 +1,10 @@
 const std = @import("std");
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const context = vibe_jinja.context;
-const value_mod = vibe_jinja.value;
-const CountingAllocator = vibe_jinja.counting_allocator.CountingAllocator;
-const time = vibe_jinja.time;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const context = zigjinja.context;
+const value_mod = zigjinja.value;
+const CountingAllocator = zigjinja.counting_allocator.CountingAllocator;
+const time = zigjinja.time;
 
 /// Fair comparison benchmark - matches Python Jinja2 benchmark methodology exactly:
 /// pre-compiled template, pre-built context, per-iteration timing of render() only.
@@ -71,13 +71,7 @@ const BenchStats = struct {
 
 /// Time `iterations` render() calls (after `warmup` untimed calls), then measure
 /// backing-allocator traffic per render with a counting allocator.
-fn benchRender(
-    compiled: *vibe_jinja.CompiledTemplate,
-    ctx: *context.Context,
-    allocator: std.mem.Allocator,
-    iterations: usize,
-    warmup: usize,
-) !BenchStats {
+fn benchRender(compiled: *zigjinja.CompiledTemplate, ctx: *context.Context, allocator: std.mem.Allocator, iterations: usize, warmup: usize) !BenchStats {
     for (0..warmup) |_| {
         const result = try compiled.render(ctx, allocator);
         allocator.free(result);
@@ -90,7 +84,7 @@ fn benchRender(
     for (samples) |*s| {
         timer.reset();
         const result = try compiled.render(ctx, allocator);
-        s.* = timer.elapsed_ns();
+        s.* = timer.elapsedNs();
         allocator.free(result);
     }
 
@@ -177,7 +171,7 @@ pub fn main(init: std.process.Init) !void {
 
     std.debug.print("\n", .{});
     std.debug.print("╔═══════════════════════════════════════════════════════════════════╗\n", .{});
-    std.debug.print("║     vibe-jinja vs Python Jinja2 - Fair Comparison                 ║\n", .{});
+    std.debug.print("║     Zig Jinja vs Python Jinja2 - Fair Comparison                  ║\n", .{});
     std.debug.print("║     (Pre-compiled templates, render-only timing)                  ║\n", .{});
     std.debug.print("╚═══════════════════════════════════════════════════════════════════╝\n", .{});
     std.debug.print("\n", .{});
@@ -191,7 +185,7 @@ pub fn main(init: std.process.Init) !void {
         defer env.deinit();
 
         const template = try env.fromString("Hello {{ name }}!", "simple");
-        var compiled = try vibe_jinja.compiler.compile(&env, template, "simple", allocator);
+        var compiled = try zigjinja.compiler.compile(&env, template, "simple", allocator);
         defer compiled.deinit();
 
         var vars = std.StringHashMap(context.Value).init(allocator);
@@ -215,7 +209,7 @@ pub fn main(init: std.process.Init) !void {
         defer env.deinit();
 
         const template = try env.fromString("{% for item in items %}{{ item }}{% endfor %}", "loop");
-        var compiled = try vibe_jinja.compiler.compile(&env, template, "loop", allocator);
+        var compiled = try zigjinja.compiler.compile(&env, template, "loop", allocator);
         defer compiled.deinit();
 
         var vars = std.StringHashMap(context.Value).init(allocator);
@@ -245,7 +239,7 @@ pub fn main(init: std.process.Init) !void {
         defer env.deinit();
 
         const template = try env.fromString("{% if condition %}True{% else %}False{% endif %}", "cond");
-        var compiled = try vibe_jinja.compiler.compile(&env, template, "cond", allocator);
+        var compiled = try zigjinja.compiler.compile(&env, template, "cond", allocator);
         defer compiled.deinit();
 
         var vars = std.StringHashMap(context.Value).init(allocator);
@@ -267,7 +261,7 @@ pub fn main(init: std.process.Init) !void {
         defer env.deinit();
 
         const template = try env.fromString("{{ text|upper|lower|trim|length }}", "filter");
-        var compiled = try vibe_jinja.compiler.compile(&env, template, "filter", allocator);
+        var compiled = try zigjinja.compiler.compile(&env, template, "filter", allocator);
         defer compiled.deinit();
 
         var vars = std.StringHashMap(context.Value).init(allocator);
@@ -327,7 +321,7 @@ fn benchmarkFilterFastPaths(allocator: std.mem.Allocator) !void {
 
     for (cases) |case| {
         const template = try env.fromString(case.source, case.label);
-        var compiled = try vibe_jinja.compiler.compile(&env, template, case.label, allocator);
+        var compiled = try zigjinja.compiler.compile(&env, template, case.label, allocator);
         defer compiled.deinit();
 
         var vars = std.StringHashMap(context.Value).init(allocator);

@@ -222,13 +222,13 @@ pub const Environment = struct {
         // without breaking every caller, so log loudly instead of failing silently —
         // an environment missing builtins produces baffling template errors later.
         env.registerBuiltinFilters() catch |err| {
-            std.log.err("vibe-jinja: failed to register builtin filters: {s}", .{@errorName(err)});
+            std.log.err("zigjinja: failed to register builtin filters: {s}", .{@errorName(err)});
         };
         env.registerBuiltinTests() catch |err| {
-            std.log.err("vibe-jinja: failed to register builtin tests: {s}", .{@errorName(err)});
+            std.log.err("zigjinja: failed to register builtin tests: {s}", .{@errorName(err)});
         };
         env.registerBuiltinGlobals() catch |err| {
-            std.log.err("vibe-jinja: failed to register builtin globals: {s}", .{@errorName(err)});
+            std.log.err("zigjinja: failed to register builtin globals: {s}", .{@errorName(err)});
         };
 
         return env;
@@ -305,8 +305,8 @@ pub const Environment = struct {
         try self.addFilter("tojson", filters.BuiltinFilters.tojson);
 
         // Markup/Safe filters (Jinja2 parity)
-        try self.addFilter("mark_safe", filters.BuiltinFilters.mark_safe);
-        try self.addFilter("mark_unsafe", filters.BuiltinFilters.mark_unsafe);
+        try self.addFilter("mark_safe", filters.BuiltinFilters.markSafe);
+        try self.addFilter("mark_unsafe", filters.BuiltinFilters.markUnsafe);
 
         // Filter aliases (Jinja2 parity)
         try self.addFilter("d", filters.BuiltinFilters.default); // Alias for default
@@ -318,7 +318,7 @@ pub const Environment = struct {
         _ = ctx;
 
         const env_ptr = env orelse return false;
-        const self = @as(*Self, @ptrCast(@alignCast(env_ptr)));
+        const self: *Self = @ptrCast(@alignCast(env_ptr));
 
         return switch (val) {
             .string => |filter_name| self.getFilter(filter_name) != null,
@@ -331,7 +331,7 @@ pub const Environment = struct {
         _ = ctx;
 
         const env_ptr = env orelse return false;
-        const self = @as(*Self, @ptrCast(@alignCast(env_ptr)));
+        const self: *Self = @ptrCast(@alignCast(env_ptr));
 
         return switch (val) {
             .string => |test_name| self.getTest(test_name) != null,
@@ -339,7 +339,7 @@ pub const Environment = struct {
         };
     }
 
-    // fallow-zig-ignore-next-line complexity-hot-function: callable lookup intentionally checks the three public registries after the intrinsic Value callable test; splitting would duplicate environment access without reducing decisions.
+    // Callable lookup intentionally checks the three public registries after the intrinsic Value callable test; splitting would duplicate environment access without reducing decisions.
     fn callableTest(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -349,7 +349,7 @@ pub const Environment = struct {
         }
 
         const env_ptr = env orelse return false;
-        const self = @as(*Self, @ptrCast(@alignCast(env_ptr)));
+        const self: *Self = @ptrCast(@alignCast(env_ptr));
 
         return switch (val) {
             .string => |name| blk: {
@@ -702,12 +702,12 @@ pub const Environment = struct {
     }
 
     fn registryHandlesTag(registry_ptr: *anyopaque, tag: []const u8) bool {
-        const registry = @as(*extensions.ExtensionRegistry, @ptrCast(@alignCast(registry_ptr)));
+        const registry: *extensions.ExtensionRegistry = @ptrCast(@alignCast(registry_ptr));
         return registry.handlesTag(tag);
     }
 
     fn registryParseTag(registry_ptr: *anyopaque, pars: *parser.Parser, tag: []const u8) parser.ParseError!?*nodes.Stmt {
-        const registry = @as(*extensions.ExtensionRegistry, @ptrCast(@alignCast(registry_ptr)));
+        const registry: *extensions.ExtensionRegistry = @ptrCast(@alignCast(registry_ptr));
         return registry.parseTag(pars, tag) catch |err| switch (err) {
             error.OutOfMemory => error.OutOfMemory,
             else => exceptions.TemplateError.RuntimeError,

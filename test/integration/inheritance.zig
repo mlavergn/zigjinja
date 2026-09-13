@@ -1,10 +1,10 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
-const context = vibe_jinja.context;
-const loaders = vibe_jinja.loaders;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
+const context = zigjinja.context;
+const loaders = zigjinja.loaders;
 
 test "template inheritance basic" {
     var gpa = std.heap.DebugAllocator(.{}){};
@@ -301,8 +301,8 @@ test "template inheritance scoped block" {
     defer rt.deinit();
 
     // Create list value for items
-    const items_list = try allocator.create(vibe_jinja.value.List);
-    items_list.* = vibe_jinja.value.List.init(allocator);
+    const items_list = try allocator.create(zigjinja.value.List);
+    items_list.* = zigjinja.value.List.init(allocator);
     try items_list.append(context.Value{ .integer = 1 });
     try items_list.append(context.Value{ .integer = 2 });
     try items_list.append(context.Value{ .integer = 3 });

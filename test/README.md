@@ -1,6 +1,6 @@
 # Testing and benchmarking
 
-This directory contains Vibe Jinja's unit, integration, public-API, fixture, and benchmark coverage.
+This directory contains Zig Jinja's unit, integration, public-API, fixture, and benchmark coverage.
 
 ## Quick start
 
@@ -83,7 +83,7 @@ zig build bench-compare -Doptimize=ReleaseFast
 zig build bench-check -Doptimize=ReleaseFast
 ```
 
-In the Vibe Workspace, the canonical Jinja checkout lives at workspace-root `references/jinja`, not inside this child repository:
+The canonical Jinja checkout lives at workspace-root `references/jinja`, not inside this child repository:
 
 ```sh
 PYTHONPATH=../references/jinja/src python3 test/benchmarks/benchmark_python.py
@@ -93,7 +93,7 @@ zig build bench-check -Doptimize=ReleaseFast
 
 The steps must run sequentially because the Python command rewrites `test/benchmarks/python_reference.json`.
 
-`bench-compare` reports averages, medians, p95 values, minimums, throughput, and backing allocations. `bench-check` additionally requires all four Python reference records and fails unless Vibe Jinja's average and median are both strictly faster for every scenario.
+`bench-compare` reports averages, medians, p95 values, minimums, throughput, and backing allocations. `bench-check` additionally requires all four Python reference records and fails unless Zig Jinja's average and median are both strictly faster for every scenario.
 
 The checked-in JSON is a reproducibility aid, not a universal performance guarantee. Refresh it when publishing benchmark claims or evaluating performance-sensitive changes.
 
@@ -101,14 +101,14 @@ The checked-in JSON is a reproducibility aid, not a universal performance guaran
 
 Measured on 2026-07-14 on Apple Silicon with Zig 0.15.2 ReleaseFast, Python 3.13.3, and Jinja2 3.1.6:
 
-| Benchmark | Python avg | Vibe Jinja avg | Speedup |
+| Benchmark | Python avg | Zig Jinja avg | Speedup |
 | --- | ---: | ---: | ---: |
 | Simple template | 3,450 ns | 877 ns | 3.93x |
 | Loop template | 4,485 ns | 652 ns | 6.88x |
 | Conditional | 3,414 ns | 139 ns | 24.56x |
 | Filter chain | 4,006 ns | 222 ns | 18.05x |
 
-All four scenarios passed `bench-check`, and each Vibe Jinja render made one backing-allocator allocation for its returned string.
+All four scenarios passed `bench-check`, and each Zig Jinja render made one backing-allocator allocation for its returned string.
 
 ## Updating benchmarks safely
 
@@ -133,20 +133,20 @@ Do not compare a new Zig run with a Python JSON file produced on another machine
 Minimal render shape:
 
 ```zig
-var env = vibe_jinja.Environment.init(allocator);
+var env = zigjinja.Environment.init(allocator);
 defer env.deinit();
 
 const template = try env.fromString("Hello, {{ name }}!", "test");
 // With the default cache enabled, Environment owns the template.
 
-var vars = std.StringHashMap(vibe_jinja.Value).init(allocator);
+var vars = std.StringHashMap(zigjinja.Value).init(allocator);
 defer vars.deinit();
 try vars.put("name", .{ .string = "World" });
 
-var ctx = try vibe_jinja.context.Context.init(&env, vars, "test", allocator);
+var ctx = try zigjinja.context.Context.init(&env, vars, "test", allocator);
 defer ctx.deinit();
 
-var compiled = try vibe_jinja.compiler.compile(&env, template, "test", allocator);
+var compiled = try zigjinja.compiler.compile(&env, template, "test", allocator);
 defer compiled.deinit();
 
 const output = try compiled.render(&ctx, allocator);

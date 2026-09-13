@@ -212,7 +212,7 @@ pub const Bytecode = struct {
 
     /// Add a constant expression to the constant pool
     pub fn addConstant(self: *Self, constant: *nodes.Expression) !u32 {
-        const index = @as(u32, @intCast(self.constants.items.len));
+        const index: u32 = @intCast(self.constants.items.len);
         try self.constants.append(self.allocator, constant);
         return index;
     }
@@ -227,7 +227,7 @@ pub const Bytecode = struct {
         }
         // Add new string
         const str_copy = try self.allocator.dupe(u8, str);
-        const index = @as(u32, @intCast(self.strings.items.len));
+        const index: u32 = @intCast(self.strings.items.len);
         try self.strings.append(self.allocator, str_copy);
         return index;
     }
@@ -242,14 +242,14 @@ pub const Bytecode = struct {
         }
         // Add new name
         const name_copy = try self.allocator.dupe(u8, name);
-        const index = @as(u32, @intCast(self.names.items.len));
+        const index: u32 = @intCast(self.names.items.len);
         try self.names.append(self.allocator, name_copy);
         return index;
     }
 
     /// Add a macro definition
     pub fn addMacro(self: *Self, macro_info: MacroInfo) !u32 {
-        const index = @as(u32, @intCast(self.macros.items.len));
+        const index: u32 = @intCast(self.macros.items.len);
         try self.macros.append(self.allocator, macro_info);
         return index;
     }

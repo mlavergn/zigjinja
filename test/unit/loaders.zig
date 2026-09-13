@@ -1,8 +1,8 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const loaders = vibe_jinja.loaders;
-const exceptions = vibe_jinja.exceptions;
+const zigjinja = @import("zigjinja");
+const loaders = zigjinja.loaders;
+const exceptions = zigjinja.exceptions;
 
 test "loader filesystem loader init" {
     var gpa = std.heap.DebugAllocator(.{}){};
@@ -307,11 +307,11 @@ test "loader module loader" {
 
     // Get the expected module filename using SHA1 hash (matches Python's behavior)
     const module_filename = loaders.ModuleLoader.getModuleFilename("index.html");
-    
+
     // Create the module file with the hashed name
     var full_path_buf: [256]u8 = undefined;
     const full_path = try std.fmt.bufPrint(&full_path_buf, "{s}/{s}", .{ test_dir, module_filename });
-    
+
     const file = try std.Io.Dir.cwd().createFile(std.testing.io, full_path, .{});
     try file.writeStreamingAll(std.testing.io, "Precompiled template content");
     file.close(std.testing.io);
@@ -334,16 +334,16 @@ test "loader module loader get_template_key" {
     // Test that getTemplateKey produces consistent SHA1-based keys
     const key1 = loaders.ModuleLoader.getTemplateKey("index.html");
     const key2 = loaders.ModuleLoader.getTemplateKey("index.html");
-    
+
     // Same input should produce same key
     try testing.expectEqualStrings(&key1, &key2);
-    
+
     // Key should start with "tmpl_"
     try testing.expect(std.mem.startsWith(u8, &key1, "tmpl_"));
-    
+
     // Key should be 45 chars: "tmpl_" (5) + 40 hex chars (SHA1)
     try testing.expect(key1.len == 45);
-    
+
     // Different inputs should produce different keys
     const key3 = loaders.ModuleLoader.getTemplateKey("about.html");
     try testing.expect(!std.mem.eql(u8, &key1, &key3));
@@ -352,10 +352,10 @@ test "loader module loader get_template_key" {
 test "loader module loader get_module_filename" {
     // Test that getModuleFilename produces .zig files
     const filename = loaders.ModuleLoader.getModuleFilename("index.html");
-    
+
     // Filename should end with .zig
     try testing.expect(std.mem.endsWith(u8, &filename, ".zig"));
-    
+
     // Filename should be 49 chars: "tmpl_" (5) + 40 hex + ".zig" (4)
     try testing.expect(filename.len == 49);
 }
@@ -372,7 +372,7 @@ test "loader module loader register template" {
 
     // Register a template
     try loader.registerTemplate("greeting.html", "Hello, World!");
-    
+
     // Load the registered template
     const content = try loader.getLoader().load("greeting.html");
     defer allocator.free(content);
@@ -458,7 +458,7 @@ test "loader filesystem loader rejects oversized template" {
     const test_file = "test/templates_oversized/huge.jinja";
     const file = try std.Io.Dir.cwd().createFile(std.testing.io, test_file, .{});
     // One byte past the template size limit; seek+write keeps the file sparse.
-    try file.writePositionalAll(std.testing.io, "x", vibe_jinja.defaults.MAX_TEMPLATE_SIZE_BYTES);
+    try file.writePositionalAll(std.testing.io, "x", zigjinja.defaults.MAX_TEMPLATE_SIZE_BYTES);
     file.close(std.testing.io);
 
     const searchpath = [_][]const u8{test_dir};

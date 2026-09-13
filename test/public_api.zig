@@ -1,4 +1,4 @@
-const jinja = @import("vibe_jinja");
+const jinja = @import("zigjinja");
 
 test "retained 1.1 public declarations compile through the package root" {
     comptime {

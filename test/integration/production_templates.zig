@@ -1,14 +1,13 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
-const context = vibe_jinja.context;
-const value = vibe_jinja.value;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
+const value = zigjinja.value;
 
 // ============================================================================
 // Production HuggingFace Template Tests
-// These test REAL templates from production models to ensure vibe-jinja works
+// These test REAL templates from production models to ensure Zig Jinja works
 // ============================================================================
 
 /// Helper to create a messages list with system and user messages

@@ -1,13 +1,13 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const parser = vibe_jinja.parser;
-const lexer = vibe_jinja.lexer;
-const nodes = vibe_jinja.nodes;
-const compiler = vibe_jinja.compiler;
-const context = vibe_jinja.context;
-const value = vibe_jinja.value;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const parser = zigjinja.parser;
+const lexer = zigjinja.lexer;
+const nodes = zigjinja.nodes;
+const compiler = zigjinja.compiler;
+const context = zigjinja.context;
+const value = zigjinja.value;
 
 test "parse float literal expression" {
     var gpa = std.heap.DebugAllocator(.{}){};
@@ -32,7 +32,7 @@ test "parse float literal expression" {
     try testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
     try testing.expect(stmt.tag == .output);
-    const output = @as(*nodes.Output, @ptrCast(@alignCast(stmt)));
+    const output: *nodes.Output = @ptrCast(@alignCast(stmt));
     try testing.expect(output.nodes.items.len == 1);
     try testing.expect(output.nodes.items[0] == .float_literal);
     const float_lit = output.nodes.items[0].float_literal;

@@ -1,9 +1,9 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
-const value = vibe_jinja.value;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
+const value = zigjinja.value;
 
 test "variable resolution from context" {
     var gpa = std.heap.DebugAllocator(.{}){};
@@ -17,7 +17,7 @@ test "variable resolution from context" {
     defer rt.deinit();
 
     const source = "{{ name }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer {
         // Free keys and values since Context.init makes its own copy
@@ -51,7 +51,7 @@ test "undefined variable lenient behavior" {
     defer rt.deinit();
 
     const source = "{{ undefined_var }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -74,7 +74,7 @@ test "undefined variable debug behavior" {
     defer rt.deinit();
 
     const source = "{{ undefined_var }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -91,7 +91,7 @@ test "variable resolution from environment globals" {
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
-    
+
     const global_key = try allocator.dupe(u8, "global_var");
     defer allocator.free(global_key);
     const global_val = try allocator.dupe(u8, "global_value");
@@ -101,7 +101,7 @@ test "variable resolution from environment globals" {
     defer rt.deinit();
 
     const source = "{{ global_var }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 

@@ -207,13 +207,7 @@ pub const FilterChainExecutor = struct {
     /// Execute a chain of filters efficiently using arena allocation
     /// Intermediate results are allocated in the arena and freed all at once
     /// The final result is cloned to the backing allocator for caller ownership
-    pub fn execute(
-        self: *Self,
-        env: anytype,
-        initial_value: Value,
-        filter_names: []const []const u8,
-        ctx: ?*anyopaque,
-    ) !Value {
+    pub fn execute(self: *Self, env: anytype, initial_value: Value, filter_names: []const []const u8, ctx: ?*anyopaque) !Value {
         const arena_alloc = self.arena.allocator();
         var current = try initial_value.deepCopy(arena_alloc);
 
@@ -251,13 +245,7 @@ pub const FilterChainExecutor = struct {
 
     /// Execute filter chain with arguments
     /// For filters that take arguments (e.g., truncate(30))
-    pub fn executeWithArgs(
-        self: *Self,
-        env: anytype,
-        initial_value: Value,
-        filter_calls: []const FilterCall,
-        ctx: ?*anyopaque,
-    ) !Value {
+    pub fn executeWithArgs(self: *Self, env: anytype, initial_value: Value, filter_calls: []const FilterCall, ctx: ?*anyopaque) !Value {
         const arena_alloc = self.arena.allocator();
         var current = try initial_value.deepCopy(arena_alloc);
 
@@ -543,12 +531,7 @@ pub const GlobalError = std.mem.Allocator.Error || error{
 /// - range(start, stop, step) returns [start, start+step, start+2*step, ...]
 ///
 /// This is the global function available in Jinja templates as `range()`.
-pub fn rangeGlobal(
-    allocator: std.mem.Allocator,
-    args: []Value,
-    ctx: ?*anyopaque,
-    env: ?*anyopaque,
-) GlobalError!Value {
+pub fn rangeGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;
 
@@ -643,12 +626,7 @@ pub fn rangeGlobal(
 /// - Multiple args: treats as key-value pairs (for programmatic use)
 ///
 /// This is the global function available in Jinja templates as `dict()`.
-pub fn dictGlobal(
-    allocator: std.mem.Allocator,
-    args: []Value,
-    ctx: ?*anyopaque,
-    env: ?*anyopaque,
-) GlobalError!Value {
+pub fn dictGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;
 
@@ -686,12 +664,7 @@ pub fn dictGlobal(
 /// - max: Maximum words per paragraph (default: 100)
 ///
 /// This is the global function available in Jinja templates as `lipsum()`.
-pub fn lipsumGlobal(
-    allocator: std.mem.Allocator,
-    args: []Value,
-    ctx: ?*anyopaque,
-    env: ?*anyopaque,
-) GlobalError!Value {
+pub fn lipsumGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;
 
@@ -793,12 +766,7 @@ pub fn generateLoremIpsum(allocator: std.mem.Allocator, words: usize) ![]const u
 /// This is the global function available in Jinja templates as `raise_exception()`.
 /// Note: This is not a standard Jinja2 function, but is commonly used in
 /// HuggingFace chat templates for validation.
-pub fn raiseExceptionGlobal(
-    allocator: std.mem.Allocator,
-    args: []Value,
-    ctx: ?*anyopaque,
-    env: ?*anyopaque,
-) GlobalError!Value {
+pub fn raiseExceptionGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;
     _ = allocator;
@@ -826,12 +794,7 @@ pub fn raiseExceptionGlobal(
 ///   {{ row_class.next() }}  -> "odd"
 ///
 /// This is the global function available in Jinja templates as `cycler()`.
-pub fn cyclerGlobal(
-    allocator: std.mem.Allocator,
-    args: []Value,
-    ctx: ?*anyopaque,
-    env: ?*anyopaque,
-) GlobalError!Value {
+pub fn cyclerGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;
 
@@ -874,12 +837,7 @@ pub fn cyclerGlobal(
 ///   {% for item in items %}{{ make_comma() }}{{ item }}{% endfor %}
 ///
 /// This is the global function available in Jinja templates as `joiner()`.
-pub fn joinerGlobal(
-    allocator: std.mem.Allocator,
-    args: []Value,
-    ctx: ?*anyopaque,
-    env: ?*anyopaque,
-) GlobalError!Value {
+pub fn joinerGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;
 
@@ -917,12 +875,7 @@ pub fn joinerGlobal(
 ///   {{ ns.count }}
 ///
 /// This is the global function available in Jinja templates as `namespace()`.
-pub fn namespaceGlobal(
-    allocator: std.mem.Allocator,
-    args: []Value,
-    ctx: ?*anyopaque,
-    env: ?*anyopaque,
-) GlobalError!Value {
+pub fn namespaceGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;
 
@@ -973,12 +926,7 @@ pub fn namespaceGlobal(
 ///   {{ strftime_now("%Y-%m-%d %H:%M:%S") }}  -> "2026-01-01 12:30:45"
 ///
 /// This is for HuggingFace template compatibility.
-pub fn strftimeNowGlobal(
-    allocator: std.mem.Allocator,
-    args: []Value,
-    ctx: ?*anyopaque,
-    env: ?*anyopaque,
-) GlobalError!Value {
+pub fn strftimeNowGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;
 

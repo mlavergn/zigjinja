@@ -1,30 +1,19 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const filters = vibe_jinja.filters;
-const value = vibe_jinja.value;
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
+const zigjinja = @import("zigjinja");
+const filters = zigjinja.filters;
+const value = zigjinja.value;
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
 
 /// Helper to call filter functions with empty kwargs for testing
-fn callFilter(
-    comptime filter_fn: filters.FilterFn,
-    allocator: std.mem.Allocator,
-    input: value.Value,
-    args: []value.Value,
-) !value.Value {
+fn callFilter(comptime filter_fn: filters.FilterFn, allocator: std.mem.Allocator, input: value.Value, args: []value.Value) !value.Value {
     var empty_kwargs = std.StringHashMap(value.Value).init(allocator);
     defer empty_kwargs.deinit();
     return filter_fn(allocator, input, args, &empty_kwargs, null, null);
 }
 
-fn expectSplitWithAllocator(
-    allocator: std.mem.Allocator,
-    input_text: []const u8,
-    separator: ?[]const u8,
-    maxsplit: ?i64,
-    expected: []const []const u8,
-) !void {
+fn expectSplitWithAllocator(allocator: std.mem.Allocator, input_text: []const u8, separator: ?[]const u8, maxsplit: ?i64, expected: []const []const u8) !void {
     var input = value.Value{ .string = try allocator.dupe(u8, input_text) };
     defer input.deinit(allocator);
 
@@ -1011,7 +1000,7 @@ test "filter mark_safe creates markup" {
     var input = value.Value{ .string = try allocator.dupe(u8, "<b>bold</b>") };
     defer input.deinit(allocator);
 
-    var result = try callFilter(filters.BuiltinFilters.mark_safe, allocator, input, &[_]value.Value{});
+    var result = try callFilter(filters.BuiltinFilters.markSafe, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
     try testing.expect(result == .markup);
@@ -1029,7 +1018,7 @@ test "filter mark_unsafe converts markup to string" {
     const markup_val = value.Value{ .markup = &markup };
 
     // Test that mark_unsafe converts to string
-    var result = try callFilter(filters.BuiltinFilters.mark_unsafe, allocator, markup_val, &[_]value.Value{});
+    var result = try callFilter(filters.BuiltinFilters.markUnsafe, allocator, markup_val, &[_]value.Value{});
     defer result.deinit(allocator);
 
     try testing.expect(result == .string);
@@ -1044,7 +1033,7 @@ test "filter mark_unsafe with plain string" {
     var input = value.Value{ .string = try allocator.dupe(u8, "hello") };
     defer input.deinit(allocator);
 
-    var result = try callFilter(filters.BuiltinFilters.mark_unsafe, allocator, input, &[_]value.Value{});
+    var result = try callFilter(filters.BuiltinFilters.markUnsafe, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
     try testing.expect(result == .string);
@@ -1058,7 +1047,7 @@ test "filter mark_unsafe with integer" {
 
     const input = value.Value{ .integer = 42 };
 
-    var result = try callFilter(filters.BuiltinFilters.mark_unsafe, allocator, input, &[_]value.Value{});
+    var result = try callFilter(filters.BuiltinFilters.markUnsafe, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
     try testing.expect(result == .string);
@@ -1243,7 +1232,7 @@ test "template filter escape" {
     var rt = runtime.Runtime.init(&env, allocator);
     defer rt.deinit();
 
-    // Jinja2: {{ '<">&'|escape }} - vibe-jinja uses &quot; for double quotes
+    // Jinja2: {{ '<">&'|escape }} - Zig Jinja uses &quot; for double quotes
     const source = "{{ '<\">&'|escape }}";
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();

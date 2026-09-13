@@ -1,11 +1,14 @@
 const std = @import("std");
 
+/// The package version, read from `build.zig.zon` so nothing else declares one.
+const package_version: []const u8 = @import("build.zig.zon").version;
+
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
 
     const optimize = b.standardOptimizeOption(.{});
 
-    const root_module = b.addModule("vibe_jinja", .{
+    const root_module = b.addModule("zigjinja", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = optimize,
@@ -13,7 +16,7 @@ pub fn build(b: *std.Build) void {
 
     const lib = b.addLibrary(.{
         .linkage = .static,
-        .name = "vibe_jinja",
+        .name = "zigjinja",
         .root_module = root_module,
     });
 
@@ -27,14 +30,19 @@ pub fn build(b: *std.Build) void {
     const docs_step = b.step("docs", "Generate API documentation into zig-out/docs");
     docs_step.dependOn(&install_docs.step);
 
+    // Compile-time constants handed to the demos. The version originates in
+    // build.zig.zon so nothing else declares one.
+    const options = b.addOptions();
+    options.addOption([]const u8, "version", package_version);
+
     const chat_template_cli_module = b.addModule("chat_template_cli", .{
         .root_source_file = b.path("src/chat_template_cli.zig"),
         .target = target,
         .optimize = optimize,
     });
-    chat_template_cli_module.addImport("vibe_jinja", root_module);
+    chat_template_cli_module.addImport("zigjinja", root_module);
     const chat_template_cli = b.addExecutable(.{
-        .name = "vibe-jinja-render-chat-template",
+        .name = "zigjinja-render-chat-template",
         .root_module = chat_template_cli_module,
     });
     b.installArtifact(chat_template_cli);
@@ -52,6 +60,96 @@ pub fn build(b: *std.Build) void {
     const cli_step = b.step("cli", "Render a sample chat template through the CLI");
     cli_step.dependOn(&run_cli.step);
 
+    // -------------------------------------------------------------------------
+    // Demos
+    //
+    // Two front ends over one fixture: a walkthrough that renders it once, and a
+    // server that lets a visitor edit it. The fixture reaches both as a declared
+    // anonymous import rather than a relative `@embedFile`, so neither module
+    // reaches up out of its own directory to find it.
+
+    const cli_demo_module = b.addModule("zigjinja_demo", .{
+        .root_source_file = b.path("cli/module.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    cli_demo_module.addImport("zigjinja", root_module);
+    cli_demo_module.addOptions("build_options", options);
+    cli_demo_module.addAnonymousImport("report_template", .{
+        .root_source_file = b.path("fixtures/report.md.jinja"),
+    });
+
+    const cli_demo_exe_module = b.addModule("zigjinja_demo_exe", .{
+        .root_source_file = b.path("cli/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    cli_demo_exe_module.addImport("zigjinja", root_module);
+    cli_demo_exe_module.addOptions("build_options", options);
+    cli_demo_exe_module.addAnonymousImport("report_template", .{
+        .root_source_file = b.path("fixtures/report.md.jinja"),
+    });
+
+    const cli_demo = b.addExecutable(.{
+        .name = "zigjinja-demo",
+        .root_module = cli_demo_exe_module,
+    });
+    const install_cli_demo = b.addInstallArtifact(cli_demo, .{});
+    const cli_demo_step = b.step("cli-demo", "Build the markdown report walkthrough");
+    cli_demo_step.dependOn(&install_cli_demo.step);
+
+    const run_cli_demo = b.addRunArtifact(cli_demo);
+    run_cli_demo.step.dependOn(&install_cli_demo.step);
+    if (b.args) |args| run_cli_demo.addArgs(args);
+    const run_cli_demo_step = b.step("run-demo", "Render the markdown report from live process facts");
+    run_cli_demo_step.dependOn(&run_cli_demo.step);
+
+    const web_module = b.addModule("zigjinja_web", .{
+        .root_source_file = b.path("web/main.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    web_module.addImport("zigjinja", root_module);
+    // The process facts and the render wrapper come from the CLI demo rather than
+    // a second copy: both front ends answer the same question from the same data.
+    web_module.addImport("zigjinja_demo", cli_demo_module);
+
+    const web_exe = b.addExecutable(.{
+        .name = "zigjinja-web",
+        .root_module = web_module,
+    });
+    const install_web = b.addInstallArtifact(web_exe, .{});
+    const web_step = b.step("web", "Build the web playground");
+    web_step.dependOn(&install_web.step);
+
+    const run_web = b.addRunArtifact(web_exe);
+    run_web.step.dependOn(&install_web.step);
+    if (b.args) |args| run_web.addArgs(args);
+
+    // `demo` runs it rather than only building it: a server nobody started is not
+    // a demo, and the walkthrough is one step away as `run-demo`.
+    const demo_step = b.step("demo", "Build and serve the web playground");
+    demo_step.dependOn(&run_web.step);
+
+    // Rooted at the barrels, not at either `main.zig`: nothing references a
+    // `main`, so tests reachable only through one would never be analysed.
+    const cli_demo_tests = b.addTest(.{ .root_module = cli_demo_module });
+    const run_cli_demo_tests = b.addRunArtifact(cli_demo_tests);
+
+    const web_test_module = b.addModule("zigjinja_web_test", .{
+        .root_source_file = b.path("web/module.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    web_test_module.addImport("zigjinja", root_module);
+    web_test_module.addImport("zigjinja_demo", cli_demo_module);
+    const web_tests = b.addTest(.{ .root_module = web_test_module });
+    const run_web_tests = b.addRunArtifact(web_tests);
+
+    const demo_test_step = b.step("test:demo", "Run the CLI and web demo tests");
+    demo_test_step.dependOn(&run_cli_demo_tests.step);
+    demo_test_step.dependOn(&run_web_tests.step);
+
     const lib_unit_tests = b.addTest(.{
         .root_module = root_module,
     });
@@ -63,7 +161,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    parser_test_module.addImport("vibe_jinja", root_module);
+    parser_test_module.addImport("zigjinja", root_module);
     const parser_tests = b.addTest(.{
         .root_module = parser_test_module,
     });
@@ -74,7 +172,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    compiler_test_module.addImport("vibe_jinja", root_module);
+    compiler_test_module.addImport("zigjinja", root_module);
     const compiler_tests = b.addTest(.{
         .root_module = compiler_test_module,
     });
@@ -85,7 +183,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    filters_test_module.addImport("vibe_jinja", root_module);
+    filters_test_module.addImport("zigjinja", root_module);
     const filters_tests = b.addTest(.{
         .root_module = filters_test_module,
     });
@@ -96,7 +194,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    value_test_module.addImport("vibe_jinja", root_module);
+    value_test_module.addImport("zigjinja", root_module);
     const value_tests = b.addTest(.{
         .root_module = value_test_module,
     });
@@ -107,7 +205,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    value_comparison_test_module.addImport("vibe_jinja", root_module);
+    value_comparison_test_module.addImport("zigjinja", root_module);
     const value_comparison_tests = b.addTest(.{
         .root_module = value_comparison_test_module,
     });
@@ -118,7 +216,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    float_literal_test_module.addImport("vibe_jinja", root_module);
+    float_literal_test_module.addImport("zigjinja", root_module);
     const float_literal_tests = b.addTest(.{
         .root_module = float_literal_test_module,
     });
@@ -129,7 +227,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    variable_resolution_test_module.addImport("vibe_jinja", root_module);
+    variable_resolution_test_module.addImport("zigjinja", root_module);
     const variable_resolution_tests = b.addTest(.{
         .root_module = variable_resolution_test_module,
     });
@@ -140,7 +238,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    attribute_subscript_test_module.addImport("vibe_jinja", root_module);
+    attribute_subscript_test_module.addImport("zigjinja", root_module);
     const attribute_subscript_tests = b.addTest(.{
         .root_module = attribute_subscript_test_module,
     });
@@ -151,7 +249,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    chat_template_regressions_test_module.addImport("vibe_jinja", root_module);
+    chat_template_regressions_test_module.addImport("zigjinja", root_module);
     const chat_template_regressions_tests = b.addTest(.{
         .root_module = chat_template_regressions_test_module,
     });
@@ -162,7 +260,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    binary_expressions_test_module.addImport("vibe_jinja", root_module);
+    binary_expressions_test_module.addImport("zigjinja", root_module);
     const binary_expressions_tests = b.addTest(.{
         .root_module = binary_expressions_test_module,
     });
@@ -173,7 +271,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    unary_expressions_test_module.addImport("vibe_jinja", root_module);
+    unary_expressions_test_module.addImport("zigjinja", root_module);
     const unary_expressions_tests = b.addTest(.{
         .root_module = unary_expressions_test_module,
     });
@@ -184,7 +282,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    comparison_expressions_test_module.addImport("vibe_jinja", root_module);
+    comparison_expressions_test_module.addImport("zigjinja", root_module);
     const comparison_expressions_tests = b.addTest(.{
         .root_module = comparison_expressions_test_module,
     });
@@ -195,7 +293,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    test_expressions_test_module.addImport("vibe_jinja", root_module);
+    test_expressions_test_module.addImport("zigjinja", root_module);
     const test_expressions_tests = b.addTest(.{
         .root_module = test_expressions_test_module,
     });
@@ -206,7 +304,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    control_flow_unit_test_module.addImport("vibe_jinja", root_module);
+    control_flow_unit_test_module.addImport("zigjinja", root_module);
     const control_flow_unit_tests = b.addTest(.{
         .root_module = control_flow_unit_test_module,
     });
@@ -218,7 +316,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    control_flow_test_module.addImport("vibe_jinja", root_module);
+    control_flow_test_module.addImport("zigjinja", root_module);
     const control_flow_tests = b.addTest(.{
         .root_module = control_flow_test_module,
     });
@@ -230,7 +328,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    macros_test_module.addImport("vibe_jinja", root_module);
+    macros_test_module.addImport("zigjinja", root_module);
     const macros_tests = b.addTest(.{
         .root_module = macros_test_module,
     });
@@ -241,7 +339,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    set_with_test_module.addImport("vibe_jinja", root_module);
+    set_with_test_module.addImport("zigjinja", root_module);
     const set_with_tests = b.addTest(.{
         .root_module = set_with_test_module,
     });
@@ -252,7 +350,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    filter_block_test_module.addImport("vibe_jinja", root_module);
+    filter_block_test_module.addImport("zigjinja", root_module);
     const filter_block_tests = b.addTest(.{
         .root_module = filter_block_test_module,
     });
@@ -263,7 +361,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    raw_blocks_test_module.addImport("vibe_jinja", root_module);
+    raw_blocks_test_module.addImport("zigjinja", root_module);
     const raw_blocks_tests = b.addTest(.{
         .root_module = raw_blocks_test_module,
     });
@@ -274,7 +372,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    autoescape_test_module.addImport("vibe_jinja", root_module);
+    autoescape_test_module.addImport("zigjinja", root_module);
     const autoescape_tests = b.addTest(.{
         .root_module = autoescape_test_module,
     });
@@ -286,7 +384,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    regression_test_module.addImport("vibe_jinja", root_module);
+    regression_test_module.addImport("zigjinja", root_module);
     const regression_tests = b.addTest(.{
         .root_module = regression_test_module,
     });
@@ -298,7 +396,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    async_test_module.addImport("vibe_jinja", root_module);
+    async_test_module.addImport("zigjinja", root_module);
     const async_tests = b.addTest(.{
         .root_module = async_test_module,
     });
@@ -310,7 +408,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    filters_integration_test_module.addImport("vibe_jinja", root_module);
+    filters_integration_test_module.addImport("zigjinja", root_module);
     const filters_integration_tests = b.addTest(.{
         .root_module = filters_integration_test_module,
     });
@@ -322,7 +420,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    utils_test_module.addImport("vibe_jinja", root_module);
+    utils_test_module.addImport("zigjinja", root_module);
     const utils_tests = b.addTest(.{
         .root_module = utils_test_module,
     });
@@ -333,7 +431,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    cache_test_module.addImport("vibe_jinja", root_module);
+    cache_test_module.addImport("zigjinja", root_module);
     const cache_tests = b.addTest(.{
         .root_module = cache_test_module,
     });
@@ -344,7 +442,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    tests_test_module.addImport("vibe_jinja", root_module);
+    tests_test_module.addImport("zigjinja", root_module);
     const tests_tests = b.addTest(.{
         .root_module = tests_test_module,
     });
@@ -355,7 +453,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    loaders_test_module.addImport("vibe_jinja", root_module);
+    loaders_test_module.addImport("zigjinja", root_module);
     const loaders_tests = b.addTest(.{
         .root_module = loaders_test_module,
     });
@@ -366,7 +464,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    extensions_test_module.addImport("vibe_jinja", root_module);
+    extensions_test_module.addImport("zigjinja", root_module);
     const extensions_tests = b.addTest(.{
         .root_module = extensions_test_module,
     });
@@ -377,7 +475,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    environment_test_module.addImport("vibe_jinja", root_module);
+    environment_test_module.addImport("zigjinja", root_module);
     const environment_tests = b.addTest(.{
         .root_module = environment_test_module,
     });
@@ -398,6 +496,8 @@ pub fn build(b: *std.Build) void {
 
     const test_step = b.step("test", "Run all tests");
     test_step.dependOn(&run_lib_unit_tests.step);
+    test_step.dependOn(&run_cli_demo_tests.step);
+    test_step.dependOn(&run_web_tests.step);
     test_step.dependOn(&run_parser_tests.step);
     test_step.dependOn(&run_compiler_tests.step);
     test_step.dependOn(&run_filters_tests.step);
@@ -505,7 +605,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    huggingface_test_module.addImport("vibe_jinja", root_module);
+    huggingface_test_module.addImport("zigjinja", root_module);
     const huggingface_tests = b.addTest(.{
         .root_module = huggingface_test_module,
     });
@@ -521,7 +621,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    production_test_module.addImport("vibe_jinja", root_module);
+    production_test_module.addImport("zigjinja", root_module);
     const production_tests = b.addTest(.{
         .root_module = production_test_module,
     });
@@ -537,7 +637,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    qwen_fixed_test_module.addImport("vibe_jinja", root_module);
+    qwen_fixed_test_module.addImport("zigjinja", root_module);
     const qwen_fixed_tests = b.addTest(.{
         .root_module = qwen_fixed_test_module,
     });
@@ -553,7 +653,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    qwen3_coder_next_test_module.addImport("vibe_jinja", root_module);
+    qwen3_coder_next_test_module.addImport("zigjinja", root_module);
     const qwen3_coder_next_tests = b.addTest(.{
         .root_module = qwen3_coder_next_test_module,
     });
@@ -569,7 +669,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    slice_globals_test_module.addImport("vibe_jinja", root_module);
+    slice_globals_test_module.addImport("zigjinja", root_module);
     const slice_globals_tests = b.addTest(.{
         .root_module = slice_globals_test_module,
     });
@@ -590,7 +690,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = false,
     });
-    benchmark_module.addImport("vibe_jinja", root_module);
+    benchmark_module.addImport("zigjinja", root_module);
     const benchmarks = b.addExecutable(.{
         .name = "benchmark",
         .root_module = benchmark_module,
@@ -606,7 +706,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = false,
     });
-    diagnostic_bench_module.addImport("vibe_jinja", root_module);
+    diagnostic_bench_module.addImport("zigjinja", root_module);
     const diagnostic_bench = b.addExecutable(.{
         .name = "diagnostic_bench",
         .root_module = diagnostic_bench_module,
@@ -615,14 +715,14 @@ pub fn build(b: *std.Build) void {
     const diagnostic_bench_step = b.step("bench-diagnostic", "Run diagnostic benchmarks for performance profiling");
     diagnostic_bench_step.dependOn(&run_diagnostic_bench.step);
 
-    // Comparison Benchmark (vibe-jinja vs Python Jinja2)
+    // Comparison Benchmark (zigjinja vs Python Jinja2)
     const comparison_bench_module = b.addModule("comparison_bench", .{
         .root_source_file = b.path("test/benchmarks/comparison_bench.zig"),
         .target = target,
         .optimize = optimize,
         .link_libc = false,
     });
-    comparison_bench_module.addImport("vibe_jinja", root_module);
+    comparison_bench_module.addImport("zigjinja", root_module);
     const comparison_bench = b.addExecutable(.{
         .name = "comparison_bench",
         .root_module = comparison_bench_module,
@@ -649,7 +749,7 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = false,
     });
-    aot_bench_module.addImport("vibe_jinja", root_module);
+    aot_bench_module.addImport("zigjinja", root_module);
     const aot_bench = b.addExecutable(.{
         .name = "aot_bench",
         .root_module = aot_bench_module,
@@ -659,19 +759,12 @@ pub fn build(b: *std.Build) void {
     aot_bench_step.dependOn(&run_aot_bench.step);
 }
 
-fn addTestRoot(
-    b: *std.Build,
-    root_module: *std.Build.Module,
-    target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
-    name: []const u8,
-    path: []const u8,
-) *std.Build.Step.Run {
+fn addTestRoot(b: *std.Build, root_module: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, name: []const u8, path: []const u8) *std.Build.Step.Run {
     const test_module = b.addModule(name, .{
         .root_source_file = b.path(path),
         .target = target,
         .optimize = optimize,
     });
-    test_module.addImport("vibe_jinja", root_module);
+    test_module.addImport("zigjinja", root_module);
     return b.addRunArtifact(b.addTest(.{ .root_module = test_module }));
 }

@@ -206,7 +206,7 @@ fn deserializeBytecode(allocator: std.mem.Allocator, reader: anytype) !bytecode_
     while (i < instr_count) : (i += 1) {
         const opcode_byte = try reader.takeInt(u8, .little);
         const operand = try reader.takeInt(u32, .little);
-        const opcode = @as(bytecode_mod.Opcode, @enumFromInt(opcode_byte));
+        const opcode: bytecode_mod.Opcode = @enumFromInt(opcode_byte);
         try bc.addInstruction(opcode, operand);
     }
 
@@ -464,7 +464,7 @@ pub const FileSystemBytecodeCache = struct {
         errdefer {
             file.close(io);
             cwd.deleteFile(io, tmp_filename) catch |err| {
-                std.log.debug("vibe-jinja: tmp cache file cleanup failed: {s}", .{@errorName(err)});
+                std.log.debug("zigjinja: tmp cache file cleanup failed: {s}", .{@errorName(err)});
             };
         }
 
@@ -474,7 +474,7 @@ pub const FileSystemBytecodeCache = struct {
         // Rename to final filename
         cwd.rename(tmp_filename, cwd, filename, io) catch |err| {
             cwd.deleteFile(io, tmp_filename) catch |del_err| {
-                std.log.debug("vibe-jinja: tmp cache file cleanup failed: {s}", .{@errorName(del_err)});
+                std.log.debug("zigjinja: tmp cache file cleanup failed: {s}", .{@errorName(del_err)});
             };
             return err;
         };
@@ -501,7 +501,7 @@ pub const FileSystemBytecodeCache = struct {
                 std.mem.endsWith(u8, entry.name, suffix))
             {
                 dir.deleteFile(io, entry.name) catch |err| {
-                    std.log.debug("vibe-jinja: cache clear could not delete {s}: {s}", .{ entry.name, @errorName(err) });
+                    std.log.debug("zigjinja: cache clear could not delete {s}: {s}", .{ entry.name, @errorName(err) });
                 };
             }
         }
@@ -551,13 +551,7 @@ pub const MemcachedBytecodeCache = struct {
     pub const DEFAULT_PREFIX = "jinja2/bytecode/";
 
     /// Initialize with memcached client
-    pub fn init(
-        allocator: std.mem.Allocator,
-        client: *MemcachedClient,
-        prefix: ?[]const u8,
-        timeout: ?u32,
-        ignore_memcache_errors: bool,
-    ) !Self {
+    pub fn init(allocator: std.mem.Allocator, client: *MemcachedClient, prefix: ?[]const u8, timeout: ?u32, ignore_memcache_errors: bool) !Self {
         const pref = try allocator.dupe(u8, prefix orelse DEFAULT_PREFIX);
 
         var self = Self{

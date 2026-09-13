@@ -1,5 +1,5 @@
 const std = @import("std");
-const jinja = @import("vibe_jinja");
+const jinja = @import("zigjinja");
 
 const max_input_bytes = 16 * 1024 * 1024;
 

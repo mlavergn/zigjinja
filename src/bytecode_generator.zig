@@ -1,7 +1,6 @@
 //! AST-to-bytecode generation.
 const std = @import("std");
 const nodes = @import("nodes.zig");
-const exceptions = @import("exceptions.zig");
 const semantics = @import("semantics.zig");
 const types = @import("bytecode_types.zig");
 const Opcode = types.Opcode;
@@ -74,27 +73,27 @@ pub const BytecodeGenerator = struct {
     fn generateStatement(self: *Self, stmt: *nodes.Stmt) std.mem.Allocator.Error!void {
         switch (stmt.tag) {
             .output => {
-                const output = @as(*nodes.Output, @ptrCast(@alignCast(stmt)));
+                const output: *nodes.Output = @ptrCast(@alignCast(stmt));
                 try self.generateOutput(output);
             },
             .if_stmt => {
-                const if_stmt = @as(*nodes.If, @ptrCast(@alignCast(stmt)));
+                const if_stmt: *nodes.If = @ptrCast(@alignCast(stmt));
                 try self.generateIf(if_stmt);
             },
             .for_loop => {
-                const for_loop = @as(*nodes.For, @ptrCast(@alignCast(stmt)));
+                const for_loop: *nodes.For = @ptrCast(@alignCast(stmt));
                 try self.generateFor(for_loop);
             },
             .block => {
-                const block = @as(*nodes.Block, @ptrCast(@alignCast(stmt)));
+                const block: *nodes.Block = @ptrCast(@alignCast(stmt));
                 try self.generateStatements(block.body.items);
             },
             .set => {
-                const set_stmt = @as(*nodes.Set, @ptrCast(@alignCast(stmt)));
+                const set_stmt: *nodes.Set = @ptrCast(@alignCast(stmt));
                 try self.generateSet(set_stmt);
             },
             .with => {
-                const with_stmt = @as(*nodes.With, @ptrCast(@alignCast(stmt)));
+                const with_stmt: *nodes.With = @ptrCast(@alignCast(stmt));
                 try self.generateWith(with_stmt);
             },
             .break_stmt => {
@@ -106,15 +105,15 @@ pub const BytecodeGenerator = struct {
                 try self.bytecode.addInstruction(.CONTINUE_LOOP, 0);
             },
             .macro => {
-                const macro_stmt = @as(*nodes.Macro, @ptrCast(@alignCast(stmt)));
+                const macro_stmt: *nodes.Macro = @ptrCast(@alignCast(stmt));
                 try self.generateMacro(macro_stmt);
             },
             .call => {
-                const call_stmt = @as(*nodes.Call, @ptrCast(@alignCast(stmt)));
+                const call_stmt: *nodes.Call = @ptrCast(@alignCast(stmt));
                 try self.generateCall(call_stmt);
             },
             .call_block => {
-                const call_block_stmt = @as(*nodes.CallBlock, @ptrCast(@alignCast(stmt)));
+                const call_block_stmt: *nodes.CallBlock = @ptrCast(@alignCast(stmt));
                 try self.generateCallBlock(call_block_stmt);
             },
             .extends, .include, .import, .from_import, .filter_block, .comment, .autoescape, .expr_stmt, .debug_stmt => {
@@ -274,7 +273,7 @@ pub const BytecodeGenerator = struct {
         // Add macro parameters
         for (macro.args.items) |arg| {
             var param = MacroParam{
-                // fallow-zig-ignore-next-line zig-alloc-inside-token-loop: compile-time macro metadata owns parameter names for cached bytecode, not per-render allocation.
+                // Compile-time macro metadata owns parameter names for cached bytecode, not per-render allocation.
                 .name = try self.allocator.dupe(u8, arg.name),
                 .has_default = arg.default_value != null,
                 .default_expr_idx = null,
@@ -486,7 +485,7 @@ pub const BytecodeGenerator = struct {
             },
             .float_literal => |lit| {
                 // Convert float to u32 bits for storage
-                const bits = @as(u32, @bitCast(@as(f32, @floatCast(lit.value))));
+                const bits: u32 = @bitCast(@as(f32, @floatCast(lit.value)));
                 try self.bytecode.addInstruction(.LOAD_FLOAT, bits);
             },
             .boolean_literal => |lit| {

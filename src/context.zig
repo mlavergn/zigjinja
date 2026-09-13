@@ -329,12 +329,12 @@ pub const Context = struct {
         const Ref = @typeInfo(@TypeOf(template_ref)).pointer.child;
         const Adapter = struct {
             fn hasBlock(ptr: *anyopaque, name: []const u8) bool {
-                const ref = @as(*Ref, @ptrCast(@alignCast(ptr)));
+                const ref: *Ref = @ptrCast(@alignCast(ptr));
                 return ref.getBlock(name) != null;
             }
 
             fn destroy(allocator: std.mem.Allocator, ptr: *anyopaque) void {
-                const ref = @as(*Ref, @ptrCast(@alignCast(ptr)));
+                const ref: *Ref = @ptrCast(@alignCast(ptr));
                 ref.deinit();
                 allocator.destroy(ref);
             }
@@ -379,7 +379,7 @@ pub const Context = struct {
         // failure the key stays reachable via vars but untracked (a leak only on
         // this OOM path) — record why instead of swallowing it.
         self.owned_keys.put(self_key, {}) catch |err| {
-            std.log.debug("vibe-jinja: self key not tracked for cleanup: {s}", .{@errorName(err)});
+            std.log.debug("zigjinja: self key not tracked for cleanup: {s}", .{@errorName(err)});
         };
     }
 
@@ -634,7 +634,7 @@ pub const Context = struct {
         const Module = @typeInfo(@TypeOf(module)).pointer.child;
         const Adapter = struct {
             fn destroy(allocator: std.mem.Allocator, ptr: *anyopaque) void {
-                const typed = @as(*Module, @ptrCast(@alignCast(ptr)));
+                const typed: *Module = @ptrCast(@alignCast(ptr));
                 typed.deinit();
                 allocator.destroy(typed);
             }

@@ -1,6 +1,6 @@
 //! Integration tests for slice syntax and new global functions
 //!
-//! Tests for critical missing features documented in vibe-jinja-missing-features-audit.md:
+//! Tests for critical missing features documented in zigjinja-missing-features-audit.md:
 //! - Array/List Slice Syntax [start:end:step]
 //! - raise_exception() global function
 //! - loop.cycle() method
@@ -9,10 +9,10 @@
 
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
-const value = vibe_jinja.value;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
+const value = zigjinja.value;
 
 // ============================================================================
 // SLICE SYNTAX TESTS
@@ -713,8 +713,8 @@ test "strftime_now: full month name %B" {
     try testing.expect(std.ascii.isUpper(result[0]));
     // Check it's one of the valid month names
     const valid_months = [_][]const u8{
-        "January", "February", "March", "April", "May", "June",
-        "July", "August", "September", "October", "November", "December",
+        "January", "February", "March",     "April",   "May",      "June",
+        "July",    "August",   "September", "October", "November", "December",
     };
     var found = false;
     for (valid_months) |month| {

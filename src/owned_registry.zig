@@ -2,13 +2,7 @@ const std = @import("std");
 
 /// Insert an owned named pointer into a registry, replacing the previous
 /// key/object pair atomically from the registry's ownership perspective.
-pub fn putNamed(
-    comptime T: type,
-    allocator: std.mem.Allocator,
-    map: *std.StringHashMap(*T),
-    name: []const u8,
-    value: T,
-) !void {
+pub fn putNamed(comptime T: type, allocator: std.mem.Allocator, map: *std.StringHashMap(*T), name: []const u8, value: T) !void {
     const name_copy = try allocator.dupe(u8, name);
     errdefer allocator.free(name_copy);
 
@@ -25,4 +19,3 @@ pub fn putNamed(
     }
     map.putAssumeCapacity(name_copy, object);
 }
-

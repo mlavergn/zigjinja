@@ -1,11 +1,11 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const compiler = vibe_jinja.compiler;
-const context = vibe_jinja.context;
-const nodes = vibe_jinja.nodes;
-const value = vibe_jinja.value;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const compiler = zigjinja.compiler;
+const context = zigjinja.context;
+const nodes = zigjinja.nodes;
+const value = zigjinja.value;
 
 test "visit string literal" {
     var gpa = std.heap.DebugAllocator(.{}){};

@@ -1,12 +1,11 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
-const context = vibe_jinja.context;
-const async_utils = vibe_jinja.async_utils;
-const value_mod = vibe_jinja.value;
-const filters = vibe_jinja.filters;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
+const context = zigjinja.context;
+const async_utils = zigjinja.async_utils;
+const value_mod = zigjinja.value;
 
 // ============================================================================
 // Basic Async Tests

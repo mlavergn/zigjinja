@@ -90,7 +90,7 @@ pub const Visitor = struct {
         // Use switch statement for type-safe dispatch
         return switch (stmt.tag) {
             .output => {
-                const output = @as(*nodes.Output, @ptrCast(@alignCast(stmt)));
+                const output: *nodes.Output = @ptrCast(@alignCast(stmt));
                 return try self.visitOutput(output, ctx);
             },
             .comment => {

@@ -3270,7 +3270,7 @@ fn stmtContainsNameReference(stmt: *nodes.Stmt, name: []const u8, depth: usize) 
     if (depth >= max_expr_depth) return true;
     return switch (stmt.tag) {
         .output => {
-            const output = @as(*nodes.Output, @ptrCast(@alignCast(stmt)));
+            const output: *nodes.Output = @ptrCast(@alignCast(stmt));
             for (output.nodes.items) |*expr| {
                 if (exprContainsNameReference(expr, name, depth + 1)) {
                     return true;
@@ -3279,7 +3279,7 @@ fn stmtContainsNameReference(stmt: *nodes.Stmt, name: []const u8, depth: usize) 
             return false;
         },
         .for_loop => {
-            const for_stmt = @as(*nodes.For, @ptrCast(@alignCast(stmt)));
+            const for_stmt: *nodes.For = @ptrCast(@alignCast(stmt));
             if (exprContainsNameReference(&for_stmt.iter, name, depth + 1)) return true;
             if (for_stmt.test_expr) |*test_expr| {
                 if (exprContainsNameReference(test_expr, name, depth + 1)) return true;
@@ -3293,7 +3293,7 @@ fn stmtContainsNameReference(stmt: *nodes.Stmt, name: []const u8, depth: usize) 
             return false;
         },
         .if_stmt => {
-            const if_stmt = @as(*nodes.If, @ptrCast(@alignCast(stmt)));
+            const if_stmt: *nodes.If = @ptrCast(@alignCast(stmt));
             if (exprContainsNameReference(&if_stmt.condition, name, depth + 1)) return true;
             for (if_stmt.body.items) |s| {
                 if (stmtContainsNameReference(s, name, depth + 1)) return true;
@@ -3312,7 +3312,7 @@ fn stmtContainsNameReference(stmt: *nodes.Stmt, name: []const u8, depth: usize) 
             return false;
         },
         .set => {
-            const set_stmt = @as(*nodes.Set, @ptrCast(@alignCast(stmt)));
+            const set_stmt: *nodes.Set = @ptrCast(@alignCast(stmt));
             if (exprContainsNameReference(&set_stmt.value, name, depth + 1)) return true;
             if (set_stmt.body) |*body| {
                 for (body.items) |s| {
@@ -3322,7 +3322,7 @@ fn stmtContainsNameReference(stmt: *nodes.Stmt, name: []const u8, depth: usize) 
             return false;
         },
         .with => {
-            const with_stmt = @as(*nodes.With, @ptrCast(@alignCast(stmt)));
+            const with_stmt: *nodes.With = @ptrCast(@alignCast(stmt));
             for (with_stmt.values.items) |*val| {
                 if (exprContainsNameReference(val, name, depth + 1)) return true;
             }
@@ -3332,7 +3332,7 @@ fn stmtContainsNameReference(stmt: *nodes.Stmt, name: []const u8, depth: usize) 
             return false;
         },
         .filter_block => {
-            const filter_block = @as(*nodes.FilterBlock, @ptrCast(@alignCast(stmt)));
+            const filter_block: *nodes.FilterBlock = @ptrCast(@alignCast(stmt));
             if (exprContainsNameReference(&filter_block.filter_expr, name, depth + 1)) return true;
             for (filter_block.body.items) |s| {
                 if (stmtContainsNameReference(s, name, depth + 1)) return true;
@@ -3340,7 +3340,7 @@ fn stmtContainsNameReference(stmt: *nodes.Stmt, name: []const u8, depth: usize) 
             return false;
         },
         .call => {
-            const call_stmt = @as(*nodes.Call, @ptrCast(@alignCast(stmt)));
+            const call_stmt: *nodes.Call = @ptrCast(@alignCast(stmt));
             if (exprContainsNameReference(&call_stmt.macro_expr, name, depth + 1)) return true;
             for (call_stmt.args.items) |*arg| {
                 if (exprContainsNameReference(arg, name, depth + 1)) return true;
@@ -3348,7 +3348,7 @@ fn stmtContainsNameReference(stmt: *nodes.Stmt, name: []const u8, depth: usize) 
             return false;
         },
         .expr_stmt => {
-            const expr_stmt = @as(*nodes.ExprStmt, @ptrCast(@alignCast(stmt)));
+            const expr_stmt: *nodes.ExprStmt = @ptrCast(@alignCast(stmt));
             return exprContainsNameReference(&expr_stmt.node, name, depth + 1);
         },
         else => false,

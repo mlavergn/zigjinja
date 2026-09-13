@@ -55,7 +55,6 @@
 
 const std = @import("std");
 const environment = @import("environment.zig");
-const context = @import("context.zig");
 const exceptions = @import("exceptions.zig");
 const value_mod = @import("value.zig");
 const nodes = @import("nodes.zig");
@@ -663,13 +662,7 @@ pub const SandboxedEnvironment = struct {
     }
 
     /// Check attribute access and raise SecurityError if unsafe
-    pub fn checkAttributeAccess(
-        self: *Self,
-        obj: Value,
-        attr: []const u8,
-        filename: ?[]const u8,
-        lineno: ?usize,
-    ) !void {
+    pub fn checkAttributeAccess(self: *Self, obj: Value, attr: []const u8, filename: ?[]const u8, lineno: ?usize) !void {
         if (!self.sandboxed) {
             return;
         }
@@ -692,13 +685,7 @@ pub const SandboxedEnvironment = struct {
     }
 
     /// Check function call and raise SecurityError if unsafe
-    pub fn checkFunctionCall(
-        self: *Self,
-        obj: Value,
-        func_name: []const u8,
-        filename: ?[]const u8,
-        lineno: ?usize,
-    ) !void {
+    pub fn checkFunctionCall(self: *Self, obj: Value, func_name: []const u8, filename: ?[]const u8, lineno: ?usize) !void {
         if (!self.sandboxed) {
             return;
         }

@@ -1,0 +1,162 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Scope
+
+This is `zigjinja` — a Jinja2-compatible template engine in pure Zig, modeled on `vibe-jinja` by Gremlinlabs. It is its own git repository with its own remote.
+
+`src/` is the library. `cli/` and `web/` are two demo front ends over one fixture in `fixtures/`, and `test/` is the suite. The published module is `zigjinja`, rooted at `src/root.zig`.
+
+
+## Toolchain
+
+Zig **0.16.0**, declared as `minimum_zig_version` in `build.zig.zon` and what is installed. The port from 0.15.2 is complete: every build step passes, **708 tests across 96 steps** are green, and `bench-check` still gates.
+
+Two decisions from that migration constrain how you write new code here:
+
+- **Clock reads and filesystem calls borrow the process-global `Io`**, written inline as `std.Io.Threaded.global_single_threaded.io()`. 0.16 needs an `std.Io` for both, but this library's public surface — `Environment.init(allocator)`, `FileSystemLoader.init(allocator, searchpath)`, the filter and test callback ABIs — carries only an allocator, and threading `Io` down to them would change the published API rather than migrate it. Accepting a caller-supplied `Io` would be strictly better and is the open decision here; it breaks every constructor, so it is the user's call, not a refactor to make in passing.
+- **Time lives in `src/time.zig`**, exported as `zigjinja.time`, and deliberately kept its pre-0.16 semantics — wall clock included — so the migration changed no behaviour. `timestamp`/`milliTimestamp`/`nanoTimestamp` deliberately mirror the `std.time` functions they replaced, name for name, so call sites read the same minus the `std.` prefix. `time.Timer` carries the removed `std.time.Timer`'s API — `start`/`read`/`reset` — over the monotonic clock; `aot_bench.zig` keeps the timer it always had. Resolution measured at ~41.67ns on Apple Silicon, matching what `std.time.Timer` gave, which matters because `comparison_bench.zig` times renders of the same order.
+
+**`root.zig` ends with `test { testing.refAllDecls(@This()); }`, and that line is load-bearing.** Zig analyses lazily, so without it `zig build test` compiles almost nothing under `src/` — it was passing 620 tests while three library files held outright compile errors, the textbook green-because-nothing-ran failure. Adding it surfaced them immediately and raised the count to 664. Do not remove it, and note it still is not total: a `pub fn` that no test calls is never analysed even with it, which is how `BufferedOutput.writeFloat` kept a call to the removed `std.fmt.formatFloat` long after everything else was migrated. When a function has no caller, give it a test or expect it to rot.
+
+Two pre-existing inconsistencies were left alone rather than folded into the migration, because fixing either changes behaviour:
+
+- **`FileSystemLoader`'s auto-reload check compares nanoseconds against seconds.** `stat.mtime` is nanoseconds since the epoch; the `last_modified` it is compared against comes from `time.timestamp()`. The comparison has been wrong since before 0.16 — it is faithfully still wrong.
+- **`aot_bench`'s SIMD section reports `0.000µs` and `infx`/`nanx` speedups.** It discards each result with `_ =` and nothing survives ReleaseFast dead-code elimination; it needs a `doNotOptimizeAway`, not a clock fix.
+
+## Commands
+
+```sh
+zig build                       # static lib + the chat-template CLI exe
+zig build test                  # the authoritative complete test graph
+zig build test:unit             # unit tests only
+zig build test:integration      # integration tests only
+zig build test --summary all    # show every executed/cached step
+```
+
+Focused suites, each also folded into `test` and its group: `test:control_flow`, `test:macros`, `test:set_with`, `test:filter_block`, `test:raw_blocks`, `test:autoescape`, `test:regression`, `test:filters`, `test:huggingface`, `test:production`, `test:qwen-fixed`, `test:qwen3-coder-next`, `test:slice`, `test:async`, `test:demo`. `zig build --help` is the live list.
+
+The demos, over `fixtures/report.md.jinja`:
+
+```sh
+zig build run-demo              # render the markdown report to stdout
+zig build run-demo -- --context # print the JSON context instead
+zig build demo                  # serve the web playground (ctrl-c to stop)
+zig build cli-demo              # build the walkthrough without running it
+zig build web                   # build the playground without serving it
+```
+
+Both report which execution backend ran, read from `CompiledTemplate.bytecode`. That is the only place in the repo that choice is visible to a human, and the playground shows it flipping live when an edit trips the fallback list.
+
+Formatting and linting, both of which gate:
+
+```sh
+make format                     # zig fmt .
+make format-check               # report without writing
+make lint                       # zlintpre + zlint -c styleguide, fails on findings
+make validate                   # clean -> format -> lint -> build -> test -> bench -> demos
+```
+
+`zlintpre`'s exit status reports whether it could read the files, not what it found, so `make lint` checks its summary line instead. The tree is clean under both; keep it that way rather than adding suppressions.
+
+There is no `-Dtest-filter`. **A single test file is the narrowest unit you can run**, via its own step or by pointing `zig test` at the file. Adding a new step is the way to narrow further.
+
+Benchmarks require `ReleaseFast` — numbers from a Debug build are meaningless:
+
+```sh
+zig build benchmark        -Doptimize=ReleaseFast   # general engine suite
+zig build bench-diagnostic -Doptimize=ReleaseFast   # per-scenario diagnostics
+zig build bench-aot        -Doptimize=ReleaseFast   # AOT vs runtime compilation
+zig build bench-compare    -Doptimize=ReleaseFast   # vs the Python reference
+zig build bench-check      -Doptimize=ReleaseFast   # gate: must beat Python on all four
+```
+
+**`bench-check` compares against a JSON file, not against Python.** `test/benchmarks/python_reference.json` is checked in; `bench-check` fails unless Zig Jinja wins on both average and median for all four render scenarios. Regenerate the reference on *this* machine immediately before comparing, and run the two steps sequentially — the Python script rewrites the JSON that the Zig step reads:
+
+```sh
+python3 test/benchmarks/benchmark_python.py       # or PYTHONPATH=../references/jinja/src
+zig build bench-compare -Doptimize=ReleaseFast
+zig build bench-check   -Doptimize=ReleaseFast
+```
+
+A Zig run compared against a JSON produced on another machine is not a measurement. `test/README.md` has the before/after protocol for touching a render hot path.
+
+## Architecture
+
+The pipeline is `lexer → parser → nodes (AST) → optimizer → compiler → execution`, and **execution has two backends that must agree**:
+
+- `src/lexer.zig` tokenizes; `src/simd_utils.zig` vectorizes the delimiter scan (`{{`, `{%`, `{#`).
+- `src/parser.zig` (3.4k lines, the largest file) builds the AST in `src/nodes.zig`. AST nodes carry their own `eval` methods — the tree *is* the interpreter.
+- `src/optimizer.zig` runs constant folding and friends over the AST before execution.
+- `src/compiler.zig` produces a `CompiledTemplate` that holds an optional `Bytecode`. If bytecode is present, `render` runs the VM; otherwise it walks the AST.
+- `src/bytecode.zig` is a facade over `bytecode_types.zig` (opcodes), `bytecode_generator.zig`, `bytecode_vm.zig`, and `bytecode_async.zig`.
+
+**`compile()` chooses the backend, and the choice is a whitelist by exclusion.** `templateHasUnsupportedFeatures` (`src/compiler.zig:2730`) walks the AST and falls back to the AST interpreter if it finds `import`, `from_import`, `include`, `extends`, `filter_block`, a non-name `for` target, a `for ... if`, a `{% set %}` block-body, or a `set` to an attribute. Anything else gets bytecode. Consequences that matter:
+
+- **A new statement or expression form must be handled in both backends, or explicitly added to the fallback list.** Silently supporting it in only one means the template's behavior depends on whether some unrelated feature elsewhere in the file forced the AST path.
+- `src/semantics.zig` exists precisely so the two cannot drift on operators: binary/unary/comparison semantics live there and both backends call in. Put shared expression behavior there, not in one backend.
+- Async always uses the AST path — `renderAsync` ignores bytecode because the async executor is incomplete (`src/compiler.zig:250`).
+
+Two public API surfaces, both used in-tree:
+
+- `jinja.runtime.Runtime.renderString(source, vars, name)` — one call, does `fromString` → `compile` → `Context.init` → `render`. This is what the chat-template tests and the CLI use.
+- The manual four-step flow in the README — `env.fromString`, `compiler.compile`, `context.Context.init`, `compiled.render` — when you need to reuse a compiled template or a context.
+
+`src/environment.zig` is the hub: delimiters, whitespace control, autoescape, `undefined_behavior` (`strict` / `lenient` / `debug` / `chainable`), the filter and test registries, globals, the loader, and the template cache. `src/sandbox.zig` layers restricted attribute/callable/range access over it via `Environment.overlay()`.
+
+**`src/tests.zig` is the Jinja `is` test registry** (`is defined`, `is number`, …), not the unit tests. Unit tests are `test/unit/`. Same for `src/errors.zig`, a legacy two-error holdover — the real error taxonomy is `src/exceptions.zig`.
+
+### Performance machinery
+
+These are load-bearing, not decoration; the README's speedup table depends on them and `bench-check` will notice if you remove one:
+
+- `src/render_arena.zig` — a **thread-local arena backed by `std.heap.page_allocator`**, retained across renders (up to 1 MB). All intermediate render allocations go here and are bulk-reset. The steady-state render therefore makes *one* backing-allocator allocation: the returned string. Because it is page-backed it is invisible to `std.testing.allocator`'s leak check — that is deliberate, and it is why swapping in a caller allocator would undo the measured design.
+- `src/loop_context.zig` — direct-field `loop` variable instead of a Dict, no per-iteration allocation.
+- `src/value_pool.zig` (flyweights for `true`/`false`/`null`/small ints), `src/string_pool.zig` (interned literals), `src/buffered_output.zig`, `src/counting_allocator.zig` (allocation probes for the benchmarks), `src/diagnostics.zig` (phase timings, op counts).
+- `src/aot_compiler.zig` generates Zig source from a template for build-time embedding — a separate path from both interpreters, benchmarked by `bench-aot`.
+
+### Value ownership — the sharpest footgun
+
+`Value.deinit` (`src/value.zig:502`) **frees `.string` unconditionally**. So a `Value` is either fully owned or fully borrowed, and the map you put it in has to know which:
+
+- `.{ .string = "literal" }` and other borrowed values: put them in the vars map and call **only `vars.deinit()`**. This is what the README quickstart does.
+- Values from `jinja.json_value.toValue`, from filters, or from `Dict.set`: owned. Iterate and `entry.value_ptr.deinit(allocator)` before `vars.deinit()`. This is what `src/chat_template_cli.zig` and the Qwen tests do.
+- **Never mix the two in one map you tear down wholesale** — it either frees a string literal or leaks.
+
+`Dict.set` dupes the key and takes ownership of the value, freeing any previous value at that key. `src/owned_registry.zig` is the same discipline for named registries (filters, tests, extensions): it reserves capacity *before* removing the old entry so a failed allocation cannot lose the previous value.
+
+Otherwise the conventions are the ordinary ones: allocator first and stored as a field, the owner frees, `Environment` owns the loader after `setLoader` and owns cached templates from `getTemplate`/`fromString` (with the cache enabled — hence the `if (self.environment.template_cache == null)` guard in `renderString`).
+
+## Adding tests
+
+`build.zig` is ~770 lines of one repeated block per test root — `b.addModule` → `addImport("zigjinja", root_module)` → `b.addTest` → `b.addRunArtifact` → wire into steps. Follow the block above yours verbatim.
+
+**Wire every new root into both its group step and `test_step`.** They are separate `dependOn` calls; a file registered only in the focused step silently never runs under `zig build test`. Symptom of a missed registration: your new test file never appears in `--summary all`.
+
+Where things go: component behavior in `test/unit/`, whole render flows in `test/integration/`, source-to-output pairs as a `test.jinja` + `test.html` fixture directory driven by `evalFixture` in `src/root.zig`. Prefer `std.testing.allocator` unless the test is specifically about allocator behavior.
+
+## Demos
+
+Two front ends over one fixture, `fixtures/report.md.jinja` — a markdown environment report built from live process facts (login name, working directory, UTC clock, a bounded listing of the launch directory).
+
+- `cli/` — `facts.zig` reads the process facts into an **owned** variable map; `report.zig` compiles and renders. It uses the **manual four-step flow** rather than `Runtime.renderString`, because only the long flow hands the `CompiledTemplate` back and `compiled.bytecode` is what says which backend ran.
+- `web/` — a loopback HTTP server whose page posts a template plus a JSON context to `/api/render`. It reuses `cli/`'s facts through the barrel rather than a second copy.
+
+Both directories follow ZIGSTYLE's `module.zig` barrel rule; `src/` keeps `root.zig`, which is the published module path.
+
+**The server serves one request per connection with keep-alive off**, and that is load bearing, not a simplification: it accepts one connection at a time, and a browser opens several at once. Held open, the first connection starves the rest and the page hangs half-loaded — a sequential client like `curl` never sees it. The engine's render arena is thread-local, which is why the server stays single-connection rather than going concurrent.
+
+The page's JSON field names are a contract it does not share a compiler with: `web/handler.zig` has a test asserting every reply field also appears in `web/index.html`, because a rename on the Zig side is otherwise silent until someone opens the page.
+
+The fixture deliberately stays on the **bytecode path** — no `import`, `include`, `extends`, `filter_block`, non-name `for` target, `for ... if`, block-bodied `{% set %}`, or `set` to an attribute — so the reported backend means something. A test pins that.
+
+## Chat templates
+
+Real Hugging Face templates are the toughest compatibility target and drive most recent work (see `CHANGELOG.md` 1.3.x). `test/integration/templates/` holds them.
+
+**Fixtures are byte-identical copies with recorded provenance.** `test/integration/templates/README.md` carries source URL, upstream commit, template version, SHA-256, and license for the Qwen community template, and the vendored `*.LICENSE.txt` sits beside it. The point is that the suite verifies the artifact users actually install — so do not reformat, prettify, or "fix" a template fixture. If a fixture is wrong, the engine is what changes.
+
+The house pattern for a chat-template test: `@embedFile` the template, parse a JSON scenario into vars with `json_value.toValue`, set `undefined_behavior = .strict`, render through `Runtime.renderString`, and assert with `expectContainsAll` / `expectContainsNone` rather than on the full string. Strict undefined is the interesting part — it is what catches a variable the engine resolved by accident.
+
+`zig-out/bin/zigjinja-render-chat-template` (`src/chat_template_cli.zig`) is the manual equivalent: JSON on stdin with a `template` key plus one key per variable, rendered output on stdout.

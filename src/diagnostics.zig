@@ -66,7 +66,7 @@ pub const RenderDiagnostics = struct {
     /// End timing the parse phase
     pub fn endParse(self: *Self) void {
         if (self._parse_start) |timer| {
-            self.parse_ns = timer.elapsed_ns();
+            self.parse_ns = timer.elapsedNs();
             self._parse_start = null;
         }
     }
@@ -79,7 +79,7 @@ pub const RenderDiagnostics = struct {
     /// End timing the compile phase
     pub fn endCompile(self: *Self) void {
         if (self._compile_start) |timer| {
-            self.compile_ns = timer.elapsed_ns();
+            self.compile_ns = timer.elapsedNs();
             self._compile_start = null;
         }
     }
@@ -92,7 +92,7 @@ pub const RenderDiagnostics = struct {
     /// End timing the render phase
     pub fn endRender(self: *Self) void {
         if (self._render_start) |timer| {
-            self.render_ns = timer.elapsed_ns();
+            self.render_ns = timer.elapsedNs();
             self._render_start = null;
         }
     }

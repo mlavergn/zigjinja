@@ -199,102 +199,102 @@ pub const Stmt = struct {
 pub fn deinitStmt(stmt: *Stmt, allocator: std.mem.Allocator) void {
     switch (stmt.tag) {
         .output => {
-            const output = @as(*Output, @ptrCast(@alignCast(stmt)));
+            const output: *Output = @ptrCast(@alignCast(stmt));
             output.deinit(allocator);
             allocator.destroy(output);
         },
         .for_loop => {
-            const for_loop = @as(*For, @ptrCast(@alignCast(stmt)));
+            const for_loop: *For = @ptrCast(@alignCast(stmt));
             for_loop.deinit(allocator);
             allocator.destroy(for_loop);
         },
         .if_stmt => {
-            const if_stmt = @as(*If, @ptrCast(@alignCast(stmt)));
+            const if_stmt: *If = @ptrCast(@alignCast(stmt));
             if_stmt.deinit(allocator);
             allocator.destroy(if_stmt);
         },
         .block => {
-            const block = @as(*Block, @ptrCast(@alignCast(stmt)));
+            const block: *Block = @ptrCast(@alignCast(stmt));
             block.deinit(allocator);
             allocator.destroy(block);
         },
         .extends => {
-            const extends = @as(*Extends, @ptrCast(@alignCast(stmt)));
+            const extends: *Extends = @ptrCast(@alignCast(stmt));
             extends.deinit(allocator);
             allocator.destroy(extends);
         },
         .include => {
-            const include = @as(*Include, @ptrCast(@alignCast(stmt)));
+            const include: *Include = @ptrCast(@alignCast(stmt));
             include.deinit(allocator);
             allocator.destroy(include);
         },
         .import => {
-            const import_stmt = @as(*Import, @ptrCast(@alignCast(stmt)));
+            const import_stmt: *Import = @ptrCast(@alignCast(stmt));
             import_stmt.deinit(allocator);
             allocator.destroy(import_stmt);
         },
         .from_import => {
-            const from_import = @as(*FromImport, @ptrCast(@alignCast(stmt)));
+            const from_import: *FromImport = @ptrCast(@alignCast(stmt));
             from_import.deinit(allocator);
             allocator.destroy(from_import);
         },
         .macro => {
-            const macro = @as(*Macro, @ptrCast(@alignCast(stmt)));
+            const macro: *Macro = @ptrCast(@alignCast(stmt));
             macro.deinit(allocator);
             allocator.destroy(macro);
         },
         .call => {
-            const call = @as(*Call, @ptrCast(@alignCast(stmt)));
+            const call: *Call = @ptrCast(@alignCast(stmt));
             call.deinit(allocator);
             allocator.destroy(call);
         },
         .filter_block => {
-            const filter_block = @as(*FilterBlock, @ptrCast(@alignCast(stmt)));
+            const filter_block: *FilterBlock = @ptrCast(@alignCast(stmt));
             filter_block.deinit(allocator);
             allocator.destroy(filter_block);
         },
         .set => {
-            const set = @as(*Set, @ptrCast(@alignCast(stmt)));
+            const set: *Set = @ptrCast(@alignCast(stmt));
             set.deinit(allocator);
             allocator.destroy(set);
         },
         .with => {
-            const with = @as(*With, @ptrCast(@alignCast(stmt)));
+            const with: *With = @ptrCast(@alignCast(stmt));
             with.deinit(allocator);
             allocator.destroy(with);
         },
         .autoescape => {
-            const autoescape = @as(*Autoescape, @ptrCast(@alignCast(stmt)));
+            const autoescape: *Autoescape = @ptrCast(@alignCast(stmt));
             autoescape.deinit(allocator);
             allocator.destroy(autoescape);
         },
         .comment => {
-            const comment = @as(*CommentStmt, @ptrCast(@alignCast(stmt)));
+            const comment: *CommentStmt = @ptrCast(@alignCast(stmt));
             comment.deinit(allocator);
             allocator.destroy(comment);
         },
         .continue_stmt => {
-            const continue_stmt = @as(*ContinueStmt, @ptrCast(@alignCast(stmt)));
+            const continue_stmt: *ContinueStmt = @ptrCast(@alignCast(stmt));
             continue_stmt.deinit(allocator);
             allocator.destroy(continue_stmt);
         },
         .break_stmt => {
-            const break_stmt = @as(*BreakStmt, @ptrCast(@alignCast(stmt)));
+            const break_stmt: *BreakStmt = @ptrCast(@alignCast(stmt));
             break_stmt.deinit(allocator);
             allocator.destroy(break_stmt);
         },
         .expr_stmt => {
-            const expr_stmt = @as(*ExprStmt, @ptrCast(@alignCast(stmt)));
+            const expr_stmt: *ExprStmt = @ptrCast(@alignCast(stmt));
             expr_stmt.deinit(allocator);
             allocator.destroy(expr_stmt);
         },
         .debug_stmt => {
-            const debug_stmt = @as(*DebugStmt, @ptrCast(@alignCast(stmt)));
+            const debug_stmt: *DebugStmt = @ptrCast(@alignCast(stmt));
             debug_stmt.deinit(allocator);
             allocator.destroy(debug_stmt);
         },
         .call_block => {
-            const call_block = @as(*CallBlock, @ptrCast(@alignCast(stmt)));
+            const call_block: *CallBlock = @ptrCast(@alignCast(stmt));
             call_block.deinit(allocator);
             allocator.destroy(call_block);
         },
@@ -348,102 +348,102 @@ pub const Template = struct {
             // All statements are heap-allocated and need both deinit() and destroy()
             switch (stmt.tag) {
                 .autoescape => {
-                    const autoescape_stmt = @as(*Autoescape, @ptrCast(@alignCast(stmt)));
+                    const autoescape_stmt: *Autoescape = @ptrCast(@alignCast(stmt));
                     autoescape_stmt.deinit(allocator);
                     allocator.destroy(autoescape_stmt);
                 },
                 .output => {
-                    const output = @as(*Output, @ptrCast(@alignCast(stmt)));
+                    const output: *Output = @ptrCast(@alignCast(stmt));
                     output.deinit(allocator);
                     allocator.destroy(output);
                 },
                 .block => {
-                    const block = @as(*Block, @ptrCast(@alignCast(stmt)));
+                    const block: *Block = @ptrCast(@alignCast(stmt));
                     block.deinit(allocator);
                     allocator.destroy(block);
                 },
                 .extends => {
-                    const extends = @as(*Extends, @ptrCast(@alignCast(stmt)));
+                    const extends: *Extends = @ptrCast(@alignCast(stmt));
                     extends.deinit(allocator);
                     allocator.destroy(extends);
                 },
                 .include => {
-                    const include = @as(*Include, @ptrCast(@alignCast(stmt)));
+                    const include: *Include = @ptrCast(@alignCast(stmt));
                     include.deinit(allocator);
                     allocator.destroy(include);
                 },
                 .import => {
-                    const import_stmt = @as(*Import, @ptrCast(@alignCast(stmt)));
+                    const import_stmt: *Import = @ptrCast(@alignCast(stmt));
                     import_stmt.deinit(allocator);
                     allocator.destroy(import_stmt);
                 },
                 .from_import => {
-                    const from_import = @as(*FromImport, @ptrCast(@alignCast(stmt)));
+                    const from_import: *FromImport = @ptrCast(@alignCast(stmt));
                     from_import.deinit(allocator);
                     allocator.destroy(from_import);
                 },
                 .for_loop => {
-                    const for_loop = @as(*For, @ptrCast(@alignCast(stmt)));
+                    const for_loop: *For = @ptrCast(@alignCast(stmt));
                     for_loop.deinit(allocator);
                     allocator.destroy(for_loop);
                 },
                 .if_stmt => {
-                    const if_stmt = @as(*If, @ptrCast(@alignCast(stmt)));
+                    const if_stmt: *If = @ptrCast(@alignCast(stmt));
                     if_stmt.deinit(allocator);
                     allocator.destroy(if_stmt);
                 },
                 .comment => {
-                    const comment = @as(*CommentStmt, @ptrCast(@alignCast(stmt)));
+                    const comment: *CommentStmt = @ptrCast(@alignCast(stmt));
                     comment.deinit(allocator);
                     allocator.destroy(comment);
                 },
                 .continue_stmt => {
-                    const continue_stmt = @as(*ContinueStmt, @ptrCast(@alignCast(stmt)));
+                    const continue_stmt: *ContinueStmt = @ptrCast(@alignCast(stmt));
                     continue_stmt.deinit(allocator);
                     allocator.destroy(continue_stmt);
                 },
                 .break_stmt => {
-                    const break_stmt = @as(*BreakStmt, @ptrCast(@alignCast(stmt)));
+                    const break_stmt: *BreakStmt = @ptrCast(@alignCast(stmt));
                     break_stmt.deinit(allocator);
                     allocator.destroy(break_stmt);
                 },
                 .expr_stmt => {
-                    const expr_stmt = @as(*ExprStmt, @ptrCast(@alignCast(stmt)));
+                    const expr_stmt: *ExprStmt = @ptrCast(@alignCast(stmt));
                     expr_stmt.deinit(allocator);
                     allocator.destroy(expr_stmt);
                 },
                 .debug_stmt => {
-                    const debug_stmt = @as(*DebugStmt, @ptrCast(@alignCast(stmt)));
+                    const debug_stmt: *DebugStmt = @ptrCast(@alignCast(stmt));
                     debug_stmt.deinit(allocator);
                     allocator.destroy(debug_stmt);
                 },
                 .macro => {
-                    const macro = @as(*Macro, @ptrCast(@alignCast(stmt)));
+                    const macro: *Macro = @ptrCast(@alignCast(stmt));
                     macro.deinit(allocator);
                     allocator.destroy(macro);
                 },
                 .call => {
-                    const call = @as(*Call, @ptrCast(@alignCast(stmt)));
+                    const call: *Call = @ptrCast(@alignCast(stmt));
                     call.deinit(allocator);
                     allocator.destroy(call);
                 },
                 .call_block => {
-                    const call_block = @as(*CallBlock, @ptrCast(@alignCast(stmt)));
+                    const call_block: *CallBlock = @ptrCast(@alignCast(stmt));
                     call_block.deinit(allocator);
                     allocator.destroy(call_block);
                 },
                 .set => {
-                    const set = @as(*Set, @ptrCast(@alignCast(stmt)));
+                    const set: *Set = @ptrCast(@alignCast(stmt));
                     set.deinit(allocator);
                     allocator.destroy(set);
                 },
                 .with => {
-                    const with = @as(*With, @ptrCast(@alignCast(stmt)));
+                    const with: *With = @ptrCast(@alignCast(stmt));
                     with.deinit(allocator);
                     allocator.destroy(with);
                 },
                 .filter_block => {
-                    const filter_block = @as(*FilterBlock, @ptrCast(@alignCast(stmt)));
+                    const filter_block: *FilterBlock = @ptrCast(@alignCast(stmt));
                     filter_block.deinit(allocator);
                     allocator.destroy(filter_block);
                 },

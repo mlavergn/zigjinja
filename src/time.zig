@@ -56,7 +56,7 @@ pub const Timer = struct {
 
     /// Begin measuring.
     ///
-    /// Return: a timer whose `elapsed_ns` counts from this moment.
+    /// Return: a timer whose `elapsedNs` counts from this moment.
     pub fn start() Timer {
         return .{ .start_time = monotonic() };
     }
@@ -64,7 +64,7 @@ pub const Timer = struct {
     /// Nanoseconds elapsed since `start` or the last `reset`.
     ///
     /// Return: the elapsed count, saturating at zero.
-    pub inline fn elapsed_ns(self: Timer) u64 {
+    pub inline fn elapsedNs(self: Timer) u64 {
         return @intCast(@max(0, monotonic() - self.start_time));
     }
 
@@ -74,19 +74,19 @@ pub const Timer = struct {
     /// zero — most per-filter debug traces do.
     ///
     /// Return: the elapsed count, saturating at zero.
-    pub inline fn elapsed_ms(self: Timer) u64 {
-        return self.elapsed_ns() / std.time.ns_per_ms;
+    pub inline fn elapsedMs(self: Timer) u64 {
+        return self.elapsedNs() / std.time.ns_per_ms;
     }
 
     /// Microseconds elapsed since `start` or the last `reset`.
     ///
-    /// Goes through `elapsed_ns` on purpose: `start_time` comes from the
+    /// Goes through `elapsedNs` on purpose: `start_time` comes from the
     /// monotonic clock, so reading the wall clock here would subtract two
     /// different epochs and report the time since 1970.
     ///
     /// Return: the elapsed count as a fraction of a microsecond.
-    pub fn elapsed_us(self: Timer) f64 {
-        return @as(f64, @floatFromInt(self.elapsed_ns())) / 1000.0;
+    pub fn elapsedUs(self: Timer) f64 {
+        return @as(f64, @floatFromInt(self.elapsedNs())) / 1000.0;
     }
 
     /// Restart measurement from now.

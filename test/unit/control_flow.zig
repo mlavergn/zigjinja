@@ -1,9 +1,9 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
-const value = vibe_jinja.value;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
+const value = zigjinja.value;
 
 test "for loop basic" {
     var gpa = std.heap.DebugAllocator(.{}){};
@@ -17,16 +17,16 @@ test "for loop basic" {
     defer rt.deinit();
 
     const source = "{% for item in items %}{{ item }}{% endfor %}";
-    
+
     // Create list value
     const list = try allocator.create(value.List);
     list.* = value.List.init(allocator);
     defer list.deinit(allocator);
-    
+
     try list.append(value.Value{ .string = try allocator.dupe(u8, "a") });
     try list.append(value.Value{ .string = try allocator.dupe(u8, "b") });
     try list.append(value.Value{ .string = try allocator.dupe(u8, "c") });
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
     const items_key = try allocator.dupe(u8, "items");
@@ -51,12 +51,12 @@ test "for loop with else clause" {
     defer rt.deinit();
 
     const source = "{% for item in items %}{{ item }}{% else %}empty{% endfor %}";
-    
+
     // Create empty list
     const list = try allocator.create(value.List);
     list.* = value.List.init(allocator);
     defer list.deinit(allocator);
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
     const items_key = try allocator.dupe(u8, "items");
@@ -81,15 +81,15 @@ test "for loop with loop.index" {
     defer rt.deinit();
 
     const source = "{% for item in items %}{{ loop.index }}{% endfor %}";
-    
+
     // Create list value
     const list = try allocator.create(value.List);
     list.* = value.List.init(allocator);
     defer list.deinit(allocator);
-    
+
     try list.append(value.Value{ .string = try allocator.dupe(u8, "a") });
     try list.append(value.Value{ .string = try allocator.dupe(u8, "b") });
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
     const items_key = try allocator.dupe(u8, "items");
@@ -114,15 +114,15 @@ test "for loop with loop.first and loop.last" {
     defer rt.deinit();
 
     const source = "{% for item in items %}{% if loop.first %}F{% endif %}{% if loop.last %}L{% endif %}{% endfor %}";
-    
+
     // Create list value
     const list = try allocator.create(value.List);
     list.* = value.List.init(allocator);
     defer list.deinit(allocator);
-    
+
     try list.append(value.Value{ .string = try allocator.dupe(u8, "a") });
     try list.append(value.Value{ .string = try allocator.dupe(u8, "b") });
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
     const items_key = try allocator.dupe(u8, "items");
@@ -147,7 +147,7 @@ test "if statement basic" {
     defer rt.deinit();
 
     const source = "{% if condition %}yes{% endif %}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
     const condition_key = try allocator.dupe(u8, "condition");
@@ -172,7 +172,7 @@ test "if statement with else" {
     defer rt.deinit();
 
     const source = "{% if condition %}yes{% else %}no{% endif %}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
     const condition_key = try allocator.dupe(u8, "condition");
@@ -197,7 +197,7 @@ test "if statement with elif" {
     defer rt.deinit();
 
     const source = "{% if x == 1 %}one{% elif x == 2 %}two{% else %}other{% endif %}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
     const x_key = try allocator.dupe(u8, "x");
@@ -222,7 +222,7 @@ test "conditional expression" {
     defer rt.deinit();
 
     const source = "{{ 'yes' if condition else 'no' }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
     const condition_key = try allocator.dupe(u8, "condition");
@@ -247,7 +247,7 @@ test "conditional expression false" {
     defer rt.deinit();
 
     const source = "{{ 'yes' if condition else 'no' }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
     const condition_key = try allocator.dupe(u8, "condition");
@@ -272,16 +272,16 @@ test "for loop with break" {
     defer rt.deinit();
 
     const source = "{% for item in items %}{{ item }}{% if item == 'b' %}{% break %}{% endif %}{% endfor %}";
-    
+
     // Create list value
     const list = try allocator.create(value.List);
     list.* = value.List.init(allocator);
     defer list.deinit(allocator);
-    
+
     try list.append(value.Value{ .string = try allocator.dupe(u8, "a") });
     try list.append(value.Value{ .string = try allocator.dupe(u8, "b") });
     try list.append(value.Value{ .string = try allocator.dupe(u8, "c") });
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
     const items_key = try allocator.dupe(u8, "items");
@@ -306,16 +306,16 @@ test "for loop with continue" {
     defer rt.deinit();
 
     const source = "{% for item in items %}{% if item == 'b' %}{% continue %}{% endif %}{{ item }}{% endfor %}";
-    
+
     // Create list value
     const list = try allocator.create(value.List);
     list.* = value.List.init(allocator);
     defer list.deinit(allocator);
-    
+
     try list.append(value.Value{ .string = try allocator.dupe(u8, "a") });
     try list.append(value.Value{ .string = try allocator.dupe(u8, "b") });
     try list.append(value.Value{ .string = try allocator.dupe(u8, "c") });
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
     const items_key = try allocator.dupe(u8, "items");

@@ -1,9 +1,9 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
-const value = vibe_jinja.value;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
+const value = zigjinja.value;
 
 test "unary negation integer" {
     var gpa = std.heap.DebugAllocator(.{}){};
@@ -17,7 +17,7 @@ test "unary negation integer" {
     defer rt.deinit();
 
     const source = "{{ -5 }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -39,7 +39,7 @@ test "unary negation float" {
     defer rt.deinit();
 
     const source = "{{ -3.14 }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -65,7 +65,7 @@ test "unary plus" {
     defer rt.deinit();
 
     const source = "{{ +5 }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -87,7 +87,7 @@ test "logical NOT true" {
     defer rt.deinit();
 
     const source = "{{ not true }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -109,7 +109,7 @@ test "logical NOT false" {
     defer rt.deinit();
 
     const source = "{{ not false }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -131,7 +131,7 @@ test "logical NOT zero" {
     defer rt.deinit();
 
     const source = "{{ not 0 }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -153,7 +153,7 @@ test "logical NOT non-zero" {
     defer rt.deinit();
 
     const source = "{{ not 42 }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -175,7 +175,7 @@ test "unary negation in expression" {
     defer rt.deinit();
 
     const source = "{{ -5 + 3 }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
@@ -197,7 +197,7 @@ test "unary NOT in expression" {
     defer rt.deinit();
 
     const source = "{{ not (5 == 3) }}";
-    
+
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 

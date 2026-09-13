@@ -1,4 +1,4 @@
-//! Vibe Jinja - A high-performance Jinja2-compatible templating engine for Zig
+//! Zig Jinja - A high-performance Jinja2-compatible templating engine for Zig
 //!
 //! This module provides the main entry point and exports all public APIs for the Jinja template engine.
 //! It includes convenience functions for quick template evaluation and exports all sub-modules.
@@ -7,7 +7,7 @@
 //!
 //! ```zig
 //! const std = @import("std");
-//! const jinja = @import("vibe_jinja");
+//! const jinja = @import("zigjinja");
 //!
 //! pub fn main() !void {
 //!     var gpa = std.heap.DebugAllocator(.{}){};
@@ -15,7 +15,7 @@
 //!     const allocator = gpa.allocator();
 //!
 //!     // Quick evaluation from file
-//!     const output = try jinja.eval_file(allocator, "template.jinja");
+//!     const output = try jinja.evalFile(allocator, "template.jinja");
 //!     defer allocator.free(output);
 //!     std.debug.print("{s}\n", .{output});
 //! }
@@ -42,7 +42,6 @@ const std = @import("std");
 const testing = std.testing;
 const Lexer = @import("lexer.zig").Lexer;
 const Parser = @import("parser.zig").Parser;
-const parse = @import("parser.zig").parse;
 const environment_mod = @import("environment.zig");
 const nodes_mod = @import("nodes.zig");
 
@@ -161,11 +160,11 @@ pub const simd_utils = @import("simd_utils.zig");
 ///
 /// # Example
 /// ```zig
-/// const output = try jinja.eval_file(allocator, "templates/index.jinja");
+/// const output = try jinja.evalFile(allocator, "templates/index.jinja");
 /// defer allocator.free(output);
 /// ```
-pub fn eval_file(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
-    return _eval_file(allocator, path, false);
+pub fn evalFile(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
+    return evalFileTraced(allocator, path, false);
 }
 
 /// Evaluate a template string and return the rendered output
@@ -193,17 +192,17 @@ pub fn eval_file(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
 /// defer allocator.free(output);
 /// ```
 pub fn eval(allocator: std.mem.Allocator, content: []const u8) ![]const u8 {
-    return _eval(allocator, content, false);
+    return evalTraced(allocator, content, false);
 }
 
-fn _eval_file(allocator: std.mem.Allocator, path: []const u8, debug: bool) ![]const u8 {
+fn evalFileTraced(allocator: std.mem.Allocator, path: []const u8, debug: bool) ![]const u8 {
     const content = try std.Io.Dir.cwd().readFileAlloc(std.Io.Threaded.global_single_threaded.io(), path, allocator, .limited(defaults.MAX_TEMPLATE_SIZE_BYTES));
     defer allocator.free(content);
 
-    return try _eval(allocator, content, debug);
+    return try evalTraced(allocator, content, debug);
 }
 
-fn _eval(allocator: std.mem.Allocator, content: []const u8, debug: bool) ![]const u8 {
+fn evalTraced(allocator: std.mem.Allocator, content: []const u8, debug: bool) ![]const u8 {
     // Create a default environment
     var env = environment_mod.Environment.init(allocator);
     defer env.deinit();
@@ -263,7 +262,7 @@ fn evalTemplate(template: *nodes_mod.Template, allocator: std.mem.Allocator) ![]
 
         return try out.toOwnedSlice(allocator);
     };
-    const env = @as(*environment_mod.Environment, @ptrCast(@alignCast(env_ptr)));
+    const env: *environment_mod.Environment = @ptrCast(@alignCast(env_ptr));
 
     // Create context with environment
     var empty_vars = std.StringHashMap(context.Value).init(allocator);
@@ -289,7 +288,7 @@ fn evalStmt(stmt: *nodes_mod.Stmt, ctx: *context.Context, allocator: std.mem.All
     // Use switch statement for type-safe dispatch
     return switch (stmt.tag) {
         .output => {
-            const output = @as(*nodes_mod.Output, @ptrCast(@alignCast(stmt)));
+            const output: *nodes_mod.Output = @ptrCast(@alignCast(stmt));
             return try output.eval(ctx, allocator);
         },
         .comment => {
@@ -304,7 +303,7 @@ fn evalStmt(stmt: *nodes_mod.Stmt, ctx: *context.Context, allocator: std.mem.All
     };
 }
 
-fn test_eval(allocator: std.mem.Allocator, path: []const u8, debug: bool) !void {
+fn evalFixture(allocator: std.mem.Allocator, path: []const u8, debug: bool) !void {
     const source_path = try std.mem.concat(allocator, u8, &[_][]const u8{ path, "/test.jinja" });
     defer allocator.free(source_path);
 
@@ -317,38 +316,38 @@ fn test_eval(allocator: std.mem.Allocator, path: []const u8, debug: bool) !void 
     const expected = try std.Io.Dir.cwd().readFileAlloc(std.testing.io, expected_path, allocator, .limited(defaults.MAX_TEMPLATE_SIZE_BYTES));
     defer allocator.free(expected);
 
-    const actual = try _eval(allocator, source, debug);
+    const actual = try evalTraced(allocator, source, debug);
     defer allocator.free(actual);
 
     try testing.expectEqualStrings(expected, actual);
 }
 
 test "comment_muli_line" {
-    try test_eval(std.testing.allocator, "test/comment_multi_line", false);
+    try evalFixture(std.testing.allocator, "test/comment_multi_line", false);
 }
 
 test "comment_single_line" {
-    try test_eval(std.testing.allocator, "test/comment_single_line", false);
+    try evalFixture(std.testing.allocator, "test/comment_single_line", false);
 }
 
 test "expression_literal_boolean" {
-    try test_eval(std.testing.allocator, "test/expression_literal_boolean", false);
+    try evalFixture(std.testing.allocator, "test/expression_literal_boolean", false);
 }
 
 test "expresssion_literal_integer" {
-    try test_eval(std.testing.allocator, "test/expression_literal_integer", false);
+    try evalFixture(std.testing.allocator, "test/expression_literal_integer", false);
 }
 
 test "expresssion_literal_string_double_quote" {
-    try test_eval(std.testing.allocator, "test/expression_literal_string_double_quote", false);
+    try evalFixture(std.testing.allocator, "test/expression_literal_string_double_quote", false);
 }
 
 test "expresssion_literal_string_quote" {
-    try test_eval(std.testing.allocator, "test/expression_literal_string_quote", false);
+    try evalFixture(std.testing.allocator, "test/expression_literal_string_quote", false);
 }
 
 test "plaintext" {
-    try test_eval(std.testing.allocator, "test/plaintext", false);
+    try evalFixture(std.testing.allocator, "test/plaintext", false);
 }
 
 // test {

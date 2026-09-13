@@ -169,7 +169,7 @@ fn findOpenBraceSimd(input: []const u8) ?usize {
         const matches = chunk == target;
 
         // Convert bool vector to integer mask
-        const mask = @as(u16, @bitCast(matches));
+        const mask: u16 = @bitCast(matches);
         if (mask != 0) {
             // Find first set bit (position of first match)
             return i + @ctz(mask);
@@ -197,7 +197,7 @@ fn findCloseBraceSimd(input: []const u8) ?usize {
         const chunk: Vec = input[i..][0..VECTOR_SIZE].*;
         const matches = chunk == target;
 
-        const mask = @as(u16, @bitCast(matches));
+        const mask: u16 = @bitCast(matches);
         if (mask != 0) {
             return i + @ctz(mask);
         }

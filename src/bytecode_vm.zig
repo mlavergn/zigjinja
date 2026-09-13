@@ -7,7 +7,6 @@ const context = @import("context.zig");
 const environment = @import("environment.zig");
 const semantics = @import("semantics.zig");
 const types = @import("bytecode_types.zig");
-const Opcode = types.Opcode;
 const Instruction = types.Instruction;
 const Bytecode = types.Bytecode;
 const MacroInfo = types.MacroInfo;
@@ -333,7 +332,7 @@ pub const BytecodeVM = struct {
                 try self.stack.append(self.allocator, Value{ .integer = @as(i64, @intCast(instr.operand)) });
             },
             .LOAD_FLOAT => {
-                const float_val = @as(f32, @bitCast(instr.operand));
+                const float_val: f32 = @bitCast(instr.operand);
                 try self.stack.append(self.allocator, Value{ .float = @as(f64, @floatCast(float_val)) });
             },
             .LOAD_BOOL => {
@@ -371,7 +370,7 @@ pub const BytecodeVM = struct {
             },
             // Phase 6: Slot-based local variables (O(1) access)
             .LOAD_LOCAL => {
-                const slot = @as(u8, @intCast(instr.operand));
+                const slot: u8 = @intCast(instr.operand);
                 if (slot < MAX_LOCALS) {
                     if (self.locals[slot]) |val| {
                         // Deep copy since caller may modify/free
@@ -385,7 +384,7 @@ pub const BytecodeVM = struct {
                 }
             },
             .STORE_LOCAL => {
-                const slot = @as(u8, @intCast(instr.operand));
+                const slot: u8 = @intCast(instr.operand);
                 const val = self.stack.pop() orelse Value{ .null = {} };
 
                 if (slot < MAX_LOCALS) {
@@ -1357,14 +1356,7 @@ pub const BytecodeVM = struct {
         };
     }
 
-    fn bindMacroParameters(
-        self: *Self,
-        frame: *MacroFrame,
-        macro_info: *const MacroInfo,
-        args: []Value,
-        used_positional: []bool,
-        kwargs: *std.StringHashMap(Value),
-    ) !void {
+    fn bindMacroParameters(self: *Self, frame: *MacroFrame, macro_info: *const MacroInfo, args: []Value, used_positional: []bool, kwargs: *std.StringHashMap(Value)) !void {
         for (macro_info.params.items, 0..) |param, index| {
             const param_value = if (kwargs.fetchRemove(param.name)) |entry|
                 entry.value
@@ -1376,20 +1368,13 @@ pub const BytecodeVM = struct {
             else
                 Value{ .null = {} };
 
-            // fallow-zig-ignore-next-line zig-alloc-inside-token-loop: macro-frame variable keys must outlive borrowed parameter metadata.
+            // Macro-frame variable keys must outlive borrowed parameter metadata.
             const name_copy = try self.allocator.dupe(u8, param.name);
             frame.variables.putAssumeCapacity(name_copy, param_value);
         }
     }
 
-    fn installMacroExtras(
-        self: *Self,
-        frame: *MacroFrame,
-        macro_info: *const MacroInfo,
-        args: []Value,
-        used_positional: []const bool,
-        kwargs: *std.StringHashMap(Value),
-    ) !void {
+    fn installMacroExtras(self: *Self, frame: *MacroFrame, macro_info: *const MacroInfo, args: []Value, used_positional: []const bool, kwargs: *std.StringHashMap(Value)) !void {
         const parameter_count = macro_info.params.items.len;
         const varargs_capacity = if (args.len > parameter_count) args.len - parameter_count else 0;
         const varargs_list = try self.createList(varargs_capacity);
@@ -1421,7 +1406,7 @@ pub const BytecodeVM = struct {
             // Try AST-based macro lookup via context
             if (self.context.getMacro(macro_name)) |ast_macro_handle| {
                 // Fall back to AST execution for macros defined via AST
-                const ast_macro = @as(*nodes.Macro, @ptrCast(@alignCast(ast_macro_handle)));
+                const ast_macro: *nodes.Macro = @ptrCast(@alignCast(ast_macro_handle));
                 return try self.executeAstMacro(ast_macro, arg_count, kwargs_count, caller);
             }
             return Value{ .string = try self.allocator.dupe(u8, "") };
@@ -1540,7 +1525,7 @@ pub const BytecodeVM = struct {
     fn executeSlice(self: *Self, obj: Value, start_val: ?i64, stop_val: ?i64, step: i64) !Value {
         return switch (obj) {
             .list => |l| {
-                const len = @as(i64, @intCast(l.items.items.len));
+                const len: i64 = @intCast(l.items.items.len);
                 const normalized_start = normalizeSliceIndex(start_val, len, step, true);
                 const normalized_stop = normalizeSliceIndex(stop_val, len, step, false);
 
@@ -1559,7 +1544,7 @@ pub const BytecodeVM = struct {
                 return Value{ .list = new_list };
             },
             .string => |s| {
-                const len = @as(i64, @intCast(s.len));
+                const len: i64 = @intCast(s.len);
                 const normalized_start = normalizeSliceIndex(start_val, len, step, true);
                 const normalized_stop = normalizeSliceIndex(stop_val, len, step, false);
 

@@ -1,9 +1,8 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const sandbox = vibe_jinja.sandbox;
-const environment = vibe_jinja.environment;
-const value = vibe_jinja.value;
+const zigjinja = @import("zigjinja");
+const sandbox = zigjinja.sandbox;
+const value = zigjinja.value;
 
 // ============================================================================
 // Safe Range Tests (7.1)
@@ -12,7 +11,7 @@ const value = vibe_jinja.value;
 test "sandbox safe range basic iteration" {
     // Test basic range iteration
     var iter = try sandbox.safeRange(0, 5, null);
-    
+
     var count: i64 = 0;
     while (iter.next()) |val| {
         try testing.expectEqual(count, val);
@@ -24,7 +23,7 @@ test "sandbox safe range basic iteration" {
 test "sandbox safe range with step" {
     // Test range with custom step
     var iter = try sandbox.safeRange(0, 10, 2);
-    
+
     const expected = [_]i64{ 0, 2, 4, 6, 8 };
     var i: usize = 0;
     while (iter.next()) |val| {
@@ -37,7 +36,7 @@ test "sandbox safe range with step" {
 test "sandbox safe range negative step" {
     // Test range with negative step (countdown)
     var iter = try sandbox.safeRange(10, 0, -2);
-    
+
     const expected = [_]i64{ 10, 8, 6, 4, 2 };
     var i: usize = 0;
     while (iter.next()) |val| {
@@ -50,7 +49,7 @@ test "sandbox safe range negative step" {
 test "sandbox safe range single arg (end only)" {
     // When only one arg provided, it's the end and start is 0
     var iter = try sandbox.safeRange(5, null, null);
-    
+
     var count: i64 = 0;
     while (iter.next()) |val| {
         try testing.expectEqual(count, val);
@@ -81,13 +80,13 @@ test "sandbox safe range to list" {
     var gpa = std.heap.DebugAllocator(.{}){};
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
-    
+
     var iter = try sandbox.safeRange(0, 5, null);
     const list = try iter.toList(allocator);
     defer {
         list.deinit(allocator);
     }
-    
+
     try testing.expectEqual(@as(usize, 5), list.items.items.len);
 }
 
@@ -104,15 +103,15 @@ test "sandbox modifies known mutable - list operations" {
     var gpa = std.heap.DebugAllocator(.{}){};
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
-    
+
     const list = try allocator.create(value.List);
     list.* = value.List.init(allocator);
     defer {
         list.deinit(allocator);
     }
-    
+
     const list_val = value.Value{ .list = list };
-    
+
     // Mutable operations should be detected
     try testing.expect(sandbox.modifiesKnownMutable(list_val, "append"));
     try testing.expect(sandbox.modifiesKnownMutable(list_val, "clear"));
@@ -122,7 +121,7 @@ test "sandbox modifies known mutable - list operations" {
     try testing.expect(sandbox.modifiesKnownMutable(list_val, "sort"));
     try testing.expect(sandbox.modifiesKnownMutable(list_val, "reverse"));
     try testing.expect(sandbox.modifiesKnownMutable(list_val, "extend"));
-    
+
     // Non-mutable operations should not be detected
     try testing.expect(!sandbox.modifiesKnownMutable(list_val, "index"));
     try testing.expect(!sandbox.modifiesKnownMutable(list_val, "count"));
@@ -133,22 +132,22 @@ test "sandbox modifies known mutable - dict operations" {
     var gpa = std.heap.DebugAllocator(.{}){};
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
-    
+
     const dict = try allocator.create(value.Dict);
     dict.* = value.Dict.init(allocator);
     defer {
         dict.deinit(allocator);
     }
-    
+
     const dict_val = value.Value{ .dict = dict };
-    
+
     // Mutable operations should be detected
     try testing.expect(sandbox.modifiesKnownMutable(dict_val, "clear"));
     try testing.expect(sandbox.modifiesKnownMutable(dict_val, "pop"));
     try testing.expect(sandbox.modifiesKnownMutable(dict_val, "popitem"));
     try testing.expect(sandbox.modifiesKnownMutable(dict_val, "setdefault"));
     try testing.expect(sandbox.modifiesKnownMutable(dict_val, "update"));
-    
+
     // Non-mutable operations should not be detected
     try testing.expect(!sandbox.modifiesKnownMutable(dict_val, "get"));
     try testing.expect(!sandbox.modifiesKnownMutable(dict_val, "keys"));
@@ -160,10 +159,10 @@ test "sandbox modifies known mutable - string operations" {
     var gpa = std.heap.DebugAllocator(.{}){};
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
-    
+
     var string_val = value.Value{ .string = try allocator.dupe(u8, "test") };
     defer string_val.deinit(allocator);
-    
+
     // Strings are immutable, so no operations should be flagged
     try testing.expect(!sandbox.modifiesKnownMutable(string_val, "upper"));
     try testing.expect(!sandbox.modifiesKnownMutable(string_val, "lower"));
@@ -178,15 +177,15 @@ test "sandbox is internal attribute - double underscore" {
     var gpa = std.heap.DebugAllocator(.{}){};
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
-    
+
     var test_val = value.Value{ .string = try allocator.dupe(u8, "test") };
     defer test_val.deinit(allocator);
-    
+
     // Double underscore attributes are internal
     try testing.expect(sandbox.isInternalAttribute(test_val, "__class__"));
     try testing.expect(sandbox.isInternalAttribute(test_val, "__dict__"));
     try testing.expect(sandbox.isInternalAttribute(test_val, "__module__"));
-    
+
     // Regular attributes are not internal
     try testing.expect(!sandbox.isInternalAttribute(test_val, "length"));
     try testing.expect(!sandbox.isInternalAttribute(test_val, "upper"));
@@ -196,16 +195,16 @@ test "sandbox callable safety flags" {
     // Test unsafe callable detection
     var safe_callable = value.Callable.init("safe_func", .function, false);
     try testing.expect(!sandbox.hasUnsafeCallableMarker(value.Value{ .callable = &safe_callable }));
-    
+
     // Mark as unsafe
     safe_callable.markUnsafe();
     try testing.expect(sandbox.hasUnsafeCallableMarker(value.Value{ .callable = &safe_callable }));
-    
+
     // Test alters_data flag
     var data_callable = value.Callable.init("data_func", .function, false);
     data_callable.markAltersData();
     try testing.expect(sandbox.hasUnsafeCallableMarker(value.Value{ .callable = &data_callable }));
-    
+
     // Test initUnsafe
     var unsafe_callable = value.Callable.initUnsafe("danger_func", .function);
     try testing.expect(sandbox.hasUnsafeCallableMarker(value.Value{ .callable = &unsafe_callable }));
@@ -215,13 +214,13 @@ test "sandbox unsafe callable names" {
     // Known unsafe callable names should be blocked
     var eval_callable = value.Callable.init("eval", .function, false);
     try testing.expect(!sandbox.isSafeCallableModule(value.Value{ .callable = &eval_callable }));
-    
+
     var exec_callable = value.Callable.init("exec", .function, false);
     try testing.expect(!sandbox.isSafeCallableModule(value.Value{ .callable = &exec_callable }));
-    
+
     var open_callable = value.Callable.init("open", .function, false);
     try testing.expect(!sandbox.isSafeCallableModule(value.Value{ .callable = &open_callable }));
-    
+
     // Safe names should pass
     var safe_callable = value.Callable.init("upper", .function, false);
     try testing.expect(sandbox.isSafeCallableModule(value.Value{ .callable = &safe_callable }));
@@ -258,7 +257,7 @@ test "sandbox environment safe range check" {
         count += 1;
     }
     try testing.expectEqual(@as(i64, 100), count);
-    
+
     // Large range should fail
     const result = sandbox_env.checkSafeRange(0, sandbox.MAX_RANGE + 1, null);
     try testing.expectError(sandbox.RangeError.RangeTooLarge, result);
@@ -303,7 +302,7 @@ test "sandbox safe callable check" {
     // Safe callable
     var safe_callable = value.Callable.init("safe_func", .function, false);
     try testing.expect(sandbox_env.isSafeCallableCheck(value.Value{ .callable = &safe_callable }));
-    
+
     // Unsafe callable
     var unsafe_callable = value.Callable.initUnsafe("danger_func", .function);
     try testing.expect(!sandbox_env.isSafeCallableCheck(value.Value{ .callable = &unsafe_callable }));
@@ -368,14 +367,14 @@ test "immutable sandbox blocks mutable list operations" {
     defer {
         list.deinit(allocator);
     }
-    
+
     const list_val = value.Value{ .list = list };
 
     // Mutable operations should be blocked
     try testing.expect(!sandbox_env.isSafeAttributeAccess(list_val, "append"));
     try testing.expect(!sandbox_env.isSafeAttributeAccess(list_val, "clear"));
     try testing.expect(!sandbox_env.isSafeAttributeAccess(list_val, "pop"));
-    
+
     // Non-mutable operations should be allowed
     try testing.expect(sandbox_env.isSafeAttributeAccess(list_val, "index"));
     try testing.expect(sandbox_env.isSafeAttributeAccess(list_val, "count"));
@@ -394,14 +393,14 @@ test "immutable sandbox blocks mutable dict operations" {
     defer {
         dict.deinit(allocator);
     }
-    
+
     const dict_val = value.Value{ .dict = dict };
 
     // Mutable operations should be blocked
     try testing.expect(!sandbox_env.isSafeAttributeAccess(dict_val, "clear"));
     try testing.expect(!sandbox_env.isSafeAttributeAccess(dict_val, "pop"));
     try testing.expect(!sandbox_env.isSafeAttributeAccess(dict_val, "update"));
-    
+
     // Non-mutable operations should be allowed
     try testing.expect(sandbox_env.isSafeAttributeAccess(dict_val, "get"));
     try testing.expect(sandbox_env.isSafeAttributeAccess(dict_val, "keys"));

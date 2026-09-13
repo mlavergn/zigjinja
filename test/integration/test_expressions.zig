@@ -1,9 +1,9 @@
 const std = @import("std");
 const testing = std.testing;
-const vibe_jinja = @import("vibe_jinja");
-const environment = vibe_jinja.environment;
-const runtime = vibe_jinja.runtime;
-const context = vibe_jinja.context;
+const zigjinja = @import("zigjinja");
+const environment = zigjinja.environment;
+const runtime = zigjinja.runtime;
+const context = zigjinja.context;
 
 fn deinitVars(allocator: std.mem.Allocator, vars: *std.StringHashMap(context.Value)) void {
     var iter = vars.iterator();
@@ -23,7 +23,7 @@ test "test expression is defined" {
     defer env.deinit();
 
     const source = "{% if value is defined %}yes{% else %}no{% endif %}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
 
@@ -49,7 +49,7 @@ test "test expression is undefined" {
     defer env.deinit();
 
     const source = "{% if value is undefined %}yes{% else %}no{% endif %}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
 
@@ -71,10 +71,10 @@ test "test expression is even" {
     defer env.deinit();
 
     const source = "{% if num is even %}even{% else %}odd{% endif %}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
-    
+
     const num_key = try allocator.dupe(u8, "num");
     try vars.put(num_key, context.Value{ .integer = 4 });
 
@@ -96,10 +96,10 @@ test "test expression is odd" {
     defer env.deinit();
 
     const source = "{% if num is odd %}odd{% else %}even{% endif %}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
-    
+
     const num_key = try allocator.dupe(u8, "num");
     try vars.put(num_key, context.Value{ .integer = 3 });
 
@@ -121,10 +121,10 @@ test "test expression is divisibleby" {
     defer env.deinit();
 
     const source = "{% if num is divisibleby(3) %}yes{% else %}no{% endif %}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
-    
+
     const num_key = try allocator.dupe(u8, "num");
     try vars.put(num_key, context.Value{ .integer = 9 });
 
@@ -146,10 +146,10 @@ test "test expression is equalto" {
     defer env.deinit();
 
     const source = "{% if value is equalto(42) %}yes{% else %}no{% endif %}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
-    
+
     const value_key = try allocator.dupe(u8, "value");
     try vars.put(value_key, context.Value{ .integer = 42 });
 
@@ -171,10 +171,10 @@ test "test expression is string" {
     defer env.deinit();
 
     const source = "{% if value is string %}yes{% else %}no{% endif %}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
-    
+
     const value_key = try allocator.dupe(u8, "value");
     const value_val = context.Value{ .string = try allocator.dupe(u8, "test") };
     try vars.put(value_key, value_val);
@@ -197,10 +197,10 @@ test "test expression is number" {
     defer env.deinit();
 
     const source = "{% if value is number %}yes{% else %}no{% endif %}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
-    
+
     const value_key = try allocator.dupe(u8, "value");
     try vars.put(value_key, context.Value{ .integer = 42 });
 
@@ -222,10 +222,10 @@ test "test expression is empty" {
     defer env.deinit();
 
     const source = "{% if value is empty %}yes{% else %}no{% endif %}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
-    
+
     const value_key = try allocator.dupe(u8, "value");
     const value_val = context.Value{ .string = try allocator.dupe(u8, "") };
     try vars.put(value_key, value_val);
@@ -248,20 +248,20 @@ test "test expression is in" {
     defer env.deinit();
 
     const source = "{% if item is in(items) %}yes{% else %}no{% endif %}";
-    
-    const list = try allocator.create(vibe_jinja.value.List);
-    list.* = vibe_jinja.value.List.init(allocator);
-    
-    try list.append(vibe_jinja.value.Value{ .string = try allocator.dupe(u8, "a") });
-    try list.append(vibe_jinja.value.Value{ .string = try allocator.dupe(u8, "b") });
-    try list.append(vibe_jinja.value.Value{ .string = try allocator.dupe(u8, "c") });
+
+    const list = try allocator.create(zigjinja.value.List);
+    list.* = zigjinja.value.List.init(allocator);
+
+    try list.append(zigjinja.value.Value{ .string = try allocator.dupe(u8, "a") });
+    try list.append(zigjinja.value.Value{ .string = try allocator.dupe(u8, "b") });
+    try list.append(zigjinja.value.Value{ .string = try allocator.dupe(u8, "c") });
 
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
 
     const items_key = try allocator.dupe(u8, "items");
     try vars.put(items_key, context.Value{ .list = list });
-    
+
     const item_key = try allocator.dupe(u8, "item");
     const item_val = context.Value{ .string = try allocator.dupe(u8, "b") };
     try vars.put(item_key, item_val);
@@ -285,10 +285,10 @@ test "test expression chain" {
 
     // Test chaining: is defined and is number
     const source = "{% if value is defined and value is number %}yes{% else %}no{% endif %}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
-    
+
     const value_key = try allocator.dupe(u8, "value");
     try vars.put(value_key, context.Value{ .integer = 42 });
 
@@ -310,7 +310,7 @@ test "test expression is filter" {
     defer env.deinit();
 
     const source = "{% if 'upper' is filter %}yes{% else %}no{% endif %}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
 
@@ -333,7 +333,7 @@ test "test expression is test" {
     defer env.deinit();
 
     const source = "{% if 'defined' is test %}yes{% else %}no{% endif %}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
 
@@ -360,7 +360,7 @@ test "range global function in for loop" {
     defer env.deinit();
 
     const source = "{% for i in range(5) %}{{ i }}{% endfor %}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
 
@@ -383,7 +383,7 @@ test "range global function with start and stop" {
     defer env.deinit();
 
     const source = "{% for i in range(2, 6) %}{{ i }}{% endfor %}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
 
@@ -406,7 +406,7 @@ test "range global function with step" {
     defer env.deinit();
 
     const source = "{% for i in range(0, 10, 2) %}{{ i }},{% endfor %}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
 
@@ -430,7 +430,7 @@ test "range global function with count filter" {
 
     // Test using range with filters (Jinja2 pattern: range(10 - users|count))
     const source = "{{ range(5)|length }}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
 
@@ -453,7 +453,7 @@ test "lipsum global function generates text" {
     defer env.deinit();
 
     const source = "{{ lipsum(1, false) }}";
-    
+
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);
 

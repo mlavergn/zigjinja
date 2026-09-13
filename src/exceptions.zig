@@ -167,12 +167,7 @@ pub const ErrorContext = struct {
     const Self = @This();
 
     /// Initialize a new error context
-    pub fn init(
-        allocator: std.mem.Allocator,
-        message: []const u8,
-        filename: ?[]const u8,
-        lineno: ?usize,
-    ) !Self {
+    pub fn init(allocator: std.mem.Allocator, message: []const u8, filename: ?[]const u8, lineno: ?usize) !Self {
         return Self{
             .message = try allocator.dupe(u8, message),
             .filename = if (filename) |f| try allocator.dupe(u8, f) else null,
@@ -185,14 +180,7 @@ pub const ErrorContext = struct {
     }
 
     /// Initialize with source snippet
-    pub fn initWithSource(
-        allocator: std.mem.Allocator,
-        message: []const u8,
-        filename: ?[]const u8,
-        lineno: ?usize,
-        source: []const u8,
-        column: ?usize,
-    ) !Self {
+    pub fn initWithSource(allocator: std.mem.Allocator, message: []const u8, filename: ?[]const u8, lineno: ?usize, source: []const u8, column: ?usize) !Self {
         return Self{
             .message = try allocator.dupe(u8, message),
             .filename = if (filename) |f| try allocator.dupe(u8, f) else null,
@@ -205,13 +193,7 @@ pub const ErrorContext = struct {
     }
 
     /// Initialize with template stack
-    pub fn initWithStack(
-        allocator: std.mem.Allocator,
-        message: []const u8,
-        filename: ?[]const u8,
-        lineno: ?usize,
-        template_stack: std.ArrayList(TemplateStackEntry),
-    ) !Self {
+    pub fn initWithStack(allocator: std.mem.Allocator, message: []const u8, filename: ?[]const u8, lineno: ?usize, template_stack: std.ArrayList(TemplateStackEntry)) !Self {
         return Self{
             .message = try allocator.dupe(u8, message),
             .filename = if (filename) |f| try allocator.dupe(u8, f) else null,
@@ -267,12 +249,7 @@ pub const ErrorContext = struct {
     }
 
     /// Format the error context as a string
-    pub fn format(
-        self: Self,
-        comptime fmt: []const u8,
-        options: std.fmt.FormatOptions,
-        writer: anytype,
-    ) !void {
+    pub fn format(self: Self, comptime fmt: []const u8, options: std.fmt.FormatOptions, writer: anytype) !void {
         _ = fmt;
         _ = options;
 
@@ -340,25 +317,13 @@ pub const ErrorContext = struct {
 pub const SyntaxError = struct {
     context: ErrorContext,
 
-    pub fn init(
-        allocator: std.mem.Allocator,
-        message: []const u8,
-        filename: ?[]const u8,
-        lineno: ?usize,
-    ) !SyntaxError {
+    pub fn init(allocator: std.mem.Allocator, message: []const u8, filename: ?[]const u8, lineno: ?usize) !SyntaxError {
         return SyntaxError{
             .context = try ErrorContext.init(allocator, message, filename, lineno),
         };
     }
 
-    pub fn initWithSource(
-        allocator: std.mem.Allocator,
-        message: []const u8,
-        filename: ?[]const u8,
-        lineno: ?usize,
-        source: []const u8,
-        column: ?usize,
-    ) !SyntaxError {
+    pub fn initWithSource(allocator: std.mem.Allocator, message: []const u8, filename: ?[]const u8, lineno: ?usize, source: []const u8, column: ?usize) !SyntaxError {
         return SyntaxError{
             .context = try ErrorContext.initWithSource(allocator, message, filename, lineno, source, column),
         };
@@ -373,12 +338,7 @@ pub const SyntaxError = struct {
 pub const RuntimeError = struct {
     context: ErrorContext,
 
-    pub fn init(
-        allocator: std.mem.Allocator,
-        message: []const u8,
-        filename: ?[]const u8,
-        lineno: ?usize,
-    ) !RuntimeError {
+    pub fn init(allocator: std.mem.Allocator, message: []const u8, filename: ?[]const u8, lineno: ?usize) !RuntimeError {
         return RuntimeError{
             .context = try ErrorContext.init(allocator, message, filename, lineno),
         };
@@ -393,10 +353,7 @@ pub const RuntimeError = struct {
 pub const TemplateNotFoundError = struct {
     context: ErrorContext,
 
-    pub fn init(
-        allocator: std.mem.Allocator,
-        template_name: []const u8,
-    ) !TemplateNotFoundError {
+    pub fn init(allocator: std.mem.Allocator, template_name: []const u8) !TemplateNotFoundError {
         const message = try std.fmt.allocPrint(allocator, "Template '{s}' not found", .{template_name});
         errdefer allocator.free(message);
         return TemplateNotFoundError{
@@ -414,12 +371,7 @@ pub const UndefinedError = struct {
     context: ErrorContext,
     variable_name: []const u8,
 
-    pub fn init(
-        allocator: std.mem.Allocator,
-        variable_name: []const u8,
-        filename: ?[]const u8,
-        lineno: ?usize,
-    ) !UndefinedError {
+    pub fn init(allocator: std.mem.Allocator, variable_name: []const u8, filename: ?[]const u8, lineno: ?usize) !UndefinedError {
         const message = try std.fmt.allocPrint(allocator, "Undefined variable: '{s}'", .{variable_name});
         errdefer allocator.free(message);
         return UndefinedError{
@@ -439,13 +391,7 @@ pub const SecurityError = struct {
     context: ErrorContext,
     violation_type: []const u8,
 
-    pub fn init(
-        allocator: std.mem.Allocator,
-        violation_type: []const u8,
-        message: []const u8,
-        filename: ?[]const u8,
-        lineno: ?usize,
-    ) !SecurityError {
+    pub fn init(allocator: std.mem.Allocator, violation_type: []const u8, message: []const u8, filename: ?[]const u8, lineno: ?usize) !SecurityError {
         const full_message = try std.fmt.allocPrint(allocator, "Security violation ({s}): {s}", .{ violation_type, message });
         errdefer allocator.free(full_message);
         return SecurityError{
@@ -454,15 +400,7 @@ pub const SecurityError = struct {
         };
     }
 
-    pub fn initWithSource(
-        allocator: std.mem.Allocator,
-        violation_type: []const u8,
-        message: []const u8,
-        filename: ?[]const u8,
-        lineno: ?usize,
-        source: []const u8,
-        column: ?usize,
-    ) !SecurityError {
+    pub fn initWithSource(allocator: std.mem.Allocator, violation_type: []const u8, message: []const u8, filename: ?[]const u8, lineno: ?usize, source: []const u8, column: ?usize) !SecurityError {
         const full_message = try std.fmt.allocPrint(allocator, "Security violation ({s}): {s}", .{ violation_type, message });
         errdefer allocator.free(full_message);
         return SecurityError{
@@ -482,12 +420,7 @@ pub const TemplateAssertionError = struct {
     context: ErrorContext,
     assertion_message: []const u8,
 
-    pub fn init(
-        allocator: std.mem.Allocator,
-        assertion_message: []const u8,
-        filename: ?[]const u8,
-        lineno: ?usize,
-    ) !TemplateAssertionError {
+    pub fn init(allocator: std.mem.Allocator, assertion_message: []const u8, filename: ?[]const u8, lineno: ?usize) !TemplateAssertionError {
         const message = try std.fmt.allocPrint(allocator, "Template assertion failed: {s}", .{assertion_message});
         errdefer allocator.free(message);
         return TemplateAssertionError{
@@ -496,14 +429,7 @@ pub const TemplateAssertionError = struct {
         };
     }
 
-    pub fn initWithSource(
-        allocator: std.mem.Allocator,
-        assertion_message: []const u8,
-        filename: ?[]const u8,
-        lineno: ?usize,
-        source: []const u8,
-        column: ?usize,
-    ) !TemplateAssertionError {
+    pub fn initWithSource(allocator: std.mem.Allocator, assertion_message: []const u8, filename: ?[]const u8, lineno: ?usize, source: []const u8, column: ?usize) !TemplateAssertionError {
         const message = try std.fmt.allocPrint(allocator, "Template assertion failed: {s}", .{assertion_message});
         errdefer allocator.free(message);
         return TemplateAssertionError{
@@ -519,12 +445,7 @@ pub const TemplateAssertionError = struct {
 };
 
 /// Helper function to extract a source snippet around a line
-pub fn extractSourceSnippet(
-    allocator: std.mem.Allocator,
-    source: []const u8,
-    lineno: usize,
-    context_lines: usize,
-) ![]const u8 {
+pub fn extractSourceSnippet(allocator: std.mem.Allocator, source: []const u8, lineno: usize, context_lines: usize) ![]const u8 {
     var lines = std.ArrayList([]const u8).empty;
     defer lines.deinit(allocator);
 
