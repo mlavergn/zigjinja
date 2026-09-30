@@ -483,6 +483,7 @@ pub fn build(b: *std.Build) void {
 
     // These roots contain established tests but were previously absent from the
     // build graph, so neither `test` nor the grouped test steps executed them.
+    const run_meta_tests = addTestRoot(b, root_module, target, optimize, "meta_test", "test/unit/meta.zig");
     const run_nodes_tests = addTestRoot(b, root_module, target, optimize, "nodes_test", "test/unit/nodes.zig");
     const run_optimizer_tests = addTestRoot(b, root_module, target, optimize, "optimizer_test", "test/unit/optimizer.zig");
     const run_runtime_tests = addTestRoot(b, root_module, target, optimize, "runtime_test", "test/unit/runtime.zig");
@@ -527,6 +528,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_async_tests.step);
     test_step.dependOn(&run_regression_tests.step);
     test_step.dependOn(&run_filters_integration_tests.step);
+    test_step.dependOn(&run_meta_tests.step);
     test_step.dependOn(&run_nodes_tests.step);
     test_step.dependOn(&run_optimizer_tests.step);
     test_step.dependOn(&run_runtime_tests.step);
@@ -559,6 +561,7 @@ pub fn build(b: *std.Build) void {
     unit_test_step.dependOn(&run_loaders_tests.step);
     unit_test_step.dependOn(&run_extensions_tests.step);
     unit_test_step.dependOn(&run_environment_tests.step);
+    unit_test_step.dependOn(&run_meta_tests.step);
     unit_test_step.dependOn(&run_nodes_tests.step);
     unit_test_step.dependOn(&run_optimizer_tests.step);
     unit_test_step.dependOn(&run_runtime_tests.step);

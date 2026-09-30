@@ -4,6 +4,14 @@ All notable changes to Zig Jinja are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.2] - 2026-09-30
+
+One addition. No behaviour changes to parsing, compilation or rendering.
+
+### Added
+
+- **`meta.findUndeclaredVariables`** — the variables a parsed template reads but never binds, in first-appearance order and without duplicates. The Zig answer to Python's `jinja2.meta.find_undeclared_variables`, and the piece a caller needs to build a form for a template without rendering it first. `src/meta.zig` walks the AST rather than the source, so it is right where a lexical scan is not: a `{% for item in items %}` body asks for `items` and not `item`, and `{% set %}`, `{% with %}`, macro parameters and imported names are all recognised as the template's own. A filter or test name is not reported — those resolve in the environment's registries, never in the context — while their arguments are. Frees the list with `meta.freeVariables`; the names inside it belong to the template.
+
 ## [2.0.1] - 2026-09-13
 
 Three engine fixes, each with a regression test. No API changes.

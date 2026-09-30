@@ -101,6 +101,9 @@ pub const time = @import("time.zig");
 pub const errors = @import("errors.zig");
 /// Visitor module - AST visitor pattern implementation
 pub const visitor = @import("visitor.zig");
+
+/// Meta module - static analysis of a parsed template, without rendering it
+pub const meta = @import("meta.zig");
 /// Extensions module - extension system for custom functionality
 pub const extensions = @import("extensions.zig");
 /// Cache module - template caching system
