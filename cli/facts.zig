@@ -281,7 +281,7 @@ pub const Facts = struct {
         /// - `buffer`: Scratch to format into.
         /// - Returns: The reading, borrowed from `buffer`.
         pub fn iso(self: Self.Clock, buffer: *Self.Clock.Buffer) []const u8 {
-            return std.fmt.bufPrint(buffer, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z", .{
+            return std.mem.print(buffer, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z", .{
                 self.year, self.month, self.day, self.hour, self.minute, self.second,
             }) catch "";
         }
@@ -291,7 +291,7 @@ pub const Facts = struct {
         /// - `buffer`: Scratch to format into.
         /// - Returns: The date, borrowed from `buffer`.
         pub fn date(self: Self.Clock, buffer: *Self.Clock.Buffer) []const u8 {
-            return std.fmt.bufPrint(buffer, "{d:0>4}-{d:0>2}-{d:0>2}", .{
+            return std.mem.print(buffer, "{d:0>4}-{d:0>2}-{d:0>2}", .{
                 self.year, self.month, self.day,
             }) catch "";
         }
@@ -301,7 +301,7 @@ pub const Facts = struct {
         /// - `buffer`: Scratch to format into.
         /// - Returns: The time, borrowed from `buffer`.
         pub fn time(self: Self.Clock, buffer: *Self.Clock.Buffer) []const u8 {
-            return std.fmt.bufPrint(buffer, "{d:0>2}:{d:0>2}:{d:0>2}", .{
+            return std.mem.print(buffer, "{d:0>2}:{d:0>2}:{d:0>2}", .{
                 self.hour, self.minute, self.second,
             }) catch "";
         }
@@ -612,7 +612,7 @@ test "the JSON context names every variable the template reads" {
     defer std.testing.allocator.free(document);
 
     for ([_][]const u8{ "user", "cwd", "now", "engine", "entries", "sections", "month_name" }) |key| {
-        try std.testing.expect(std.mem.indexOf(u8, document, key) != null);
+        try std.testing.expect(std.mem.find(u8, document, key) != null);
     }
 
     // It has to survive a round trip, because the web demo hands it to a browser

@@ -100,7 +100,7 @@ pub fn build(b: *std.Build) void {
 
     const run_cli_demo = b.addRunArtifact(cli_demo);
     run_cli_demo.step.dependOn(&install_cli_demo.step);
-    if (b.args) |args| run_cli_demo.addArgs(args);
+    run_cli_demo.addPassthruArgs();
     const run_cli_demo_step = b.step("run-demo", "Render the markdown report from live process facts");
     run_cli_demo_step.dependOn(&run_cli_demo.step);
 
@@ -124,7 +124,7 @@ pub fn build(b: *std.Build) void {
 
     const run_web = b.addRunArtifact(web_exe);
     run_web.step.dependOn(&install_web.step);
-    if (b.args) |args| run_web.addArgs(args);
+    run_web.addPassthruArgs();
 
     // `demo` runs it rather than only building it: a server nobody started is not
     // a demo, and the walkthrough is one step away as `run-demo`.
@@ -762,7 +762,7 @@ pub fn build(b: *std.Build) void {
     aot_bench_step.dependOn(&run_aot_bench.step);
 }
 
-fn addTestRoot(b: *std.Build, root_module: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.builtin.OptimizeMode, name: []const u8, path: []const u8) *std.Build.Step.Run {
+fn addTestRoot(b: *std.Build, root_module: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, name: []const u8, path: []const u8) *std.Build.Step.Run {
     const test_module = b.addModule(name, .{
         .root_source_file = b.path(path),
         .target = target,

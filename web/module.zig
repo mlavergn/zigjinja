@@ -25,7 +25,7 @@ pub const Page = @import("page.zig").Page;
 pub const Server = @import("server.zig").Server;
 
 /// Whether this build carries debug assertions.
-pub const is_debug = builtin.mode == .Debug;
+pub const is_debug = builtin.mode == .debug;
 
 pub const is_darwin = builtin.os.tag.isDarwin();
 pub const is_windows = builtin.os.tag == .windows;

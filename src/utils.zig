@@ -319,7 +319,7 @@ pub inline fn fastIntToString(allocator: std.mem.Allocator, n: i64) ![]const u8 
         };
         return allocator.dupe(u8, small_ints[@intCast(n)]);
     }
-    return std.fmt.allocPrint(allocator, "{d}", .{n});
+    return allocator.print("{d}", .{n});
 }
 
 /// Fast boolean to string conversion

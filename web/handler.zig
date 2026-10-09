@@ -237,7 +237,7 @@ test "the template route serves the bundled report" {
     defer reply.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(std.http.Status.ok, reply.status);
-    try std.testing.expect(std.mem.indexOf(u8, reply.body, "Environment Report") != null);
+    try std.testing.expect(std.mem.find(u8, reply.body, "Environment Report") != null);
 }
 
 test "the context route answers parseable JSON naming every variable" {
@@ -297,8 +297,8 @@ test "the render reply uses exactly the field names the page reads" {
         try std.testing.expect(parsed.value.object.get(field) != null);
         // And the page still spells it that way.
         var needle_buffer: [64]u8 = undefined;
-        const needle = try std.fmt.bufPrint(&needle_buffer, "answer.{s}", .{field});
-        try std.testing.expect(std.mem.indexOf(u8, page, needle) != null);
+        const needle = try std.mem.print(&needle_buffer, "answer.{s}", .{field});
+        try std.testing.expect(std.mem.find(u8, page, needle) != null);
     }
 }
 
@@ -379,7 +379,7 @@ test "the bundled template renders against the live context, which is the demo's
     const document = try facts.toJson(std.testing.allocator, mod.version);
     defer std.testing.allocator.free(document);
 
-    const body = try std.fmt.allocPrint(std.testing.allocator,
+    const body = try std.testing.allocator.print(
         \\{{"template":{f},"vars":{s}}}
     , .{ std.json.fmt(mod.Report.template, .{}), document });
     defer std.testing.allocator.free(body);
@@ -391,7 +391,7 @@ test "the bundled template renders against the live context, which is the demo's
     defer parsed.deinit();
 
     try std.testing.expect(parsed.value.object.get("ok").?.bool);
-    try std.testing.expect(std.mem.indexOf(
+    try std.testing.expect(std.mem.find(
         u8,
         parsed.value.object.get("output").?.string,
         "# Environment Report",

@@ -140,7 +140,7 @@ pub const Report = struct {
 
 test "the bundled template is embedded and is the report" {
     try std.testing.expect(Report.template.len > 0);
-    try std.testing.expect(std.mem.indexOf(u8, Report.template, "Environment Report") != null);
+    try std.testing.expect(std.mem.find(u8, Report.template, "Environment Report") != null);
 }
 
 test "the bundled template renders and runs on the bytecode backend" {
@@ -154,7 +154,7 @@ test "the bundled template renders and runs on the bytecode backend" {
     defer outcome.deinit(std.testing.allocator);
 
     try std.testing.expect(outcome.output.len > 0);
-    try std.testing.expect(std.mem.indexOf(u8, outcome.output, "# Environment Report") != null);
+    try std.testing.expect(std.mem.find(u8, outcome.output, "# Environment Report") != null);
     // The fixture avoids every construct on the fallback list, so a change that
     // pushes it onto the AST path should fail here rather than pass unnoticed.
     try std.testing.expectEqual(Backend.bytecode, outcome.backend);

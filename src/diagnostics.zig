@@ -257,7 +257,7 @@ pub const RenderDiagnostics = struct {
 
     /// Export as JSON-compatible struct for logging
     pub fn toJson(self: *const Self, allocator: std.mem.Allocator) ![]const u8 {
-        return try std.fmt.allocPrint(allocator,
+        return try allocator.print(
             \\{{"timing":{{"parse_us":{d:.2},"compile_us":{d:.2},"render_us":{d:.2},"total_us":{d:.2}}},"memory":{{"allocations":{d},"bytes":{d},"peak":{d}}},"operations":{{"var_lookups":{d},"filter_calls":{d},"loop_iters":{d},"scope_creates":{d},"value_copies":{d},"ctx_derives":{d}}},"bytecode":{{"generated":{s},"instructions":{d}}}}}
         , .{
             @as(f64, @floatFromInt(self.parse_ns)) / 1000.0,

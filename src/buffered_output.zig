@@ -245,7 +245,7 @@ test "BufferedOutput large write" {
     var buf = BufferedOutput.init(allocator, &output);
 
     // Write more than buffer size
-    const large = "x" ** 5000;
+    const large: *const [5000]u8 = &@splat('x');
     try buf.write(large);
     try buf.flush();
 

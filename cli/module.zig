@@ -14,7 +14,7 @@ pub const Backend = @import("report.zig").Backend;
 pub const Outcome = @import("report.zig").Outcome;
 
 /// Whether this build carries debug assertions.
-pub const is_debug = builtin.mode == .Debug;
+pub const is_debug = builtin.mode == .debug;
 
 /// The engine's display name, as the report prints it.
 ///

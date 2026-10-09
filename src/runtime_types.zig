@@ -63,7 +63,7 @@ pub const TemplateReference = struct {
             errdefer allocator.destroy(block_dict_ptr);
             block_dict_ptr.* = value.Dict.init(allocator);
 
-            const block_ref_val = context.Value{ .string = try std.fmt.allocPrint(allocator, "<block {s}>", .{name}) };
+            const block_ref_val = context.Value{ .string = try allocator.print("<block {s}>", .{name}) };
             try block_dict_ptr.set(name, block_ref_val);
 
             return context.Value{ .dict = block_dict_ptr };
@@ -127,7 +127,7 @@ pub const TemplateModule = struct {
         var macro_iter = ctx.macros.iterator();
         while (macro_iter.next()) |entry| {
             const key_copy = try allocator.dupe(u8, entry.key_ptr.*);
-            const macro_string = std.fmt.allocPrint(allocator, "<macro {s}>", .{entry.key_ptr.*}) catch |err| {
+            const macro_string = allocator.print("<macro {s}>", .{entry.key_ptr.*}) catch |err| {
                 allocator.free(key_copy);
                 return err;
             };

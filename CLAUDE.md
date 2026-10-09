@@ -11,7 +11,7 @@ This is `zigjinja` — a Jinja2-compatible template engine in pure Zig, modeled 
 
 ## Toolchain
 
-Zig **0.16.0**, declared as `minimum_zig_version` in `build.zig.zon` and what is installed. The port from 0.15.2 is complete: every build step passes, **708 tests across 96 steps** are green, and `bench-check` still gates.
+Zig **0.17.0**, declared as `minimum_zig_version` in `build.zig.zon` and what is installed. The port from 0.16.0 is complete: every build step passes, **733 tests across 98 steps** are green, and `bench-check` still gates.
 
 Two decisions from that migration constrain how you write new code here:
 

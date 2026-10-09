@@ -63,7 +63,7 @@ fn runJitBenchmark(allocator: std.mem.Allocator, template: []const u8, iteration
 }
 
 pub fn main() !void {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -162,10 +162,10 @@ pub fn main() !void {
         }
         const simd_time = timer.elapsedUs() / @as(f64, @floatFromInt(simd_iterations));
 
-        // Compare with std.mem.indexOfScalar
+        // Compare with std.mem.findScalar
         timer = time.Timer.start();
         for (0..simd_iterations) |_| {
-            _ = std.mem.indexOfScalar(u8, &large_template, '{');
+            _ = std.mem.findScalar(u8, &large_template, '{');
         }
         const std_time = timer.elapsedUs() / @as(f64, @floatFromInt(simd_iterations));
 

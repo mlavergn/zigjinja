@@ -525,7 +525,7 @@ pub const BytecodeGenerator = struct {
         for (concat.nodes.items, 0..) |expression, index| {
             try self.generateExpression(expression);
             try self.bytecode.addInstruction(.FILTER_STRING, 0);
-            if (index > 0) try self.bytecode.addInstruction(.BIN_OP, @intFromEnum(semantics.BinaryOp.add));
+            if (index > 0) try self.bytecode.addInstruction(.BIN_OP, @backingInt(semantics.BinaryOp.add));
         }
     }
 
@@ -782,7 +782,7 @@ pub const BytecodeGenerator = struct {
     /// Get binary operator value for bytecode
     fn getBinOpValue(self: *Self, op: @import("lexer.zig").TokenKind) u32 {
         _ = self;
-        return @intFromEnum(semantics.BinaryOp.fromTokenKind(op) orelse .add);
+        return @backingInt(semantics.BinaryOp.fromTokenKind(op) orelse .add);
     }
 
     /// Get unary operator value for bytecode

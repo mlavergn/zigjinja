@@ -375,7 +375,7 @@ pub const AsyncIterator = struct {
 
         // Store items in dict (simplified - in full implementation would use proper list type)
         for (list.items, 0..) |item, i| {
-            const key = try std.fmt.allocPrint(allocator, "{}", .{i});
+            const key = try allocator.print("{}", .{i});
             defer allocator.free(key);
             try list_dict.set(key, item);
         }
@@ -408,7 +408,7 @@ pub const AsyncIterable = struct {
                 if (self.index >= s.len) {
                     return null;
                 }
-                const char_str = try std.fmt.allocPrint(self.allocator, "{c}", .{s[self.index]});
+                const char_str = try self.allocator.print("{c}", .{s[self.index]});
                 self.index += 1;
                 return Value{ .string = char_str };
             },

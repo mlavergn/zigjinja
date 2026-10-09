@@ -231,7 +231,7 @@ fn benchmarkLoopTemplate(allocator: std.mem.Allocator) !void {
         list_ptr.* = value_mod.List.init(allocator);
         defer list_ptr.deinit(allocator);
         for (0..10) |i| {
-            const num_str = try std.fmt.allocPrint(allocator, "{}", .{i});
+            const num_str = try allocator.print("{}", .{i});
             try list_ptr.append(context.Value{ .string = num_str });
         }
 
@@ -634,7 +634,7 @@ fn benchmarkAllocators(allocator: std.mem.Allocator) !void {
 }
 
 pub fn main() !void {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 

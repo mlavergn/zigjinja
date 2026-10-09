@@ -841,7 +841,7 @@ pub const Compiler = struct {
             return switch (val.undefined.behavior) {
                 .strict => exceptions.TemplateError.UndefinedError,
                 .lenient => value_mod.Value{ .string = try self.allocator.dupe(u8, "") },
-                .debug => value_mod.Value{ .string = try std.fmt.allocPrint(self.allocator, "{{ undefined variable '{s}' }}", .{node.name}) },
+                .debug => value_mod.Value{ .string = try self.allocator.print("{{ undefined variable '{s}' }}", .{node.name}) },
                 .chainable => try val.deepCopy(self.allocator), // Return copy of undefined for chaining
             };
         }

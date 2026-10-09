@@ -4,7 +4,7 @@ Zig Jinja - A Jinja2 implementation in pure Zig
 
 **A high-performance, Jinja2-compatible template engine for Zig.**
 
-Zig Jinja implements the Jinja syntax and runtime features used by web templates, code generators, configuration tools, and Hugging Face chat templates. It is written in Zig 0.16.0, has no runtime dependencies beyond the Zig standard library, and exposes both AST and bytecode-backed rendering paths.
+Zig Jinja implements the Jinja syntax and runtime features used by web templates, code generators, configuration tools, and Hugging Face chat templates. It is written in Zig 0.17.0, has no runtime dependencies beyond the Zig standard library, and exposes both AST and bytecode-backed rendering paths.
 
 The project targets practical Jinja2 compatibility. Its unit and integration suites cover inheritance, includes, imports, macros, filters, tests, autoescaping, slicing, and production chat-template fixtures. Compatibility is not claimed for every Python/Jinja2 extension or edge case; consumers should test their own templates against both engines.
 
@@ -49,7 +49,7 @@ zig build bench-check -Doptimize=ReleaseFast
 
 ## Requirements
 
-- Zig 0.16.0 or later
+- Zig 0.17.0 or later
 - No runtime dependencies outside the Zig standard library
 - Python 3 and Jinja2 only for the cross-language benchmark
 

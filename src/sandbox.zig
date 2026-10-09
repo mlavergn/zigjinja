@@ -668,7 +668,7 @@ pub const SandboxedEnvironment = struct {
         }
 
         if (!self.isSafeAttributeAccess(obj, attr)) {
-            const message = try std.fmt.allocPrint(self.base.allocator, "Access to attribute '{s}' is not allowed in sandboxed mode", .{attr});
+            const message = try self.base.allocator.print("Access to attribute '{s}' is not allowed in sandboxed mode", .{attr});
             defer self.base.allocator.free(message);
 
             const security_error = try exceptions.SecurityError.init(
@@ -691,7 +691,7 @@ pub const SandboxedEnvironment = struct {
         }
 
         if (!self.isSafeCallableCheck(obj)) {
-            const message = try std.fmt.allocPrint(self.base.allocator, "Call to function '{s}' is not allowed in sandboxed mode", .{func_name});
+            const message = try self.base.allocator.print("Call to function '{s}' is not allowed in sandboxed mode", .{func_name});
             defer self.base.allocator.free(message);
 
             const security_error = try exceptions.SecurityError.init(
@@ -794,7 +794,7 @@ pub const ImmutableSandboxedEnvironment = struct {
 
     pub fn checkAttributeAccess(self: *Self, obj: Value, attr: []const u8, filename: ?[]const u8, lineno: ?usize) !void {
         if (!self.isSafeAttributeAccess(obj, attr)) {
-            const message = try std.fmt.allocPrint(self.inner.base.allocator, "Access to attribute '{s}' is not allowed in immutable sandboxed mode", .{attr});
+            const message = try self.inner.base.allocator.print("Access to attribute '{s}' is not allowed in immutable sandboxed mode", .{attr});
             defer self.inner.base.allocator.free(message);
 
             const security_error = try exceptions.SecurityError.init(

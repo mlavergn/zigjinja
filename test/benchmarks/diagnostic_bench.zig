@@ -199,7 +199,7 @@ fn buildContext(allocator: std.mem.Allocator, scenario: *const Scenario) !std.St
         const list_ptr = try allocator.create(value_mod.List);
         list_ptr.* = value_mod.List.init(allocator);
         for (0..count) |i| {
-            const num_str = try std.fmt.allocPrint(allocator, "{}", .{i + 1});
+            const num_str = try allocator.print("{}", .{i + 1});
             try list_ptr.append(context.Value{ .string = num_str });
         }
         try vars.put("items", context.Value{ .list = list_ptr });
@@ -210,7 +210,7 @@ fn buildContext(allocator: std.mem.Allocator, scenario: *const Scenario) !std.St
         const outer_list = try allocator.create(value_mod.List);
         outer_list.* = value_mod.List.init(allocator);
         for (0..3) |i| {
-            const num_str = try std.fmt.allocPrint(allocator, "{}", .{i + 1});
+            const num_str = try allocator.print("{}", .{i + 1});
             try outer_list.append(context.Value{ .string = num_str });
         }
         try vars.put("outer", context.Value{ .list = outer_list });
@@ -218,7 +218,7 @@ fn buildContext(allocator: std.mem.Allocator, scenario: *const Scenario) !std.St
         const inner_list = try allocator.create(value_mod.List);
         inner_list.* = value_mod.List.init(allocator);
         for (0..3) |i| {
-            const num_str = try std.fmt.allocPrint(allocator, "{}", .{i + 1});
+            const num_str = try allocator.print("{}", .{i + 1});
             try inner_list.append(context.Value{ .string = num_str });
         }
         try vars.put("inner", context.Value{ .list = inner_list });
@@ -233,7 +233,7 @@ fn buildContext(allocator: std.mem.Allocator, scenario: *const Scenario) !std.St
             const user_d = try allocator.create(value_mod.Dict);
             user_d.* = value_mod.Dict.init(allocator);
 
-            const uname = try std.fmt.allocPrint(allocator, "User{}", .{i + 1});
+            const uname = try allocator.print("User{}", .{i + 1});
             try user_d.set("name", context.Value{ .string = uname });
             try user_d.set("active", context.Value{ .boolean = i % 2 == 0 });
 
@@ -326,7 +326,7 @@ fn checkBytecodeGeneration(allocator: std.mem.Allocator) !bool {
         const max_show = @min(10, bc.instructions.items.len);
         for (bc.instructions.items[0..max_show], 0..) |instr, i| {
             // Use formatInt to safely show opcode value
-            const opcode_val = @intFromEnum(instr.opcode);
+            const opcode_val = @backingInt(instr.opcode);
             std.debug.print("    [{d:4}] opcode={d} (operand: {})\n", .{ i, opcode_val, instr.operand });
         }
 
@@ -339,7 +339,7 @@ fn checkBytecodeGeneration(allocator: std.mem.Allocator) !bool {
 
 /// Main diagnostic benchmark entry point
 pub fn runDiagnostics() !void {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const base_allocator = gpa.allocator();
 
@@ -365,12 +365,20 @@ pub fn runDiagnostics() !void {
         "Peak (KB)",
         "Per-iter (µs)",
     });
+    const rule_wide = comptime rule: {
+        const units: [25]["─".len]u8 = @splat("─".*);
+        break :rule @as(*const [25 * "─".len]u8, @ptrCast(&units));
+    };
+    const rule_narrow = comptime rule: {
+        const units: [12]["─".len]u8 = @splat("─".*);
+        break :rule @as(*const [12 * "─".len]u8, @ptrCast(&units));
+    };
     std.debug.print("{s}─{s}─{s}─{s}─{s}\n", .{
-        "─" ** 25,
-        "─" ** 12,
-        "─" ** 12,
-        "─" ** 12,
-        "─" ** 12,
+        rule_wide,
+        rule_narrow,
+        rule_narrow,
+        rule_narrow,
+        rule_narrow,
     });
 
     // Track loop scaling for analysis
@@ -405,7 +413,7 @@ pub fn runDiagnostics() !void {
                 .time_us = @as(f64, @floatFromInt(diag.render_ns)) / 1000.0,
             });
 
-            const formatted: []const u8 = std.fmt.bufPrint(&per_iter_buf, "{d:.2}", .{per_iter}) catch "?";
+            const formatted: []const u8 = std.mem.print(&per_iter_buf, "{d:.2}", .{per_iter}) catch "?";
             break :blk formatted;
         } else "-";
 

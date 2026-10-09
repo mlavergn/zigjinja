@@ -12,7 +12,7 @@ const std = @import("std");
 /// All strings are stored once and referenced by index
 pub const StringPool = struct {
     /// Map from string content to index
-    strings: std.StringArrayHashMapUnmanaged(u32),
+    strings: std.array_hash_map.String(u32),
     /// Storage for all interned strings
     storage: std.ArrayList([]const u8),
     /// Allocator for string storage

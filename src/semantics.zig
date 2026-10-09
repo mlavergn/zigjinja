@@ -6,23 +6,23 @@ const value_mod = @import("value.zig");
 const lexer = @import("lexer.zig");
 
 const token_binary_ops = blk: {
-    var operations = [_]?BinaryOp{null} ** @typeInfo(lexer.TokenKind).@"enum".fields.len;
-    operations[@intFromEnum(lexer.TokenKind.ADD)] = .add;
-    operations[@intFromEnum(lexer.TokenKind.SUB)] = .sub;
-    operations[@intFromEnum(lexer.TokenKind.MUL)] = .mul;
-    operations[@intFromEnum(lexer.TokenKind.DIV)] = .div;
-    operations[@intFromEnum(lexer.TokenKind.FLOORDIV)] = .floor_div;
-    operations[@intFromEnum(lexer.TokenKind.MOD)] = .mod;
-    operations[@intFromEnum(lexer.TokenKind.POW)] = .pow;
-    operations[@intFromEnum(lexer.TokenKind.EQ)] = .eq;
-    operations[@intFromEnum(lexer.TokenKind.NE)] = .ne;
-    operations[@intFromEnum(lexer.TokenKind.LT)] = .lt;
-    operations[@intFromEnum(lexer.TokenKind.LTEQ)] = .le;
-    operations[@intFromEnum(lexer.TokenKind.GT)] = .gt;
-    operations[@intFromEnum(lexer.TokenKind.GTEQ)] = .ge;
-    operations[@intFromEnum(lexer.TokenKind.AND)] = .and_op;
-    operations[@intFromEnum(lexer.TokenKind.OR)] = .or_op;
-    operations[@intFromEnum(lexer.TokenKind.IN)] = .in_op;
+    var operations: [@typeInfo(lexer.TokenKind).@"enum".field_names.len]?BinaryOp = @splat(null);
+    operations[@backingInt(lexer.TokenKind.ADD)] = .add;
+    operations[@backingInt(lexer.TokenKind.SUB)] = .sub;
+    operations[@backingInt(lexer.TokenKind.MUL)] = .mul;
+    operations[@backingInt(lexer.TokenKind.DIV)] = .div;
+    operations[@backingInt(lexer.TokenKind.FLOORDIV)] = .floor_div;
+    operations[@backingInt(lexer.TokenKind.MOD)] = .mod;
+    operations[@backingInt(lexer.TokenKind.POW)] = .pow;
+    operations[@backingInt(lexer.TokenKind.EQ)] = .eq;
+    operations[@backingInt(lexer.TokenKind.NE)] = .ne;
+    operations[@backingInt(lexer.TokenKind.LT)] = .lt;
+    operations[@backingInt(lexer.TokenKind.LTEQ)] = .le;
+    operations[@backingInt(lexer.TokenKind.GT)] = .gt;
+    operations[@backingInt(lexer.TokenKind.GTEQ)] = .ge;
+    operations[@backingInt(lexer.TokenKind.AND)] = .and_op;
+    operations[@backingInt(lexer.TokenKind.OR)] = .or_op;
+    operations[@backingInt(lexer.TokenKind.IN)] = .in_op;
     break :blk operations;
 };
 
@@ -45,12 +45,12 @@ pub const BinaryOp = enum(u4) {
     in_op,
 
     pub inline fn fromOpcode(opcode: u32) ?BinaryOp {
-        if (opcode > @intFromEnum(BinaryOp.in_op)) return null;
-        return @enumFromInt(opcode);
+        if (opcode > @backingInt(BinaryOp.in_op)) return null;
+        return @fromBackingInt(@intCast(opcode));
     }
 
     pub fn fromTokenKind(kind: lexer.TokenKind) ?BinaryOp {
-        return token_binary_ops[@intFromEnum(kind)];
+        return token_binary_ops[@backingInt(kind)];
     }
 };
 
@@ -113,7 +113,7 @@ fn contains(allocator: std.mem.Allocator, needle: Value, haystack: Value) !bool 
         .string => |string| blk: {
             const substring = try needle.toString(allocator);
             defer allocator.free(substring);
-            break :blk std.mem.indexOf(u8, string, substring) != null;
+            break :blk std.mem.find(u8, string, substring) != null;
         },
         else => exceptions.TemplateError.TypeError,
     };
@@ -294,7 +294,7 @@ pub fn collectIterationItems(allocator: std.mem.Allocator, iterable: Value) !*va
         .string => |string| {
             try items.items.ensureTotalCapacity(allocator, string.len);
             for (string) |character| {
-                items.items.appendAssumeCapacity(.{ .string = try std.fmt.allocPrint(allocator, "{c}", .{character}) });
+                items.items.appendAssumeCapacity(.{ .string = try allocator.print("{c}", .{character}) });
             }
         },
         .dict => |dict| {

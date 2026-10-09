@@ -354,7 +354,7 @@ pub const TemplateNotFoundError = struct {
     context: ErrorContext,
 
     pub fn init(allocator: std.mem.Allocator, template_name: []const u8) !TemplateNotFoundError {
-        const message = try std.fmt.allocPrint(allocator, "Template '{s}' not found", .{template_name});
+        const message = try allocator.print("Template '{s}' not found", .{template_name});
         errdefer allocator.free(message);
         return TemplateNotFoundError{
             .context = try ErrorContext.init(allocator, message, null, null),
@@ -372,7 +372,7 @@ pub const UndefinedError = struct {
     variable_name: []const u8,
 
     pub fn init(allocator: std.mem.Allocator, variable_name: []const u8, filename: ?[]const u8, lineno: ?usize) !UndefinedError {
-        const message = try std.fmt.allocPrint(allocator, "Undefined variable: '{s}'", .{variable_name});
+        const message = try allocator.print("Undefined variable: '{s}'", .{variable_name});
         errdefer allocator.free(message);
         return UndefinedError{
             .context = try ErrorContext.init(allocator, message, filename, lineno),
@@ -392,7 +392,7 @@ pub const SecurityError = struct {
     violation_type: []const u8,
 
     pub fn init(allocator: std.mem.Allocator, violation_type: []const u8, message: []const u8, filename: ?[]const u8, lineno: ?usize) !SecurityError {
-        const full_message = try std.fmt.allocPrint(allocator, "Security violation ({s}): {s}", .{ violation_type, message });
+        const full_message = try allocator.print("Security violation ({s}): {s}", .{ violation_type, message });
         errdefer allocator.free(full_message);
         return SecurityError{
             .context = try ErrorContext.init(allocator, full_message, filename, lineno),
@@ -401,7 +401,7 @@ pub const SecurityError = struct {
     }
 
     pub fn initWithSource(allocator: std.mem.Allocator, violation_type: []const u8, message: []const u8, filename: ?[]const u8, lineno: ?usize, source: []const u8, column: ?usize) !SecurityError {
-        const full_message = try std.fmt.allocPrint(allocator, "Security violation ({s}): {s}", .{ violation_type, message });
+        const full_message = try allocator.print("Security violation ({s}): {s}", .{ violation_type, message });
         errdefer allocator.free(full_message);
         return SecurityError{
             .context = try ErrorContext.initWithSource(allocator, full_message, filename, lineno, source, column),
@@ -421,7 +421,7 @@ pub const TemplateAssertionError = struct {
     assertion_message: []const u8,
 
     pub fn init(allocator: std.mem.Allocator, assertion_message: []const u8, filename: ?[]const u8, lineno: ?usize) !TemplateAssertionError {
-        const message = try std.fmt.allocPrint(allocator, "Template assertion failed: {s}", .{assertion_message});
+        const message = try allocator.print("Template assertion failed: {s}", .{assertion_message});
         errdefer allocator.free(message);
         return TemplateAssertionError{
             .context = try ErrorContext.init(allocator, message, filename, lineno),
@@ -430,7 +430,7 @@ pub const TemplateAssertionError = struct {
     }
 
     pub fn initWithSource(allocator: std.mem.Allocator, assertion_message: []const u8, filename: ?[]const u8, lineno: ?usize, source: []const u8, column: ?usize) !TemplateAssertionError {
-        const message = try std.fmt.allocPrint(allocator, "Template assertion failed: {s}", .{assertion_message});
+        const message = try allocator.print("Template assertion failed: {s}", .{assertion_message});
         errdefer allocator.free(message);
         return TemplateAssertionError{
             .context = try ErrorContext.initWithSource(allocator, message, filename, lineno, source, column),
@@ -507,40 +507,40 @@ pub fn findLineNumber(source: []const u8, position: usize) usize {
 
 /// Create a "unexpected token" error message
 pub fn unexpectedTokenMessage(allocator: std.mem.Allocator, expected: []const u8, got: []const u8) ![]const u8 {
-    return try std.fmt.allocPrint(allocator, "Expected {s}, got '{s}'", .{ expected, got });
+    return try allocator.print("Expected {s}, got '{s}'", .{ expected, got });
 }
 
 /// Create an "undefined variable" error message
 pub fn undefinedVariableMessage(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
-    return try std.fmt.allocPrint(allocator, "'{s}' is undefined", .{name});
+    return try allocator.print("'{s}' is undefined", .{name});
 }
 
 /// Create a "filter not found" error message
 pub fn filterNotFoundMessage(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
-    return try std.fmt.allocPrint(allocator, "No filter named '{s}'", .{name});
+    return try allocator.print("No filter named '{s}'", .{name});
 }
 
 /// Create a "test not found" error message
 pub fn testNotFoundMessage(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
-    return try std.fmt.allocPrint(allocator, "No test named '{s}'", .{name});
+    return try allocator.print("No test named '{s}'", .{name});
 }
 
 /// Create a "type error" error message
 pub fn typeErrorMessage(allocator: std.mem.Allocator, operation: []const u8, expected: []const u8, got: []const u8) ![]const u8 {
-    return try std.fmt.allocPrint(allocator, "{s} requires {s}, got {s}", .{ operation, expected, got });
+    return try allocator.print("{s} requires {s}, got {s}", .{ operation, expected, got });
 }
 
 /// Create a "block not found" error message
 pub fn blockNotFoundMessage(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
-    return try std.fmt.allocPrint(allocator, "Block '{s}' not found", .{name});
+    return try allocator.print("Block '{s}' not found", .{name});
 }
 
 /// Create a "macro not found" error message
 pub fn macroNotFoundMessage(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
-    return try std.fmt.allocPrint(allocator, "Macro '{s}' not found", .{name});
+    return try allocator.print("Macro '{s}' not found", .{name});
 }
 
 /// Create a "wrong argument count" error message
 pub fn wrongArgumentCountMessage(allocator: std.mem.Allocator, name: []const u8, expected: usize, got: usize) ![]const u8 {
-    return try std.fmt.allocPrint(allocator, "{s}() takes {d} argument(s), {d} given", .{ name, expected, got });
+    return try allocator.print("{s}() takes {d} argument(s), {d} given", .{ name, expected, got });
 }

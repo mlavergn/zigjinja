@@ -503,7 +503,7 @@ pub const BuiltinFilters = struct {
 
         var splits: i64 = 0;
         var start: usize = 0;
-        while (std.mem.indexOfPos(u8, str, start, sep)) |idx| {
+        while (std.mem.findPos(u8, str, start, sep)) |idx| {
             if (maxsplit >= 0 and splits >= maxsplit) break;
             try appendOwnedString(allocator, result_list, str[start..idx]);
             start = idx + sep.len;
@@ -1030,7 +1030,7 @@ pub const BuiltinFilters = struct {
                     i += 1;
                 }
                 const url = str[url_start..i];
-                const url_str = try std.fmt.allocPrint(allocator, "<a href=\"{s}\">{s}</a>", .{ url, url });
+                const url_str = try allocator.print("<a href=\"{s}\">{s}</a>", .{ url, url });
                 defer allocator.free(url_str);
                 try result.appendSlice(allocator, url_str);
             } else if (i + 8 < str.len and std.mem.eql(u8, str[i .. i + 8], "https://")) {
@@ -1039,7 +1039,7 @@ pub const BuiltinFilters = struct {
                     i += 1;
                 }
                 const url = str[url_start..i];
-                const url_str = try std.fmt.allocPrint(allocator, "<a href=\"{s}\">{s}</a>", .{ url, url });
+                const url_str = try allocator.print("<a href=\"{s}\">{s}</a>", .{ url, url });
                 defer allocator.free(url_str);
                 try result.appendSlice(allocator, url_str);
             } else {
@@ -1175,7 +1175,7 @@ pub const BuiltinFilters = struct {
 
                     const escaped = try escaped_val.toOwnedSlice(allocator);
                     defer allocator.free(escaped);
-                    const attr_str = try std.fmt.allocPrint(allocator, "{s}=\"{s}\"", .{ key, escaped });
+                    const attr_str = try allocator.print("{s}=\"{s}\"", .{ key, escaped });
                     defer allocator.free(attr_str);
                     try result.appendSlice(allocator, attr_str);
                     is_first_entry = false;
@@ -1909,15 +1909,15 @@ pub const BuiltinFilters = struct {
         const abs_bytes = if (bytes_f < 0) -bytes_f else bytes_f;
 
         if (abs_bytes < kb) {
-            return Value{ .string = try std.fmt.allocPrint(allocator, "{d} B", .{@as(i64, @intFromFloat(bytes_f))}) };
+            return Value{ .string = try allocator.print("{d} B", .{@as(i64, @intFromFloat(bytes_f))}) };
         } else if (abs_bytes < mb) {
-            return Value{ .string = try std.fmt.allocPrint(allocator, "{d:.1} KB", .{bytes_f / kb}) };
+            return Value{ .string = try allocator.print("{d:.1} KB", .{bytes_f / kb}) };
         } else if (abs_bytes < gb) {
-            return Value{ .string = try std.fmt.allocPrint(allocator, "{d:.1} MB", .{bytes_f / mb}) };
+            return Value{ .string = try allocator.print("{d:.1} MB", .{bytes_f / mb}) };
         } else if (abs_bytes < tb) {
-            return Value{ .string = try std.fmt.allocPrint(allocator, "{d:.1} GB", .{bytes_f / gb}) };
+            return Value{ .string = try allocator.print("{d:.1} GB", .{bytes_f / gb}) };
         } else {
-            return Value{ .string = try std.fmt.allocPrint(allocator, "{d:.1} TB", .{bytes_f / tb}) };
+            return Value{ .string = try allocator.print("{d:.1} TB", .{bytes_f / tb}) };
         }
     }
 

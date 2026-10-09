@@ -93,7 +93,7 @@ pub const Server = struct {
         // the address on screen, which is the whole fallback.
         if (Self.wantsBrowser(self.allocator, environ)) {
             var url_buffer: [64]u8 = undefined;
-            const url = std.fmt.bufPrint(&url_buffer, "http://127.0.0.1:{d}/", .{self.port}) catch return;
+            const url = std.mem.print(&url_buffer, "http://127.0.0.1:{d}/", .{self.port}) catch return;
             self.openInBrowser(url);
         }
 
@@ -248,7 +248,7 @@ pub const Server = struct {
     /// - `reason`: A short human-readable explanation.
     fn fail(request: *std.http.Server.Request, status: std.http.Status, reason: []const u8) !void {
         var buffer: [256]u8 = undefined;
-        const body = std.fmt.bufPrint(&buffer, "{{\"ok\":false,\"error\":\"{s}\"}}", .{reason}) catch
+        const body = std.mem.print(&buffer, "{{\"ok\":false,\"error\":\"{s}\"}}", .{reason}) catch
             "{\"ok\":false,\"error\":\"failed\"}";
         try request.respond(body, .{
             .status = status,
@@ -354,7 +354,7 @@ pub const Server = struct {
     /// - `target`: The request target as sent.
     /// - Returns: The path, borrowed from `target`.
     fn pathOf(target: []const u8) []const u8 {
-        const mark = std.mem.indexOfScalar(u8, target, '?') orelse return target;
+        const mark = std.mem.findScalar(u8, target, '?') orelse return target;
         return target[0..mark];
     }
 };
@@ -446,5 +446,5 @@ test "a response closes the connection, which a serial server requires" {
     // Case-insensitive: the header is written by std.http, not by this file.
     var lowered: [512]u8 = undefined;
     for (head, 0..) |byte, index| lowered[index] = std.ascii.toLower(byte);
-    try std.testing.expect(std.mem.indexOf(u8, lowered[0..length], "connection: close") != null);
+    try std.testing.expect(std.mem.find(u8, lowered[0..length], "connection: close") != null);
 }

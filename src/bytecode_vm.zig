@@ -210,7 +210,7 @@ pub const BytecodeVM = struct {
             .context = ctx,
             .environment = ctx.environment,
             .loop_stack = std.ArrayList(LoopState).empty,
-            .locals = [_]?Value{null} ** MAX_LOCALS,
+            .locals = @splat(null),
             .locals_count = 0,
             .runtime_macros = std.StringHashMap(u32).init(allocator),
             .macro_frames = std.ArrayList(MacroFrame).empty,
@@ -444,7 +444,7 @@ pub const BytecodeVM = struct {
                 defer right.deinit(self.allocator);
                 const left = self.stack.pop() orelse Value{ .null = {} };
                 defer left.deinit(self.allocator);
-                try self.stack.append(self.allocator, try self.executeBinOp(left, right, @intFromEnum(semantics.BinaryOp.add)));
+                try self.stack.append(self.allocator, try self.executeBinOp(left, right, @backingInt(semantics.BinaryOp.add)));
             },
             else => unreachable,
         }

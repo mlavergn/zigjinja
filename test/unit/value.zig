@@ -4,7 +4,7 @@ const zigjinja = @import("zigjinja");
 const value = zigjinja.value;
 
 test "value toString for string" {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -18,7 +18,7 @@ test "value toString for string" {
 }
 
 test "value toString for integer" {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -30,7 +30,7 @@ test "value toString for integer" {
 }
 
 test "value toString for float" {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -38,11 +38,11 @@ test "value toString for float" {
     const str = try val.toString(allocator);
     defer allocator.free(str);
 
-    try testing.expect(std.mem.indexOf(u8, str, "3") != null);
+    try testing.expect(std.mem.find(u8, str, "3") != null);
 }
 
 test "value toString for boolean" {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -202,13 +202,13 @@ const TestUser = struct {
         else
             "Hello";
 
-        const result = try std.fmt.allocPrint(allocator, "{s}!", .{prefix});
+        const result = try allocator.print("{s}!", .{prefix});
         return value.Value{ .string = result };
     }
 
     fn toStringImpl(ptr: *anyopaque, allocator: std.mem.Allocator) value.CallError!?[]const u8 {
         const self: *const TestUser = @ptrCast(@alignCast(ptr));
-        return try std.fmt.allocPrint(allocator, "User({s}, {d})", .{ self.name, self.age });
+        return try allocator.print("User({s}, {d})", .{ self.name, self.age });
     }
 
     fn toBoolImpl(ptr: *anyopaque) ?bool {
@@ -236,7 +236,7 @@ const TestUser = struct {
 };
 
 test "custom object - basic creation and type check" {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -252,7 +252,7 @@ test "custom object - basic creation and type check" {
 }
 
 test "custom object - field access" {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -288,7 +288,7 @@ test "custom object - field access" {
 }
 
 test "custom object - method access" {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -318,7 +318,7 @@ test "custom object - method access" {
 }
 
 test "custom object - toString" {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -335,7 +335,7 @@ test "custom object - toString" {
 }
 
 test "custom object - toBoolean" {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -355,7 +355,7 @@ test "custom object - toBoolean" {
 }
 
 test "custom object - length" {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -373,7 +373,7 @@ test "custom object - length" {
 }
 
 test "custom object - equality" {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -399,7 +399,7 @@ test "custom object - equality" {
 }
 
 test "custom object - deepCopy" {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -420,7 +420,7 @@ test "custom object - deepCopy" {
 }
 
 test "custom object - typeName" {
-    var gpa = std.heap.DebugAllocator(.{}){};
+    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 

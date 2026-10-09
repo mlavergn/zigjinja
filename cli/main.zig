@@ -216,6 +216,6 @@ test "an unknown argument is refused" {
 
 test "usage names every flag it accepts" {
     for ([_][]const u8{ "--template", "--out", "--context", "--help" }) |flag| {
-        try std.testing.expect(std.mem.indexOf(u8, usage, flag) != null);
+        try std.testing.expect(std.mem.find(u8, usage, flag) != null);
     }
 }

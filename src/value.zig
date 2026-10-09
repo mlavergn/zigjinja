@@ -289,7 +289,7 @@ pub const CustomVTable = struct {
 ///     age: u32,
 ///
 ///     pub fn greet(self: *const User, allocator: std.mem.Allocator) ![]const u8 {
-///         return try std.fmt.allocPrint(allocator, "Hello, {s}!", .{self.name});
+///         return try allocator.print("Hello, {s}!", .{self.name});
 ///     }
 /// };
 ///
@@ -541,19 +541,19 @@ pub const Value = union(enum) {
         return switch (self) {
             .string => |string| allocator.dupe(u8, string),
             .markup => |markup| allocator.dupe(u8, markup.content),
-            .integer => |integer| std.fmt.allocPrint(allocator, "{d}", .{integer}),
-            .float => |float| std.fmt.allocPrint(allocator, "{d}", .{float}),
+            .integer => |integer| allocator.print("{d}", .{integer}),
+            .float => |float| allocator.print("{d}", .{float}),
             .boolean => |boolean| allocator.dupe(u8, if (boolean) "true" else "false"),
             .undefined => |undefined_value| {
                 undefined_value.logAccess("toString");
                 return switch (undefined_value.behavior) {
                     .strict => error.UndefinedError,
                     .lenient, .chainable => allocator.dupe(u8, ""),
-                    .debug => std.fmt.allocPrint(allocator, "{{ undefined variable '{s}' }}", .{undefined_value.name}),
+                    .debug => allocator.print("{{ undefined variable '{s}' }}", .{undefined_value.name}),
                 };
             },
             .null => allocator.dupe(u8, ""),
-            .callable => |callable| std.fmt.allocPrint(allocator, "<{s} {s}>", .{
+            .callable => |callable| allocator.print("<{s} {s}>", .{
                 switch (callable.callable_type) {
                     .filter => "filter",
                     .test_fn => "test",
@@ -567,7 +567,7 @@ pub const Value = union(enum) {
                 if (custom.toString(allocator)) |maybe_string| {
                     if (maybe_string) |string| return string;
                 } else |_| {}
-                return std.fmt.allocPrint(allocator, "<{s} object>", .{custom.typeName()});
+                return allocator.print("<{s} object>", .{custom.typeName()});
             },
             .list, .dict, .async_result => unreachable,
         };
@@ -621,10 +621,10 @@ pub const Value = union(enum) {
                         defer state.leave();
                         return try v.toStringWithState(allocator, state);
                     } else if (ar.error_message) |msg| {
-                        return try std.fmt.allocPrint(allocator, "<async error: {s}>", .{msg});
+                        return try allocator.print("<async error: {s}>", .{msg});
                     }
                 }
-                return try std.fmt.allocPrint(allocator, "<async pending:{d}>", .{ar.id});
+                return try allocator.print("<async pending:{d}>", .{ar.id});
             },
         };
     }
@@ -829,7 +829,7 @@ pub const Value = union(enum) {
     }
 
     fn isEqualWithState(self: Self, other: Self, state: *EqualityState) EqualityError!bool {
-        if (@intFromEnum(self) != @intFromEnum(other)) return self.equalMixedNumeric(other);
+        if (@backingInt(self) != @backingInt(other)) return self.equalMixedNumeric(other);
         return switch (self) {
             .list => |value| equalLists(value, other.list, state),
             .dict => |value| equalDicts(value, other.dict, state),

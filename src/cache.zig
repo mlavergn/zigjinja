@@ -170,7 +170,7 @@ fn serializeBytecode(bc: bytecode_mod.Bytecode, writer: anytype) !void {
 
     // Write instructions
     for (bc.instructions.items) |instr| {
-        try writer.writeInt(u8, @intFromEnum(instr.opcode), .little);
+        try writer.writeInt(u8, @backingInt(instr.opcode), .little);
         try writer.writeInt(u32, instr.operand, .little);
     }
 
@@ -206,7 +206,7 @@ fn deserializeBytecode(allocator: std.mem.Allocator, reader: anytype) !bytecode_
     while (i < instr_count) : (i += 1) {
         const opcode_byte = try reader.takeInt(u8, .little);
         const operand = try reader.takeInt(u32, .little);
-        const opcode: bytecode_mod.Opcode = @enumFromInt(opcode_byte);
+        const opcode: bytecode_mod.Opcode = @fromBackingInt(@intCast(opcode_byte));
         try bc.addInstruction(opcode, operand);
     }
 
@@ -393,7 +393,7 @@ pub const FileSystemBytecodeCache = struct {
             return try allocator.dupe(u8, ".jinja2_cache");
         };
 
-        return try std.fmt.allocPrint(allocator, "/tmp/{s}", .{dirname});
+        return try allocator.print("/tmp/{s}", .{dirname});
     }
 
     /// Get cache filename for a bucket
@@ -418,7 +418,7 @@ pub const FileSystemBytecodeCache = struct {
         const filename = try result.toOwnedSlice(self.allocator);
         defer self.allocator.free(filename);
 
-        return try std.fs.path.join(self.allocator, &[_][]const u8{ self.directory, filename });
+        return try std.Io.Dir.path.join(self.allocator, &[_][]const u8{ self.directory, filename });
     }
 
     /// VTable implementation
@@ -455,7 +455,7 @@ pub const FileSystemBytecodeCache = struct {
         defer self.allocator.free(data);
 
         // Write to temporary file first, then rename (atomic write)
-        const tmp_filename = try std.fmt.allocPrint(self.allocator, "{s}.tmp", .{filename});
+        const tmp_filename = try self.allocator.print("{s}.tmp", .{filename});
         defer self.allocator.free(tmp_filename);
 
         const io = std.Io.Threaded.global_single_threaded.io();
@@ -488,7 +488,7 @@ pub const FileSystemBytecodeCache = struct {
         defer dir.close(io);
 
         // Build pattern for matching (replace %s with wildcard logic)
-        const prefix_end = std.mem.indexOf(u8, self.pattern, "%s") orelse return;
+        const prefix_end = std.mem.find(u8, self.pattern, "%s") orelse return;
         const prefix = self.pattern[0..prefix_end];
         const suffix = if (prefix_end + 2 < self.pattern.len) self.pattern[prefix_end + 2 ..] else "";
 
@@ -593,7 +593,7 @@ pub const MemcachedBytecodeCache = struct {
     fn loadBytecodeImpl(ptr: *anyopaque, bucket: *Bucket) void {
         const self: *Self = @ptrCast(@alignCast(ptr));
 
-        const key = std.fmt.allocPrint(self.allocator, "{s}{s}", .{ self.prefix, bucket.key }) catch return;
+        const key = self.allocator.print("{s}{s}", .{ self.prefix, bucket.key }) catch return;
         defer self.allocator.free(key);
 
         const data = self.client.get(key) orelse return;
@@ -608,7 +608,7 @@ pub const MemcachedBytecodeCache = struct {
     fn dumpBytecodeImpl(ptr: *anyopaque, bucket: *Bucket) anyerror!void {
         const self: *Self = @ptrCast(@alignCast(ptr));
 
-        const key = try std.fmt.allocPrint(self.allocator, "{s}{s}", .{ self.prefix, bucket.key });
+        const key = try self.allocator.print("{s}{s}", .{ self.prefix, bucket.key });
         defer self.allocator.free(key);
 
         const data = bucket.bytecodeToString() catch |err| {

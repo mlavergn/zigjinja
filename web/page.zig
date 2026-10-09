@@ -49,11 +49,11 @@ pub const Page = struct {
 
 test "the page is embedded and is a document" {
     try std.testing.expect(Page.html.len > 0);
-    try std.testing.expect(std.mem.indexOf(u8, Page.html, "<!doctype html>") != null);
+    try std.testing.expect(std.mem.find(u8, Page.html, "<!doctype html>") != null);
 }
 
 test "the page loads the renderer from the path the server answers" {
-    try std.testing.expect(std.mem.indexOf(u8, Page.html, Page.marked_path) != null);
+    try std.testing.expect(std.mem.find(u8, Page.html, Page.marked_path) != null);
 }
 
 test "the vendored renderer matches its recorded digest" {
@@ -61,14 +61,14 @@ test "the vendored renderer matches its recorded digest" {
     std.crypto.hash.sha2.Sha256.hash(Page.marked, &digest, .{});
 
     var hex: [std.crypto.hash.sha2.Sha256.digest_length * 2]u8 = undefined;
-    _ = std.fmt.bufPrint(&hex, "{x}", .{&digest}) catch unreachable;
+    _ = std.mem.print(&hex, "{x}", .{&digest}) catch unreachable;
 
     try std.testing.expectEqualStrings(Page.marked_digest, &hex);
 }
 
 test "the vendored renderer is the UMD build, so a plain script tag defines the global" {
-    try std.testing.expect(std.mem.indexOf(u8, Page.marked, "marked") != null);
+    try std.testing.expect(std.mem.find(u8, Page.marked, "marked") != null);
     // The UMD preamble; the ESM build has an `export` instead and would leave
     // `window.marked` undefined.
-    try std.testing.expect(std.mem.indexOf(u8, Page.marked, "module.exports") != null);
+    try std.testing.expect(std.mem.find(u8, Page.marked, "module.exports") != null);
 }
