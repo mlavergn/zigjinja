@@ -50,9 +50,9 @@ test:
 
 # Run the general, diagnostic, and AOT benchmark suites.
 bench:
-	zig build benchmark -Doptimize=ReleaseFast
-	zig build bench-diagnostic -Doptimize=ReleaseFast
-	zig build bench-aot -Doptimize=ReleaseFast
+	zig build benchmark -Doptimize=fast
+	zig build bench-diagnostic -Doptimize=fast
+	zig build bench-aot -Doptimize=fast
 
 # Render a sample chat template through the CLI.
 cli:

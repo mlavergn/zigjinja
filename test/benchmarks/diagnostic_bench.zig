@@ -339,7 +339,7 @@ fn checkBytecodeGeneration(allocator: std.mem.Allocator) !bool {
 
 /// Main diagnostic benchmark entry point
 pub fn runDiagnostics() !void {
-    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
+    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const base_allocator = gpa.allocator();
 
@@ -365,20 +365,14 @@ pub fn runDiagnostics() !void {
         "Peak (KB)",
         "Per-iter (µs)",
     });
-    const rule_wide = comptime rule: {
-        const units: [25]["─".len]u8 = @splat("─".*);
-        break :rule @as(*const [25 * "─".len]u8, @ptrCast(&units));
-    };
-    const rule_narrow = comptime rule: {
-        const units: [12]["─".len]u8 = @splat("─".*);
-        break :rule @as(*const [12 * "─".len]u8, @ptrCast(&units));
-    };
+    const rule_wide: [25][3]u8 = @splat("─".*);
+    const rule_narrow: [12][3]u8 = @splat("─".*);
     std.debug.print("{s}─{s}─{s}─{s}─{s}\n", .{
-        rule_wide,
-        rule_narrow,
-        rule_narrow,
-        rule_narrow,
-        rule_narrow,
+        std.mem.sliceAsBytes(&rule_wide),
+        std.mem.sliceAsBytes(&rule_narrow),
+        std.mem.sliceAsBytes(&rule_narrow),
+        std.mem.sliceAsBytes(&rule_narrow),
+        std.mem.sliceAsBytes(&rule_narrow),
     });
 
     // Track loop scaling for analysis

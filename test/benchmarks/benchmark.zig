@@ -634,7 +634,7 @@ fn benchmarkAllocators(allocator: std.mem.Allocator) !void {
 }
 
 pub fn main() !void {
-    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
+    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 

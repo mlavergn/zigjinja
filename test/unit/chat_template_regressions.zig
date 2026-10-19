@@ -14,7 +14,7 @@ const value = zigjinja.value;
 
 /// Render a template with no variables and compare against expected output
 fn expectRender(expected: []const u8, source: []const u8) !void {
-    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
+    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 

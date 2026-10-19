@@ -245,8 +245,8 @@ test "BufferedOutput large write" {
     var buf = BufferedOutput.init(allocator, &output);
 
     // Write more than buffer size
-    const large: *const [5000]u8 = &@splat('x');
-    try buf.write(large);
+    const large: [5000]u8 = @splat('x');
+    try buf.write(&large);
     try buf.flush();
 
     try std.testing.expectEqual(@as(usize, 5000), output.items.len);

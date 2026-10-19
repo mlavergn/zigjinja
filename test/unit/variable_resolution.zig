@@ -6,7 +6,7 @@ const runtime = zigjinja.runtime;
 const value = zigjinja.value;
 
 test "variable resolution from context" {
-    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
+    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -39,7 +39,7 @@ test "variable resolution from context" {
 }
 
 test "undefined variable lenient behavior" {
-    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
+    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -62,7 +62,7 @@ test "undefined variable lenient behavior" {
 }
 
 test "undefined variable debug behavior" {
-    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
+    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -85,7 +85,7 @@ test "undefined variable debug behavior" {
 }
 
 test "variable resolution from environment globals" {
-    var gpa = std.heap.SafeAllocator.init(std.heap.page_allocator, .{});
+    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
