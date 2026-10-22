@@ -250,7 +250,7 @@ See [test/README.md](test/README.md) for the complete test-step list, benchmark 
 
 ## License
 
-MIT. See [LICENSE.md](LICENSE.md).
+MIT. See [LICENSE](LICENSE).
 
 ## Acknowledgments
 

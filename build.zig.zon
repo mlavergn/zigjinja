@@ -1,6 +1,6 @@
 .{
     .name = .zigjinja,
-    .version = "2.2.0",
+    .version = "2.2.1",
     .fingerprint = 0x212f8749e3fa39b4, // Changing this has security and trust implications.
     .minimum_zig_version = "0.17.0",
     .dependencies = .{},
@@ -11,7 +11,7 @@
         "cli",
         "web",
         "fixtures",
-        "LICENSE.md",
+        "LICENSE",
     },
     .modules = .{
         .zigjinja = .{
