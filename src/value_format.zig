@@ -93,9 +93,7 @@ fn appendJsonDict(output: *std.ArrayList(u8), allocator: std.mem.Allocator, dict
     if (indent != null) try output.append(allocator, '\n');
     const keys = try allocator.alloc([]const u8, dict.map.count());
     defer allocator.free(keys);
-    var iterator = dict.map.keyIterator();
-    var key_index: usize = 0;
-    while (iterator.next()) |key| : (key_index += 1) keys[key_index] = key.*;
+    @memcpy(keys, dict.map.keys());
     std.mem.sort([]const u8, keys, {}, struct {
         fn lessThan(_: void, left: []const u8, right: []const u8) bool {
             return std.mem.lessThan(u8, left, right);

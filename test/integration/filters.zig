@@ -577,8 +577,8 @@ test "default filter with empty string" {
     const text_val = context.Value{ .string = try allocator.dupe(u8, "") };
     try vars.put(text_key, text_val);
 
-    // Empty string should trigger default
-    const source = "{{ text | default('N/A') }}";
+    // An empty string triggers the default only with `boolean=true`, as in Jinja2.
+    const source = "{{ text | default('N/A', true) }}";
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 

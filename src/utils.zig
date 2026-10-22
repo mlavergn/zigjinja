@@ -36,6 +36,7 @@
 
 const std = @import("std");
 const value_mod = @import("value.zig");
+const localtime = @import("localtime.zig");
 const time = @import("time.zig");
 
 /// Re-export Value type for convenience
@@ -903,7 +904,8 @@ pub fn namespaceGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyop
 
 /// strftime_now(format_string) -> formatted current date/time
 ///
-/// Formats the current time according to the provided format string.
+/// Formats the current local time according to the provided format string;
+/// the zone is resolved as the C library resolves it (localtime.zig).
 /// Uses strftime-compatible format specifiers.
 ///
 /// Supported format specifiers:
@@ -940,8 +942,9 @@ pub fn strftimeNowGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*any
         else => return error.TypeError,
     };
 
-    // Get current timestamp
-    const timestamp = time.timestamp();
+    // Local time, as Hugging Face's and llama.cpp's `strftime_now` give it.
+    const utc = time.timestamp();
+    const timestamp = utc + localtime.LocalTime.utcOffset(allocator, utc);
     const epoch_seconds = std.time.epoch.EpochSeconds{ .secs = @intCast(timestamp) };
     const day_seconds = epoch_seconds.getDaySeconds();
     const epoch_day = epoch_seconds.getEpochDay();

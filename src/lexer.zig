@@ -246,9 +246,21 @@ const keyword_token_kinds = std.StaticStringMap(TokenKind).initComptime(.{
     .{ "is", .IS },
     .{ "true", .BOOLEAN },
     .{ "false", .BOOLEAN },
+    .{ "True", .BOOLEAN },
+    .{ "False", .BOOLEAN },
     .{ "null", .NULL },
     .{ "none", .NULL },
     .{ "None", .NULL },
+});
+
+/// Statement keywords that are keywords only as a statement's first word.
+///
+/// Anywhere else they are names, as in Jinja2, whose lexer has no keywords
+/// at all: `{% for call in calls %}`, `{% set block = ... %}` and a macro
+/// parameter called `call` are all ordinary templates.
+const soft_keywords = std.StaticStringMap(void).initComptime(.{
+    .{"block"},   .{"call"},    .{"set"},   .{"do"},       .{"debug"},
+    .{"extends"}, .{"include"}, .{"macro"}, .{"continue"}, .{"break"},
 });
 
 /// Jinja2-compatible lexer
@@ -273,6 +285,18 @@ pub const Lexer = struct {
     comment_end: []const u8,
     line_statement_prefix: ?[]const u8,
     line_comment_prefix: ?[]const u8,
+    /// Drop the first newline after a block or comment tag.
+    trim_blocks: bool = false,
+    /// Strip spaces and tabs from the start of a line up to a block or
+    /// comment tag.
+    lstrip_blocks: bool = false,
+    /// Unclosed `{` inside the current tag. While it is above zero a `}}`
+    /// closes a dict literal rather than the `{{ }}` it sits in, as in
+    /// `{{ {'a': {'b': 1}} }}`.
+    brace_depth: usize = 0,
+    /// Kind of the last token other than whitespace, which decides whether
+    /// a statement keyword is one: see `soft_keywords`.
+    last_kind: TokenKind = .EOF,
 
     // State
     state: LexerState,
@@ -303,6 +327,8 @@ pub const Lexer = struct {
             .comment_end = env.comment_end_string,
             .line_statement_prefix = env.line_statement_prefix,
             .line_comment_prefix = env.line_comment_prefix,
+            .trim_blocks = if (@hasField(@TypeOf(env.*), "trim_blocks")) env.trim_blocks else false,
+            .lstrip_blocks = if (@hasField(@TypeOf(env.*), "lstrip_blocks")) env.lstrip_blocks else false,
             .state = .initial,
         };
     }
@@ -349,6 +375,53 @@ pub const Lexer = struct {
         }
     }
 
+    /// `trim_blocks`: drops one newline (`\n` or `\r\n`) from the front of
+    /// the data token that follows a block or comment tag.
+    ///
+    /// Return: true when nothing is left of the token, which is then dropped.
+    fn consumeBlockNewline(pending: *bool, token: *Token) bool {
+        if (!pending.*) return false;
+        pending.* = false;
+        if (token.kind != .DATA) return false;
+        if (std.mem.startsWith(u8, token.value, "\r\n")) {
+            token.value = token.value[2..];
+        } else if (std.mem.startsWith(u8, token.value, "\n")) {
+            token.value = token.value[1..];
+        }
+        return token.value.len == 0;
+    }
+
+    /// `lstrip_blocks`: removes the spaces and tabs between the start of a
+    /// line and the block or comment tag `opening` begins, from the data
+    /// token before it. Whitespace that follows other text on the line, or a
+    /// tag, is left alone, as in Jinja2.
+    fn lstripBeforeBlock(self: *const Self, tokens: *std.ArrayList(Token), opening: Token) void {
+        switch (opening.kind) {
+            .BLOCK_BEGIN, .COMMENT_BEGIN, .RAW_BEGIN => {},
+            else => return,
+        }
+        if (tokens.items.len == 0) return;
+        const last = &tokens.items[tokens.items.len - 1];
+        if (last.kind != .DATA) return;
+
+        const value = last.value;
+        var keep = value.len;
+        while (keep > 0 and (value[keep - 1] == ' ' or value[keep - 1] == '\t')) keep -= 1;
+        if (keep == value.len) return;
+
+        // The run must start a line: a newline before it, or the start of the source.
+        const at_line_start = if (keep > 0)
+            value[keep - 1] == '\n'
+        else blk: {
+            const offset = @intFromPtr(value.ptr) - @intFromPtr(self.source.ptr);
+            break :blk offset == 0 or self.source[offset - 1] == '\n';
+        };
+        if (!at_line_start) return;
+
+        last.value = value[0..keep];
+        if (last.value.len == 0) _ = tokens.pop();
+    }
+
     /// Tokenize the entire source into a token stream
     pub fn tokenize(self: *Self, allocator: std.mem.Allocator) !TokenStream {
         var tokens = std.ArrayList(Token).empty;
@@ -358,11 +431,19 @@ pub const Lexer = struct {
         try tokens.ensureTotalCapacity(allocator, self.source.len / 4 + 8);
 
         var trim_leading_data = false;
+        var trim_block_newline = false;
         while (self.cursor < self.source.len) {
             var token = try self.nextToken(allocator);
+            if (token.kind != .WHITESPACE) self.last_kind = token.kind;
             if (consumeLeadingTrim(&trim_leading_data, &token)) continue;
+            if (consumeBlockNewline(&trim_block_newline, &token)) continue;
+            if (self.lstrip_blocks) self.lstripBeforeBlock(&tokens, token);
             applyTrailingTrim(&tokens, token.trim_left);
             trim_leading_data = token.trim_right;
+            trim_block_newline = self.trim_blocks and switch (token.kind) {
+                .BLOCK_END, .COMMENT_END, .RAW_END => true,
+                else => false,
+            };
 
             try tokens.append(allocator, token);
             if (token.kind == .EOF) break;
@@ -480,7 +561,7 @@ pub const Lexer = struct {
             self.state = .initial;
             return self.tokenizeClosingDelimiter(.COMMENT_END, self.comment_end, start_line, start_column);
         }
-        if (self.state == .in_variable and (self.startsWith(self.variable_end) or self.startsWithTrimmedEnd(self.variable_end))) {
+        if (self.state == .in_variable and self.brace_depth == 0 and (self.startsWith(self.variable_end) or self.startsWithTrimmedEnd(self.variable_end))) {
             self.state = .initial;
             return self.tokenizeClosingDelimiter(.VARIABLE_END, self.variable_end, start_line, start_column);
         }
@@ -538,6 +619,11 @@ pub const Lexer = struct {
         if (self.tokenizeMultiOperator(start_line, start_column)) |token| return token;
         const byte = self.peek();
         if (singleOperatorKind(byte)) |kind| {
+            switch (kind) {
+                .LBRACE => self.brace_depth += 1,
+                .RBRACE => self.brace_depth -|= 1,
+                else => {},
+            }
             return self.tokenizeOperator(kind, self.source[self.cursor .. self.cursor + 1], start_line, start_column);
         }
         if (byte == '\n') {
@@ -589,6 +675,7 @@ pub const Lexer = struct {
     }
 
     fn tokenizeOpeningDelimiter(self: *Self, kind: TokenKind, delimiter: []const u8, lineno: usize, column: usize) Token {
+        self.brace_depth = 0;
         var token = self.tokenizeDelimiter(kind, delimiter, lineno, column);
         if (self.cursor < self.source.len and self.source[self.cursor] == '-') {
             self.cursor += 1;
@@ -711,7 +798,8 @@ pub const Lexer = struct {
         const content_start = self.cursor;
 
         while (self.cursor < self.source.len) {
-            if (self.startsWith(self.comment_end)) {
+            // `-#}` closes with whitespace control, so the `-` is the tag's, not the comment's.
+            if (self.startsWith(self.comment_end) or self.startsWithTrimmedEnd(self.comment_end)) {
                 break;
             }
 
@@ -864,7 +952,8 @@ pub const Lexer = struct {
         }
 
         const value = self.source[start..self.cursor];
-        const kind = self.keywordToTokenKind(value);
+        var kind = self.keywordToTokenKind(value);
+        if (self.last_kind != .BLOCK_BEGIN and soft_keywords.has(value)) kind = .NAME;
         return Token.init(kind, value, lineno, column, self.filename);
     }
 

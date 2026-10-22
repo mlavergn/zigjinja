@@ -106,6 +106,9 @@ pub const Environment = struct {
     /// If set, this function is called on every variable expression value before it's output
     /// Can be used to convert null to empty string, apply global transformations, etc.
     finalize: ?FinalizeFn = null,
+    /// Source line of the first syntax error the last failed `fromString`
+    /// parse met, or 0. The error itself carries no position.
+    last_syntax_error_line: usize = 0,
     /// Whether this environment is an overlay of another environment
     /// Overlay environments share data with their parent but have their own cache
     overlayed: bool = false,
@@ -840,7 +843,10 @@ pub const Environment = struct {
 
         // Parse
         var pars = parser.Parser.init(self, token_stream, template_name, self.allocator);
-        const template = try pars.parse();
+        const template = pars.parse() catch |err| {
+            self.last_syntax_error_line = pars.first_syntax_error_line;
+            return err;
+        };
 
         // Optimize if enabled
         if (self.optimized) {

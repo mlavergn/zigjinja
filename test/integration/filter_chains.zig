@@ -103,7 +103,8 @@ test "filter with default argument" {
     var env = environment.Environment.init(allocator);
     defer env.deinit();
 
-    const source = "{{ value | default('N/A') | upper }}";
+    // `boolean=true`: an empty string counts as missing only when asked, as in Jinja2.
+    const source = "{{ value | default('N/A', true) | upper }}";
 
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer deinitVars(allocator, &vars);

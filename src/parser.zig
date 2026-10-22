@@ -47,6 +47,9 @@ pub const Parser = struct {
     /// a *successful* parse of whatever came before it, so `{% for %}after`
     /// rendered the text before the tag and silently dropped the rest.
     first_syntax_error: ?exceptions.TemplateError = null,
+    /// Source line of the token the parser was at when `first_syntax_error`
+    /// was recorded, or 0 when there was none.
+    first_syntax_error_line: usize = 0,
 
     const Self = @This();
 
@@ -84,7 +87,10 @@ pub const Parser = struct {
                 // On error, try to recover by skipping to next statement boundary
                 switch (err) {
                     exceptions.TemplateError.SyntaxError => {
-                        if (self.first_syntax_error == null) self.first_syntax_error = exceptions.TemplateError.SyntaxError;
+                        if (self.first_syntax_error == null) {
+                            self.first_syntax_error = exceptions.TemplateError.SyntaxError;
+                            if (self.stream.current()) |token| self.first_syntax_error_line = token.lineno;
+                        }
                         self.recoverToNextStatement();
                     },
                     else => return err,
@@ -565,19 +571,21 @@ pub const Parser = struct {
 
                     self.skipWhitespace();
 
-                    // Expect 'else'
+                    // Without `else` the false branch is undefined, as in
+                    // Jinja2: `{{ ',' if not loop.last }}`. It is spelled as a
+                    // name nothing can bind, so it resolves to undefined.
                     const else_token = self.stream.current();
-                    if (else_token == null or else_token.?.kind != .ELSE) {
-                        condition.deinit(self.allocator);
-                        return exceptions.TemplateError.SyntaxError;
-                    }
-                    _ = self.stream.next();
-                    self.skipWhitespace();
-
-                    // Parse false branch
-                    const false_expr = try self.parseOr() orelse {
-                        condition.deinit(self.allocator);
-                        return exceptions.TemplateError.SyntaxError;
+                    const false_expr = if (else_token != null and else_token.?.kind == .ELSE) blk: {
+                        _ = self.stream.next();
+                        self.skipWhitespace();
+                        break :blk try self.parseOr() orelse {
+                            condition.deinit(self.allocator);
+                            return exceptions.TemplateError.SyntaxError;
+                        };
+                    } else blk: {
+                        const missing = try self.allocator.create(nodes.Name);
+                        missing.* = try nodes.Name.init(self.allocator, "", .load, t.lineno, t.filename);
+                        break :blk nodes.Expression{ .name = missing };
                     };
 
                     // Create CondExpr node
@@ -1065,21 +1073,9 @@ pub const Parser = struct {
             .BOOLEAN => try self.parseBooleanLiteral(),
             .NULL => try self.parseNullLiteral(),
             .LBRACKET => try self.parseListLiteral(),
+            .LBRACE => try self.parseDictLiteral(),
             .NAME => try self.parseName(),
-            .LPAREN => blk: {
-                _ = self.stream.next();
-                self.skipWhitespace();
-                const expr_opt = try self.parseExpression();
-                const expr = expr_opt orelse return exceptions.TemplateError.SyntaxError;
-                self.skipWhitespace();
-
-                const end_token = self.stream.current();
-                if (end_token == null or end_token.?.kind != .RPAREN) {
-                    return exceptions.TemplateError.SyntaxError;
-                }
-                _ = self.stream.next();
-                break :blk expr;
-            },
+            .LPAREN => try self.parseParenthesized(),
             else => null,
         };
 
@@ -1431,7 +1427,7 @@ pub const Parser = struct {
 
         _ = self.stream.next();
 
-        const bool_value = std.mem.eql(u8, token.value, "true");
+        const bool_value = std.mem.eql(u8, token.value, "true") or std.mem.eql(u8, token.value, "True");
 
         const bool_lit = try self.allocator.create(nodes.BooleanLiteral);
         bool_lit.* = nodes.BooleanLiteral.init(token.lineno, token.filename, bool_value);
@@ -1509,6 +1505,125 @@ pub const Parser = struct {
             }
         }
 
+        return exceptions.TemplateError.SyntaxError;
+    }
+
+    /// Whether the `{%` at the cursor opens the tag `name`, looking past
+    /// whitespace without consuming anything -- so a body's own statements
+    /// keep their `{%` when the closing tag is being looked for.
+    fn peekTagIs(self: *Self, name: []const u8) bool {
+        var offset: usize = 1;
+        while (self.stream.peek(offset)) |token| : (offset += 1) {
+            if (token.kind != .WHITESPACE) return std.mem.eql(u8, token.value, name);
+        }
+        return false;
+    }
+
+    /// Consumes `{% name %}`, which `peekTagIs` found.
+    fn consumeEndTag(self: *Self) ParseError!void {
+        _ = self.stream.next();
+        self.skipWhitespace();
+        _ = self.stream.next();
+        self.skipWhitespace();
+        const block_end = self.stream.current() orelse return exceptions.TemplateError.SyntaxError;
+        if (block_end.kind != .BLOCK_END) return exceptions.TemplateError.SyntaxError;
+        _ = self.stream.next();
+    }
+
+    /// Parses `( expr )`, or a tuple: `()`, `(a,)`, `(a, b)`.
+    ///
+    /// A tuple evaluates to a list; nothing a chat template does with one
+    /// tells the two apart.
+    fn parseParenthesized(self: *Self) (exceptions.TemplateError || std.mem.Allocator.Error)!?nodes.Expression {
+        const open = self.stream.next() orelse return exceptions.TemplateError.SyntaxError;
+        self.skipWhitespace();
+
+        if (self.stream.current()) |t| if (t.kind == .RPAREN) {
+            _ = self.stream.next();
+            const empty = try self.allocator.create(nodes.ListLiteral);
+            empty.* = nodes.ListLiteral.init(open.lineno, open.filename);
+            return nodes.Expression{ .list_literal = empty };
+        };
+
+        const first = try self.parseExpression() orelse return exceptions.TemplateError.SyntaxError;
+        self.skipWhitespace();
+        const after = self.stream.current() orelse return exceptions.TemplateError.SyntaxError;
+        if (after.kind == .RPAREN) {
+            _ = self.stream.next();
+            return first;
+        }
+        if (after.kind != .COMMA) {
+            var owned = first;
+            owned.deinit(self.allocator);
+            return exceptions.TemplateError.SyntaxError;
+        }
+
+        const tuple = try self.allocator.create(nodes.ListLiteral);
+        tuple.* = nodes.ListLiteral.init(open.lineno, open.filename);
+        errdefer {
+            tuple.deinit(self.allocator);
+            self.allocator.destroy(tuple);
+        }
+        try tuple.elements.append(self.allocator, first);
+        while (self.stream.current()) |t| {
+            if (t.kind == .RPAREN) {
+                _ = self.stream.next();
+                return nodes.Expression{ .list_literal = tuple };
+            }
+            if (t.kind != .COMMA) return exceptions.TemplateError.SyntaxError;
+            _ = self.stream.next();
+            self.skipWhitespace();
+            if (self.stream.current()) |close| if (close.kind == .RPAREN) continue;
+            const elem = try self.parseExpression() orelse return exceptions.TemplateError.SyntaxError;
+            try tuple.elements.append(self.allocator, elem);
+            self.skipWhitespace();
+        }
+        return exceptions.TemplateError.SyntaxError;
+    }
+
+    /// Parses a dict literal, `{key: value, ...}`, trailing comma allowed.
+    fn parseDictLiteral(self: *Self) (exceptions.TemplateError || std.mem.Allocator.Error)!?nodes.Expression {
+        const open = self.stream.next() orelse return exceptions.TemplateError.SyntaxError;
+        self.skipWhitespace();
+
+        const dict = try self.allocator.create(nodes.DictLiteral);
+        dict.* = nodes.DictLiteral.init(open.lineno, open.filename);
+        errdefer {
+            dict.deinit(self.allocator);
+            self.allocator.destroy(dict);
+        }
+
+        while (self.stream.current()) |t| {
+            if (t.kind == .RBRACE) {
+                _ = self.stream.next();
+                return nodes.Expression{ .dict_literal = dict };
+            }
+            const key = try self.parseExpression() orelse return exceptions.TemplateError.SyntaxError;
+            dict.keys.append(self.allocator, key) catch |err| {
+                var owned = key;
+                owned.deinit(self.allocator);
+                return err;
+            };
+            self.skipWhitespace();
+            const colon = self.stream.current() orelse return exceptions.TemplateError.SyntaxError;
+            if (colon.kind != .COLON) return exceptions.TemplateError.SyntaxError;
+            _ = self.stream.next();
+            self.skipWhitespace();
+            const val = try self.parseExpression() orelse return exceptions.TemplateError.SyntaxError;
+            dict.values.append(self.allocator, val) catch |err| {
+                var owned = val;
+                owned.deinit(self.allocator);
+                return err;
+            };
+            self.skipWhitespace();
+            const sep = self.stream.current() orelse return exceptions.TemplateError.SyntaxError;
+            if (sep.kind == .COMMA) {
+                _ = self.stream.next();
+                self.skipWhitespace();
+            } else if (sep.kind != .RBRACE) {
+                return exceptions.TemplateError.SyntaxError;
+            }
+        }
         return exceptions.TemplateError.SyntaxError;
     }
 
@@ -2628,21 +2743,11 @@ pub const Parser = struct {
                         const body_token = self.stream.current();
                         if (body_token) |bt| {
                             if (bt.kind == .BLOCK_BEGIN) {
-                                _ = self.stream.next();
-                                self.skipWhitespace();
-                                const name_token_inner = self.stream.current();
-                                if (name_token_inner) |nt| {
-                                    if (std.mem.eql(u8, nt.value, "endset")) {
-                                        _ = self.stream.next();
-                                        self.skipWhitespace();
-                                        const block_end = self.stream.current();
-                                        if (block_end) |be| {
-                                            if (be.kind == .BLOCK_END) {
-                                                _ = self.stream.next();
-                                                break;
-                                            }
-                                        }
-                                    }
+                                // Peek for `endset`; any other tag is a statement of the
+                                // body, which needs its `{%` left in place to parse.
+                                if (self.peekTagIs("endset")) {
+                                    try self.consumeEndTag();
+                                    break;
                                 }
                             }
                         }
@@ -2787,23 +2892,9 @@ pub const Parser = struct {
             const token = self.stream.current();
             if (token) |t| {
                 // Check for {% endwith %}
-                if (t.kind == .BLOCK_BEGIN) {
-                    _ = self.stream.next();
-                    self.skipWhitespace();
-                    const name_token_inner = self.stream.current();
-                    if (name_token_inner) |nt| {
-                        if (nt.kind == .ENDWITH) {
-                            _ = self.stream.next();
-                            self.skipWhitespace();
-                            const block_end = self.stream.current();
-                            if (block_end) |be| {
-                                if (be.kind == .BLOCK_END) {
-                                    _ = self.stream.next();
-                                    break;
-                                }
-                            }
-                        }
-                    }
+                if (t.kind == .BLOCK_BEGIN and self.peekTagIs("endwith")) {
+                    try self.consumeEndTag();
+                    break;
                 }
             }
 
@@ -2860,23 +2951,9 @@ pub const Parser = struct {
             const token = self.stream.current();
             if (token) |t| {
                 // Check for {% endfilter %}
-                if (t.kind == .BLOCK_BEGIN) {
-                    _ = self.stream.next();
-                    self.skipWhitespace();
-                    const name_token_inner = self.stream.current();
-                    if (name_token_inner) |nt| {
-                        if (std.mem.eql(u8, nt.value, "endfilter")) {
-                            _ = self.stream.next();
-                            self.skipWhitespace();
-                            const block_end = self.stream.current();
-                            if (block_end) |be| {
-                                if (be.kind == .BLOCK_END) {
-                                    _ = self.stream.next();
-                                    break;
-                                }
-                            }
-                        }
-                    }
+                if (t.kind == .BLOCK_BEGIN and self.peekTagIs("endfilter")) {
+                    try self.consumeEndTag();
+                    break;
                 }
             }
 
@@ -2936,23 +3013,9 @@ pub const Parser = struct {
             const token = self.stream.current();
             if (token) |t| {
                 // Check for {% endautoescape %}
-                if (t.kind == .BLOCK_BEGIN) {
-                    _ = self.stream.next();
-                    self.skipWhitespace();
-                    const name_token_inner = self.stream.current();
-                    if (name_token_inner) |nt| {
-                        if (std.mem.eql(u8, nt.value, "endautoescape")) {
-                            _ = self.stream.next();
-                            self.skipWhitespace();
-                            const block_end = self.stream.current();
-                            if (block_end) |be| {
-                                if (be.kind == .BLOCK_END) {
-                                    _ = self.stream.next();
-                                    break;
-                                }
-                            }
-                        }
-                    }
+                if (t.kind == .BLOCK_BEGIN and self.peekTagIs("endautoescape")) {
+                    try self.consumeEndTag();
+                    break;
                 }
             }
 
@@ -3188,6 +3251,10 @@ pub const Parser = struct {
                             }
 
                             try elif_conditions.append(self.allocator, elif_condition);
+                            // Look for the next tag before parsing a statement: an empty
+                            // branch is followed directly by one, and parsing it as a
+                            // statement swallowed the `endif` and everything after.
+                            continue;
                         } else if (nt.kind == .ELSE) {
                             _ = self.stream.next(); // consume BLOCK_BEGIN
                             self.skipWhitespace();
@@ -3215,6 +3282,7 @@ pub const Parser = struct {
                             // Start new body for else
                             body = std.ArrayList(*nodes.Stmt).empty;
                             has_else = true;
+                            continue;
                         }
                         // If it's neither ENDIF, ELIF, nor ELSE, fall through to parse the statement
                     }

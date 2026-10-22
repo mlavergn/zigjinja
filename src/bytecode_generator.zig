@@ -35,6 +35,9 @@ const loop_attribute_ids = std.StaticStringMap(u32).initComptime(.{
 pub const BytecodeGenerator = struct {
     allocator: std.mem.Allocator,
     bytecode: Bytecode,
+    /// Set when the template uses an expression the VM cannot run; the
+    /// compiler then renders it on the AST path instead.
+    unsupported: bool = false,
 
     const Self = @This();
 
@@ -456,6 +459,7 @@ pub const BytecodeGenerator = struct {
             .name,
             .null_literal,
             .list_literal,
+            .dict_literal,
             .nsref,
             .slice,
             .environment_attribute,
@@ -506,6 +510,10 @@ pub const BytecodeGenerator = struct {
                 // Build list with count of elements
                 try self.bytecode.addInstruction(.BUILD_LIST, @as(u32, @intCast(list.elements.items.len)));
             },
+            .dict_literal => {
+                self.unsupported = true;
+                try self.bytecode.addInstruction(.LOAD_NULL, 0);
+            },
             // These expression types are handled specially or not yet implemented in bytecode
             .nsref, .slice, .environment_attribute, .extension_attribute, .imported_name, .internal_name, .context_reference, .derived_context_reference => {
                 // Not yet implemented in bytecode - these require special handling
@@ -552,24 +560,20 @@ pub const BytecodeGenerator = struct {
         }
     }
 
+    /// `and` and `or` leave an operand on the stack, as the AST path returns
+    /// one: the left when it decides the result, else the right.
     fn generateShortCircuitBoolean(self: *Self, bin: *nodes.BinExpr) std.mem.Allocator.Error!void {
         try self.generateExpression(bin.left);
+        // The jump consumes the copy; the left operand stays as the result.
+        try self.bytecode.addInstruction(.DUP, 0);
         const short_circuit_jump = self.bytecode.getCurrentIndex();
         try self.bytecode.addInstruction(if (bin.op == .AND) .JUMP_IF_FALSE else .JUMP_IF_TRUE, 0);
 
+        try self.bytecode.addInstruction(.POP, 0);
         try self.generateExpression(bin.right);
-        // Normalize the selected right operand to the boolean contract used by
-        // the shared AST semantics.
-        try self.bytecode.addInstruction(.UNARY_OP, 2);
-        try self.bytecode.addInstruction(.UNARY_OP, 2);
-        const end_jump = self.bytecode.getCurrentIndex();
-        try self.bytecode.addInstruction(.JUMP, 0);
 
-        const short_circuit_target = self.bytecode.getCurrentIndex();
-        try self.bytecode.addInstruction(.LOAD_BOOL, if (bin.op == .AND) 0 else 1);
         const end_target = self.bytecode.getCurrentIndex();
-        self.bytecode.instructions.items[@intCast(short_circuit_jump)].operand = short_circuit_target;
-        self.bytecode.instructions.items[@intCast(end_jump)].operand = end_target;
+        self.bytecode.instructions.items[@intCast(short_circuit_jump)].operand = end_target;
     }
 
     fn generateAccessExpression(self: *Self, expr: nodes.Expression) std.mem.Allocator.Error!void {
@@ -625,6 +629,8 @@ pub const BytecodeGenerator = struct {
 
     fn generateDefaultFilter(self: *Self, filter: *nodes.FilterExpr) std.mem.Allocator.Error!bool {
         if (!std.mem.eql(u8, filter.name, "default") and !std.mem.eql(u8, filter.name, "d")) return false;
+        // `boolean` changes what counts as missing; only the one-argument form is fast.
+        if (filter.args.items.len > 1 or filter.kwargs.count() > 0) return false;
         if (filter.args.items.len == 0) {
             const string_index = try self.bytecode.addString("");
             try self.bytecode.addInstruction(.FILTER_DEFAULT, (1 << 16) | (string_index & 0xFFFF));
@@ -757,6 +763,10 @@ pub const BytecodeGenerator = struct {
             return self.bytecode.addInstruction(.CALL_FUNC, @intCast(call.args.items.len));
         }
 
+        // Python methods (`s.strip()`, `d.get(k)`, `l.append(x)`, methods.zig)
+        // live on the AST path, where a call can reach the stored list and
+        // keyword arguments; render such a template there.
+        self.unsupported = true;
         try self.generateExpression(attribute.node);
         try self.generateArguments(call.args.items);
         const name_index = try self.bytecode.addName(attribute.attr);

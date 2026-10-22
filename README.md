@@ -39,7 +39,10 @@ zig build bench-check -Doptimize=ReleaseFast
 ## Features
 
 - Core statements: `for`, `if`/`elif`/`else`, `set`, `with`, `filter`, `include`, `import`, `from import`, `extends`, `block`, `macro`, and `call`
-- Expressions: literals, arithmetic, comparisons, boolean logic, tests, filters, attribute/item access, slices, calls, and inline conditionals
+- Expressions: literals (lists, dicts, tuples), arithmetic, comparisons, boolean logic, tests, filters, attribute/item access, slices, calls, and inline conditionals
+- Python's string, dict and list methods as chat templates call them: `strip`, `split`, `format`, `get`, `items`, `append`, `pop` and the rest of `src/methods.zig`
+- `trim_blocks` and `lstrip_blocks`, and a local-time `strftime_now` resolved from `TZ` and the system zone database
+- Opt-in input provenance (`src/provenance.zig`): which bytes of a render came from bound data, by llama.cpp's marking rules, so a chat prompt can be tokenized with control tokens honoured only in the template's own text
 - Template behavior: inheritance, `super()`, includes, imported macro namespaces, autoescaping, configurable undefined behavior, and loaders
 - More than 60 registered filters and aliases, plus more than 40 registered tests and aliases
 - Hugging Face chat-template fixtures and regression coverage for production template patterns
@@ -244,7 +247,8 @@ See [test/README.md](test/README.md) for the complete test-step list, benchmark 
 ## Compatibility notes
 
 - `compile` selects bytecode when the template uses supported statements and falls back to AST execution for unsupported bytecode features.
-- Imports, includes, inheritance, filter blocks, and some complex assignments currently use the AST path.
+- Imports, includes, inheritance, filter blocks, dict literals, method calls, and some complex assignments currently use the AST path.
+- Chat templates render as llama.cpp's own engine renders them: all 68 templates in its `models/templates/`, over a fixed set of conversations, agree in text, errors and input marking (llamazig's `make jinja-diff`). Where llama.cpp departs from Jinja2 the engine follows Jinja2 unless a shipped template depends on the difference: `default` treats none as missing, as llama.cpp does, while `split()` with no separator splits on whitespace runs, as Python does.
 - Sandboxing and async APIs exist, but applications should validate their own security and concurrency requirements.
 - The production chat-template suite is representative, not an exhaustive proof of compatibility with every tokenizer template.
 

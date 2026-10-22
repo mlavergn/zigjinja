@@ -132,7 +132,7 @@ test "filter length" {
     try testing.expect(result.integer == 5);
 }
 
-test "filter default with empty value" {
+test "filter default keeps an empty string unless boolean is set" {
     var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
@@ -143,12 +143,18 @@ test "filter default with empty value" {
     var default_val = value.Value{ .string = try allocator.dupe(u8, "default") };
     defer default_val.deinit(allocator);
 
+    // Jinja2: '' is defined, so `''|default('default')` is ''.
     var args = [_]value.Value{default_val};
     var result = try callFilter(filters.BuiltinFilters.default, allocator, input, &args);
     defer result.deinit(allocator);
-
     try testing.expect(result == .string);
-    try testing.expectEqualStrings("default", result.string);
+    try testing.expectEqualStrings("", result.string);
+
+    // `default('default', true)` replaces any falsy value.
+    var boolean_args = [_]value.Value{ default_val, .{ .boolean = true } };
+    var replaced = try callFilter(filters.BuiltinFilters.default, allocator, input, &boolean_args);
+    defer replaced.deinit(allocator);
+    try testing.expectEqualStrings("default", replaced.string);
 }
 
 test "filter default with non-empty value" {
@@ -565,9 +571,9 @@ test "filter dictsort handles empty input and value mode" {
     var result = try callFilter(filters.BuiltinFilters.dictsort, allocator, .{ .dict = input }, &args);
     defer result.deinit(allocator);
 
-    try testing.expectEqualStrings("second", result.list.items.items[0].dict.get("key").?.string);
-    try testing.expectEqual(@as(i64, 10), result.list.items.items[0].dict.get("value").?.integer);
-    try testing.expectEqualStrings("first", result.list.items.items[1].dict.get("key").?.string);
+    try testing.expectEqualStrings("second", result.list.items.items[0].list.items.items[0].string);
+    try testing.expectEqual(@as(i64, 10), result.list.items.items[0].list.items.items[1].integer);
+    try testing.expectEqualStrings("first", result.list.items.items[1].list.items.items[0].string);
 }
 
 test "filter dictsort defaults to case-insensitive stable key ordering" {
@@ -581,9 +587,9 @@ test "filter dictsort defaults to case-insensitive stable key ordering" {
 
     var result = try callFilter(filters.BuiltinFilters.dictsort, allocator, .{ .dict = input }, &.{});
     defer result.deinit(allocator);
-    try testing.expect(std.ascii.eqlIgnoreCase(result.list.items.items[0].dict.get("key").?.string, "a"));
-    try testing.expect(std.ascii.eqlIgnoreCase(result.list.items.items[1].dict.get("key").?.string, "a"));
-    try testing.expectEqualStrings("b", result.list.items.items[2].dict.get("key").?.string);
+    try testing.expect(std.ascii.eqlIgnoreCase(result.list.items.items[0].list.items.items[0].string, "a"));
+    try testing.expect(std.ascii.eqlIgnoreCase(result.list.items.items[1].list.items.items[0].string, "a"));
+    try testing.expectEqualStrings("b", result.list.items.items[2].list.items.items[0].string);
 }
 
 test "selectattr and rejectattr are complementary and own their results" {
@@ -1070,8 +1076,7 @@ test "filter alias d for default" {
     try testing.expect(env.getFilter("d") != null);
 
     // Verify 'd' works like 'default'
-    var empty_input = value.Value{ .string = try allocator.dupe(u8, "") };
-    defer empty_input.deinit(allocator);
+    const empty_input = value.Value{ .undefined = .{ .name = "missing", .behavior = .lenient } };
 
     var default_val = value.Value{ .string = try allocator.dupe(u8, "fallback") };
     defer default_val.deinit(allocator);

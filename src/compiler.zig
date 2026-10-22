@@ -1,4 +1,6 @@
 const std = @import("std");
+const provenance = @import("provenance.zig");
+const methods = @import("methods.zig");
 const environment = @import("environment.zig");
 const nodes = @import("nodes.zig");
 const context = @import("context.zig");
@@ -422,8 +424,12 @@ pub const Compiler = struct {
             // NOTE: Don't defer deinit - ownership of bytecode transfers to CompiledTemplate
             // The bytecode will be freed when CompiledTemplate.deinit() is called
 
-            const generated = try generator.generate(template);
-            bytecode = generated;
+            var generated = try generator.generate(template);
+            if (generator.unsupported) {
+                generated.deinit();
+            } else {
+                bytecode = generated;
+            }
         }
 
         return CompiledTemplate{
@@ -643,6 +649,9 @@ pub const Compiler = struct {
                 const expr_str = try escaped_value.toString(self.allocator);
                 defer self.allocator.free(expr_str);
                 try output.appendSlice(self.allocator, expr_str);
+            } else if (value_to_output == .string and provenance.active != null) {
+                // Input runs go out between sentinels; see provenance.zig.
+                try provenance.active.?.encode(&output, self.allocator, value_to_output.string);
             } else {
                 const expr_str = try value_to_output.toString(self.allocator);
                 defer self.allocator.free(expr_str);
@@ -651,6 +660,19 @@ pub const Compiler = struct {
         }
 
         return try output.toOwnedSlice(self.allocator);
+    }
+
+    /// Rendered text -- a macro's result, a `set` block's body -- as a string
+    /// value. With provenance active the text's sentinels become the value's
+    /// parts; see provenance.zig.
+    ///
+    /// Parameters:
+    /// - `text`: rendered output, owned by `self.allocator`; consumed.
+    fn renderedToValue(self: *Self, text: []const u8) !value_mod.Value {
+        const record = provenance.active orelse return .{ .string = text };
+        const decoded = record.decode(text) catch return exceptions.TemplateError.RuntimeError;
+        if (decoded.ptr != text.ptr) self.allocator.free(text);
+        return .{ .string = decoded };
     }
 
     /// Visit Expression node
@@ -663,6 +685,7 @@ pub const Compiler = struct {
             .boolean_literal => |lit| try self.visitBooleanLiteral(lit, frame, ctx),
             .null_literal => |lit| try self.visitNullLiteral(lit, frame, ctx),
             .list_literal => |lit| try self.visitListLiteral(lit, frame, ctx),
+            .dict_literal => |lit| try self.visitDictLiteral(lit, frame, ctx),
             .name => |name| try self.visitName(name, frame, ctx),
             .bin_expr => |bin| try self.visitBinExpr(bin, frame, ctx),
             .unary_expr => |unary| try self.visitUnaryExpr(unary, frame, ctx),
@@ -699,6 +722,20 @@ pub const Compiler = struct {
         }
     }
 
+    /// Whether `name` is the `default` filter or its `d` alias.
+    fn isDefaultFilter(name: []const u8) bool {
+        return std.mem.eql(u8, name, "default") or std.mem.eql(u8, name, "d");
+    }
+
+    /// A name's value, or an undefined value when nothing binds it -- what
+    /// `visitName` returns except under lenient undefined, where it returns "".
+    fn resolveNameKeepUndefined(self: *Self, node: *nodes.Name, frame: *Frame, ctx: *context.Context) !value_mod.Value {
+        if (frame.resolve(node.name)) |val| return try val.deepCopy(self.allocator);
+        const val = ctx.resolve(node.name);
+        if (val == .undefined) return .{ .undefined = .{ .name = node.name, .behavior = val.undefined.behavior } };
+        return try val.deepCopy(self.allocator);
+    }
+
     /// Visit Filter node - apply filter to expression
     /// Optimized hot path for filter execution
     /// Includes debug tracing and timeout checking when enabled via renderWithOptions
@@ -712,8 +749,12 @@ pub const Compiler = struct {
             std.debug.print("[FILTER] {s} args={d} kwargs={d} ENTER\n", .{ node.name, node.args.items.len, node.kwargs.count() });
         }
 
-        // Evaluate base expression
-        var base_val = try self.visitExpression(&node.node, frame, ctx);
+        // Evaluate base expression. `default` must see an undefined name as
+        // undefined, which `visitName` turns into "" under lenient undefined.
+        var base_val = if (isDefaultFilter(node.name) and node.node == .name)
+            try self.resolveNameKeepUndefined(node.node.name, frame, ctx)
+        else
+            try self.visitExpression(&node.node, frame, ctx);
         defer base_val.deinit(self.allocator);
 
         // Optimize: use stack-allocated array for small argument counts
@@ -766,6 +807,12 @@ pub const Compiler = struct {
             var kwarg_expr = entry.value_ptr.*;
             const kwarg_val = try self.visitExpression(&kwarg_expr, frame, ctx);
             try kwargs.put(entry.key_ptr.*, kwarg_val);
+        }
+
+        // A marked string's string filters are llama.cpp's builtins, which
+        // carry the mark: `content|trim` is `content.strip()`. See methods.zig.
+        if (base_val == .string and provenance.Provenance.activePartsOf(base_val.string) != null and methods.string_builtins.has(node.name)) {
+            if (try methods.Methods.callString(self.allocator, base_val.string, node.name, .{ .pos = args, .kw = &kwargs })) |result| return result;
         }
 
         // Get filter from environment
@@ -883,6 +930,8 @@ pub const Compiler = struct {
             .dict => |dict| self.attributeFromDict(dict, name),
             .undefined => |undefined_value| self.attributeFromUndefined(undefined_value, name),
             .custom => |custom| self.attributeFromCustom(custom, name),
+            // A missing attribute is undefined, as in Jinja2 -- `content[0].type`
+            // on a string content is how templates ask "is this a block list".
             .list,
             .string,
             .integer,
@@ -890,6 +939,7 @@ pub const Compiler = struct {
             .boolean,
             .null,
             .markup,
+            => self.attributeFromUndefined(.{ .name = name, .behavior = self.environment.undefined_behavior }, name),
             .async_result,
             .callable,
             => exceptions.TemplateError.AttributeError,
@@ -1067,16 +1117,31 @@ pub const Compiler = struct {
     /// Visit BinExpr node - evaluate binary expression
     pub fn visitBinExpr(self: *Self, node: *nodes.BinExpr, frame: *Frame, ctx: *context.Context) (exceptions.TemplateError || std.mem.Allocator.Error || value_mod.CallError || error{ Overflow, InvalidCharacter })!value_mod.Value {
         var left_val = try self.visitExpression(&node.left, frame, ctx);
-        defer left_val.deinit(self.allocator);
 
-        // Jinja boolean operators return booleans in this implementation, but
-        // must still short-circuit so guarded StrictUndefined names and helper
-        // calls are never evaluated eagerly.
-        if (node.op == .AND and !(try left_val.isTruthy())) return .{ .boolean = false };
-        if (node.op == .OR and try left_val.isTruthy()) return .{ .boolean = true };
+        // `and` and `or` return an operand, as in Jinja2 and Python:
+        // `message.get('name') or message['role']` is a string. They
+        // short-circuit, so a guarded StrictUndefined name or helper call is
+        // never evaluated eagerly.
+        if (node.op == .AND or node.op == .OR) {
+            const left_truthy = left_val.isTruthy() catch |err| {
+                left_val.deinit(self.allocator);
+                return err;
+            };
+            if (left_truthy == (node.op == .OR)) return left_val;
+            left_val.deinit(self.allocator);
+            return try self.visitExpression(&node.right, frame, ctx);
+        }
+        defer left_val.deinit(self.allocator);
 
         var right_val = try self.visitExpression(&node.right, frame, ctx);
         defer right_val.deinit(self.allocator);
+
+        // String `+` keeps each side's parts; see provenance.zig.
+        if (node.op == .ADD and left_val == .string and right_val == .string) {
+            if (provenance.active) |record| {
+                if (try record.concat(&.{ left_val.string, right_val.string })) |joined| return .{ .string = joined };
+            }
+        }
         // Check for 'not in' - if left is a unary NOT with IN, handle specially
         // Actually, we handle 'not in' by checking if the left expression is a unary NOT
         // For now, we'll handle IN and check for negation in a different way
@@ -1253,6 +1318,26 @@ pub const Compiler = struct {
     /// Visit NullLiteral node
     pub fn visitNullLiteral(_: *Self, _: *nodes.NullLiteral, _: *Frame, _: *context.Context) !value_mod.Value {
         return value_mod.Value{ .null = {} };
+    }
+
+    /// Visit DictLiteral node
+    /// Builds a dict in source order; a repeated key keeps its first
+    /// position and its last value, as a Python dict does.
+    pub fn visitDictLiteral(self: *Self, node: *nodes.DictLiteral, frame: *Frame, ctx: *context.Context) !value_mod.Value {
+        const dict_ptr = try self.allocator.create(value_mod.Dict);
+        dict_ptr.* = value_mod.Dict.init(self.allocator);
+        errdefer dict_ptr.deinit(self.allocator);
+
+        for (node.keys.items, node.values.items) |*key_expr, *val_expr| {
+            var key_val = try self.visitExpression(key_expr, frame, ctx);
+            defer key_val.deinit(self.allocator);
+            const key = try key_val.toString(self.allocator);
+            defer self.allocator.free(key);
+            var val = try self.visitExpression(val_expr, frame, ctx);
+            errdefer val.deinit(self.allocator);
+            try dict_ptr.set(key, val);
+        }
+        return value_mod.Value{ .dict = dict_ptr };
     }
 
     /// Visit ListLiteral node
@@ -1519,12 +1604,87 @@ pub const Compiler = struct {
                 const module: *runtime_types.TemplateModule = @ptrCast(@alignCast(module_handle));
                 if (module.getMacro(attribute.attr)) |macro_handle| {
                     const macro: *nodes.Macro = @ptrCast(@alignCast(macro_handle));
-                    return .{ .string = try self.callMacro(macro, node.args.items, node.kwargs, frame, ctx, null) };
+                    return try self.renderedToValue(try self.callMacro(macro, node.args.items, node.kwargs, frame, ctx, null));
                 }
             }
         }
 
+        if (try self.callMethod(node, attribute, frame, ctx)) |result| return result;
         return try self.callMethodAsFilter(node, attribute, frame, ctx);
+    }
+
+    /// Python-style methods: `s.strip()`, `d.get(k)`, `l.append(x)`; see
+    /// methods.zig. Null when the receiver has no such method there.
+    fn callMethod(self: *Self, node: *nodes.CallExpr, attribute: *nodes.Getattr, frame: *Frame, ctx: *context.Context) !?value_mod.Value {
+        var args = std.ArrayList(value_mod.Value).empty;
+        defer {
+            for (args.items) |*argument| argument.deinit(self.allocator);
+            args.deinit(self.allocator);
+        }
+        for (node.args.items) |*argument| {
+            try args.append(self.allocator, try self.visitExpression(argument, frame, ctx));
+        }
+        var kwargs = std.StringHashMap(value_mod.Value).init(self.allocator);
+        defer {
+            var iterator = kwargs.iterator();
+            while (iterator.next()) |entry| entry.value_ptr.*.deinit(self.allocator);
+            kwargs.deinit();
+        }
+        var kw_iterator = node.kwargs.iterator();
+        while (kw_iterator.next()) |entry| {
+            var expression = entry.value_ptr.*;
+            try kwargs.put(entry.key_ptr.*, try self.visitExpression(&expression, frame, ctx));
+        }
+        const call_args: methods.Args = .{ .pos = args.items, .kw = &kwargs };
+
+        // A mutating method changes the stored list, which a read would only copy.
+        if (std.mem.eql(u8, attribute.attr, "append") or std.mem.eql(u8, attribute.attr, "pop")) {
+            if (try self.resolveStored(&attribute.node, frame, ctx)) |stored| {
+                if (stored == .list) return try methods.Methods.callList(self.allocator, stored.list, attribute.attr, call_args);
+            }
+        }
+
+        var object = try self.visitExpression(&attribute.node, frame, ctx);
+        defer object.deinit(self.allocator);
+        return switch (object) {
+            .string => |str| try methods.Methods.callString(self.allocator, str, attribute.attr, call_args),
+            .dict => |dict| try methods.Methods.callDict(self.allocator, dict, attribute.attr, call_args),
+            else => null,
+        };
+    }
+
+    /// The value an expression names where it is stored, not a copy: a
+    /// variable, or a dict entry or list item reached from one. Null for
+    /// anything else.
+    fn resolveStored(self: *Self, expr: *nodes.Expression, frame: *Frame, ctx: *context.Context) !?value_mod.Value {
+        switch (expr.*) {
+            .name => |name| {
+                if (frame.resolve(name.name)) |val| return val;
+                const val = ctx.resolve(name.name);
+                return if (val == .undefined) null else val;
+            },
+            .getattr => |getattr| {
+                const base = try self.resolveStored(&getattr.node, frame, ctx) orelse return null;
+                if (base != .dict) return null;
+                return base.dict.get(getattr.attr);
+            },
+            .getitem => |getitem| {
+                const base = try self.resolveStored(&getitem.node, frame, ctx) orelse return null;
+                var key = try self.visitExpression(&getitem.arg, frame, ctx);
+                defer key.deinit(self.allocator);
+                switch (base) {
+                    .dict => |dict| if (key == .string) return dict.get(key.string),
+                    .list => |list| if (key == .integer) {
+                        const len: i64 = @intCast(list.items.items.len);
+                        const index = if (key.integer < 0) key.integer + len else key.integer;
+                        if (index >= 0 and index < len) return list.items.items[@intCast(index)];
+                    },
+                    else => {},
+                }
+                return null;
+            },
+            else => return null,
+        }
     }
 
     /// Method calls on plain values behave like filter application:
@@ -1569,7 +1729,7 @@ pub const Compiler = struct {
     fn callNamedSpecial(self: *Self, name: []const u8, node: *nodes.CallExpr, frame: *Frame, ctx: *context.Context) !?value_mod.Value {
         if (std.mem.eql(u8, name, "super")) {
             const block = frame.current_block orelse return exceptions.TemplateError.RuntimeError;
-            return .{ .string = try self.renderBlock(block.name, block, frame, ctx) };
+            return try self.renderedToValue(try self.renderBlock(block.name, block, frame, ctx));
         }
         if (std.mem.eql(u8, name, "caller")) {
             const caller = frame.resolve("caller") orelse return exceptions.TemplateError.RuntimeError;
@@ -1577,7 +1737,7 @@ pub const Compiler = struct {
         }
         const macro_handle = ctx.getMacro(name) orelse return null;
         const macro: *nodes.Macro = @ptrCast(@alignCast(macro_handle));
-        return .{ .string = try self.callMacro(macro, node.args.items, node.kwargs, frame, ctx, null) };
+        return try self.renderedToValue(try self.callMacro(macro, node.args.items, node.kwargs, frame, ctx, null));
     }
 
     fn callFilterAsFunction(self: *Self, filter: *filters_mod.Filter, node: *nodes.CallExpr, frame: *Frame, ctx: *context.Context) !value_mod.Value {
@@ -1627,7 +1787,7 @@ pub const Compiler = struct {
             const kwargs = try self.allocator.create(value_mod.Dict);
             kwargs.* = value_mod.Dict.init(self.allocator);
             errdefer kwargs.deinit(self.allocator);
-            try kwargs.map.ensureTotalCapacity(@intCast(node.kwargs.count()));
+            try kwargs.map.ensureTotalCapacity(self.allocator, @intCast(node.kwargs.count()));
 
             var iterator = node.kwargs.iterator();
             while (iterator.next()) |entry| {
@@ -1815,16 +1975,38 @@ pub const Compiler = struct {
         var result = std.ArrayList(u8).empty;
         defer result.deinit(self.allocator);
 
-        // Evaluate and concatenate all expressions
-        for (node.nodes.items) |*expr| {
-            const val = try self.visitExpression(expr, frame, ctx);
-            defer val.deinit(self.allocator);
-
-            const str = try val.toString(self.allocator);
-            defer self.allocator.free(str);
-            try result.appendSlice(self.allocator, str);
+        // Each piece's own parts are kept when provenance is active (see
+        // provenance.zig); a non-string piece is template text, as upstream's
+        // `as_string` makes it.
+        var values = std.ArrayList(value_mod.Value).empty;
+        defer {
+            for (values.items) |val| val.deinit(self.allocator);
+            values.deinit(self.allocator);
+        }
+        var pieces = std.ArrayList([]const u8).empty;
+        defer pieces.deinit(self.allocator);
+        var owned = std.ArrayList([]const u8).empty;
+        defer {
+            for (owned.items) |str| self.allocator.free(str);
+            owned.deinit(self.allocator);
         }
 
+        for (node.nodes.items) |*expr| {
+            const val = try self.visitExpression(expr, frame, ctx);
+            try values.append(self.allocator, val);
+            if (val == .string) {
+                try pieces.append(self.allocator, val.string);
+            } else {
+                const str = try val.toString(self.allocator);
+                try owned.append(self.allocator, str);
+                try pieces.append(self.allocator, str);
+            }
+        }
+
+        if (provenance.active) |record| {
+            if (try record.concat(pieces.items)) |joined| return value_mod.Value{ .string = joined };
+        }
+        for (pieces.items) |piece| try result.appendSlice(self.allocator, piece);
         const result_str = try result.toOwnedSlice(self.allocator);
         return value_mod.Value{ .string = result_str };
     }
@@ -1931,8 +2113,11 @@ pub const Compiler = struct {
         const caller_str = try caller_body.toOwnedSlice(self.allocator);
         defer self.allocator.free(caller_str);
 
-        // Create caller value
-        const caller_value = value_mod.Value{ .string = caller_str };
+        // Create caller value; with provenance active its sentinels become its parts.
+        const caller_value = value_mod.Value{ .string = if (provenance.active) |record|
+            record.decode(caller_str) catch return exceptions.TemplateError.RuntimeError
+        else
+            caller_str };
 
         // Extract args from call_expr if it's a CallExpr
         var args = std.ArrayList(nodes.Expression).empty;
@@ -2011,7 +2196,7 @@ pub const Compiler = struct {
         const extras = try self.allocator.create(value_mod.Dict);
         extras.* = value_mod.Dict.init(self.allocator);
         errdefer extras.deinit(self.allocator);
-        try extras.map.ensureTotalCapacity(@intCast(kwargs.count()));
+        try extras.map.ensureTotalCapacity(self.allocator, @intCast(kwargs.count()));
         var iterator = kwargs.iterator();
         while (iterator.next()) |entry| {
             if (used_kwargs.contains(entry.key_ptr.*)) continue;
@@ -2064,7 +2249,7 @@ pub const Compiler = struct {
             }
 
             const body_str = try body_output.toOwnedSlice(self.allocator);
-            value = value_mod.Value{ .string = body_str };
+            value = try self.renderedToValue(body_str);
         } else {
             // Regular set - evaluate expression
             value = try self.visitExpression(&node.value, frame, ctx);
@@ -2178,8 +2363,12 @@ pub const Compiler = struct {
             return exceptions.TemplateError.RuntimeError;
         };
 
-        // Apply filter to body
-        const body_value = value_mod.Value{ .string = body_str };
+        // Apply filter to body. With provenance active the body's sentinels
+        // become its parts first; see provenance.zig.
+        const body_value = value_mod.Value{ .string = if (provenance.active) |record|
+            record.decode(body_str) catch return exceptions.TemplateError.RuntimeError
+        else
+            body_str };
         var filter_args = std.ArrayList(value_mod.Value).empty;
         defer {
             for (filter_args.items) |*arg| {
@@ -2216,7 +2405,12 @@ pub const Compiler = struct {
             }
         }
 
-        const filtered_value = try filter.func(
+        // A marked body's string filters are llama.cpp's builtins; see visitFilter.
+        const routed = if (provenance.Provenance.activePartsOf(body_value.string) != null and methods.string_builtins.has(filter_name))
+            try methods.Methods.callString(self.allocator, body_value.string, filter_name, .{ .pos = filter_args.items, .kw = &filter_kwargs })
+        else
+            null;
+        const filtered_value = routed orelse try filter.func(
             self.allocator,
             body_value,
             filter_args.items,
@@ -2225,6 +2419,13 @@ pub const Compiler = struct {
             self.environment,
         );
         defer filtered_value.deinit(self.allocator);
+
+        if (filtered_value == .string and provenance.active != null) {
+            var out = std.ArrayList(u8).empty;
+            defer out.deinit(self.allocator);
+            try provenance.active.?.encode(&out, self.allocator, filtered_value.string);
+            return try out.toOwnedSlice(self.allocator);
+        }
 
         const filtered_str = try filtered_value.toString(self.allocator);
         defer self.allocator.free(filtered_str);

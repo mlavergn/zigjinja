@@ -4,6 +4,42 @@ All notable changes to Zig Jinja are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Chat templates render as llama.cpp's own engine (`common/jinja`) renders
+them: all 68 of its model templates, over seven conversations, agree in text,
+in which side raises, and in which bytes are marked as input. Measured by
+llamazig's `make jinja-diff`, which started at 26 of 68.
+
+### Added
+
+- **Dict and tuple literals**: `{'a': 1}`, `{}`, `(a, b)`, `(a,)`, with a `}}` inside `{{ }}` closing a dict rather than the tag.
+- **Input provenance**, opt-in (`src/provenance.zig`): with a `Provenance` record active, every bound string can be marked as input and the marks follow llama.cpp's rules through concatenation, case changes, `strip`, `split`, `replace`, `format`, macros and `set` blocks. Rendered output carries the input runs between sentinel bytes; `Provenance.decode` turns them back into parts. A *token* kind lets a caller tell its own BOS/EOS spellings apart from message text that happens to spell them.
+- **Python methods** (`src/methods.zig`): `upper`, `lower`, `title`, `capitalize`, `strip`/`lstrip`/`rstrip` with `chars`, `startswith`/`endswith` with bounds, `split`/`rsplit` with `maxsplit`, `replace`, `format`, `indent`; dict `get`, `keys`, `values`, `items`; list `append` and `pop`, which change the stored list.
+- **`trim_blocks` and `lstrip_blocks`** are implemented; they were configuration fields the lexer never read.
+- **`strftime_now` formats local time** (`src/localtime.zig`): `TZ` (a TZif path, a zone name or a POSIX rule) when the environment is reachable through libc, else `/etc/localtime`, with the TZif footer's POSIX rule evaluated past the last listed transition; `GetTimeZoneInformation` on Windows. It formatted UTC.
+- `Environment.last_syntax_error_line`, the line a failed parse stopped at.
+
+### Fixed
+
+- **An empty `{% else %}` or `{% elif %}` branch swallowed the rest of the template**: the parser read the following `{% endif %}` as the branch's first statement and kept going to EOF, silently.
+- **A statement inside a `{% set %}`, `{% filter %}`, `{% with %}` or `{% autoescape %}` block was emitted as text**: looking for the end tag consumed the inner tag's `{%`.
+- **The optimizer folded `{% if false %}...{% elif ... %}` to its `else`**, skipping the `elif`s.
+- **`and` and `or` returned booleans**; they return an operand, as in Jinja2, so `message.get('name') or message['role']` is a string. Both execution backends.
+- **`default` replaced every falsy value**, `true` included; it replaces undefined and none, or any falsy value with `boolean=true`. Both backends.
+- **`selectattr`/`rejectattr` ignored their test**, so `selectattr('role', 'equalto', 'system')` selected every item with a role.
+- **`dictsort` returned `{key, value}` dicts** rather than pairs, so `for k, v in d | dictsort` did not unpack.
+- Dicts iterate in insertion order (`StringArrayHashMapUnmanaged`), as Python's do.
+- An attribute of a string, number or list is undefined rather than an `AttributeError`, as in Jinja2: `content[0].type` on string content.
+- Statement keywords (`call`, `block`, `set`, ...) are names outside the statement position: `{% for call in calls %}`.
+- `x if cond` without `else` is undefined when false; `True`/`False` are literals; `-#}` trims after a comment.
+- `select`, `reject`, `selectattr`, `rejectattr` and `map` give `[]` for none and undefined, as llama.cpp's do.
+
+### Compatibility
+
+- Method calls and dict literals run on the AST path; a template using them no longer compiles to bytecode.
+- `''|default('x')` is now `''`, as in Jinja2; use `default('x', true)` for the old behaviour. Two tests were updated accordingly.
+
 ## [2.0.2] - 2026-09-30
 
 One addition. No behaviour changes to parsing, compilation or rendering.

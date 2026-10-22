@@ -695,21 +695,14 @@ pub const BytecodeVM = struct {
         //   bits 0-15: value (string index, int value, or bool 0/1)
         const val = self.stack.pop() orelse Value{ .null = {} };
 
-        // Fast inline truthiness check - avoid function call overhead
-        const is_truthy = switch (val) {
-            .null => false,
-            .undefined => false,
-            .boolean => |b| b,
-            .integer => |i| i != 0,
-            .float => |f| f != 0.0,
-            .string => |s| s.len > 0,
-            .list => |l| l.items.items.len > 0,
-            .dict => |d| d.map.count() > 0,
+        // Only undefined and none are missing, as `filters.default` has it.
+        const is_present = switch (val) {
+            .null, .undefined => false,
             else => true,
         };
 
-        if (is_truthy) {
-            // Value is truthy - return it as-is (already on stack conceptually)
+        if (is_present) {
+            // Value is present - return it as-is (already on stack conceptually)
             try self.stack.append(self.allocator, val);
         } else {
             // Value is falsy - use pre-compiled default

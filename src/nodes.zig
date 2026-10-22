@@ -1591,6 +1591,35 @@ pub const ListLiteral = struct {
     }
 };
 
+/// A dict literal, `{key: value, ...}`. Keys and values pair up by index,
+/// in source order, which is also the order the dict iterates in.
+pub const DictLiteral = struct {
+    base: Node,
+    keys: std.ArrayList(Expression),
+    values: std.ArrayList(Expression),
+
+    const Self = @This();
+
+    pub fn init(lineno: usize, filename: ?[]const u8) Self {
+        return Self{
+            .base = Node{
+                .lineno = lineno,
+                .filename = filename,
+                .environment = null,
+            },
+            .keys = std.ArrayList(Expression).empty,
+            .values = std.ArrayList(Expression).empty,
+        };
+    }
+
+    pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
+        for (self.keys.items) |*key| key.deinit(allocator);
+        for (self.values.items) |*val| val.deinit(allocator);
+        self.keys.deinit(allocator);
+        self.values.deinit(allocator);
+    }
+};
+
 /// Binary expression
 pub const BinExpr = struct {
     base: Node,
@@ -2080,6 +2109,7 @@ pub const Expression = union(enum) {
     boolean_literal: *BooleanLiteral,
     null_literal: *NullLiteral,
     list_literal: *ListLiteral,
+    dict_literal: *DictLiteral,
     name: *Name,
     bin_expr: *BinExpr,
     unary_expr: *UnaryExpr,
@@ -2122,6 +2152,10 @@ pub const Expression = union(enum) {
                 allocator.destroy(lit);
             },
             .list_literal => |lit| {
+                lit.deinit(allocator);
+                allocator.destroy(lit);
+            },
+            .dict_literal => |lit| {
                 lit.deinit(allocator);
                 allocator.destroy(lit);
             },
@@ -2210,6 +2244,7 @@ pub const Expression = union(enum) {
             .boolean_literal => |lit| try lit.eval(allocator),
             .null_literal => |lit| try lit.eval(allocator),
             .list_literal => |lit| try self.evalListLiteral(lit, ctx, allocator),
+            .dict_literal => |lit| try self.evalDictLiteral(lit, ctx, allocator),
             .name => |n| try self.evalName(n, ctx, allocator),
             .bin_expr => |bin| try self.evalBinExpr(bin, ctx, allocator),
             .unary_expr => |unary| try self.evalUnaryExpr(unary, ctx, allocator),
@@ -2406,6 +2441,24 @@ pub const Expression = union(enum) {
         }
 
         return value_mod.Value{ .list = list };
+    }
+
+    fn evalDictLiteral(self: *const Expression, node: *DictLiteral, ctx: anytype, allocator: std.mem.Allocator) !value_mod.Value {
+        _ = self;
+        const dict = try allocator.create(value_mod.Dict);
+        dict.* = value_mod.Dict.init(allocator);
+        errdefer dict.deinit(allocator);
+
+        for (node.keys.items, node.values.items) |*key_expr, *val_expr| {
+            var key_val = try key_expr.eval(ctx, allocator);
+            defer key_val.deinit(allocator);
+            const key = try key_val.toString(allocator);
+            defer allocator.free(key);
+            var val = try val_expr.eval(ctx, allocator);
+            errdefer val.deinit(allocator);
+            try dict.set(key, val);
+        }
+        return value_mod.Value{ .dict = dict };
     }
 
     /// Evaluate test expression

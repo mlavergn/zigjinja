@@ -11,7 +11,7 @@ This is `zigjinja` — a Jinja2-compatible template engine in pure Zig, modeled 
 
 ## Toolchain
 
-Zig **0.17.0**, declared as `minimum_zig_version` in `build.zig.zon` and what is installed. The port from 0.16.0 is complete: every build step passes, **733 tests across 98 steps** are green, and `bench-check` still gates.
+Zig **0.17.0**, declared as `minimum_zig_version` in `build.zig.zon` and what is installed. The port from 0.16.0 is complete: every build step passes, **763 tests across 98 steps** are green, and `bench-check` still gates.
 
 Two decisions from that migration constrain how you write new code here:
 
@@ -160,3 +160,7 @@ Real Hugging Face templates are the toughest compatibility target and drive most
 The house pattern for a chat-template test: `@embedFile` the template, parse a JSON scenario into vars with `json_value.toValue`, set `undefined_behavior = .strict`, render through `Runtime.renderString`, and assert with `expectContainsAll` / `expectContainsNone` rather than on the full string. Strict undefined is the interesting part — it is what catches a variable the engine resolved by accident.
 
 `zig-out/bin/zigjinja-render-chat-template` (`src/chat_template_cli.zig`) is the manual equivalent: JSON on stdin with a `template` key plus one key per variable, rendered output on stdout.
+
+**llama.cpp's engine is the second reference, and llamazig's `make jinja-diff` is its gate.** It renders every template in llama.cpp's `models/templates/` (68) over seven conversations through this engine and through llama.cpp's `common/jinja`, compiled unmodified, and requires the text, which side raises, and the input marks to agree. Where llama.cpp departs from Jinja2, follow Jinja2 unless a shipped template depends on the difference, and say which in `CHANGELOG.md`.
+
+**Input provenance rides on addresses, so copying a string drops its mark.** `src/provenance.zig` keeps a marked string's bytes in its own arena and looks the parts up by slice address; `Value.deepCopy` shares such a slice and `Value.deinit` leaves it alone, which is what lets a mark survive every variable read. Any operation that builds a new string is unmarked unless it calls `Provenance.mark`, `concat` or `basedOn` -- which is llama.cpp's default too, so an operation it propagates through and this engine does not shows up in `jinja-diff` as a trust difference, not silently. The marks reach rendered text only on the AST path (`visitOutput`); the VM writes none. llamazig binds through `jinja.provenance.active`, `.sentinels`, `.Part` and `.Provenance`, so those four stay at file scope even though everything else lives on the struct (`Provenance.activeOwns`, `Provenance.activePartsOf`); moving them breaks its `cli/chat.zig`.

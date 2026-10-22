@@ -433,6 +433,11 @@ fn walkExpr(collector: *Collector, expr: nodes.Expression) std.mem.Allocator.Err
             for (node.elements.items) |element| try walkExpr(collector, element);
         },
 
+        .dict_literal => |node| {
+            for (node.keys.items) |key| try walkExpr(collector, key);
+            for (node.values.items) |val| try walkExpr(collector, val);
+        },
+
         .bin_expr => |node| {
             try walkExpr(collector, node.left);
             try walkExpr(collector, node.right);

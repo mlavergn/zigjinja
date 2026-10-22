@@ -83,6 +83,9 @@ pub const clearSpontaneousCache = environment_mod.clearSpontaneousCache;
 pub const context = @import("context.zig");
 /// Value module - value types for template variables
 pub const value = @import("value.zig");
+pub const provenance = @import("provenance.zig");
+pub const methods = @import("methods.zig");
+pub const localtime = @import("localtime.zig");
 /// Filters module - filter function definitions
 pub const filters = @import("filters.zig");
 /// Tests module - test function definitions

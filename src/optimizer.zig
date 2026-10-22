@@ -212,7 +212,14 @@ pub const Optimizer = struct {
                 .if_stmt => {
                     const if_stmt: *nodes.If = @ptrCast(@alignCast(stmt));
                     // Try to optimize the condition
-                    const cond_val = try self.optimizeExpression(&if_stmt.condition);
+                    const folded = try self.optimizeExpression(&if_stmt.condition);
+                    // A false condition falls through to its `elif`s, which this
+                    // folding does not evaluate; leave such an `if` whole.
+                    const cond_val = if (folded) |val| blk: {
+                        if (if_stmt.elif_conditions.items.len == 0 or (val.isTruthy() catch false)) break :blk folded;
+                        val.deinit(self.allocator);
+                        break :blk null;
+                    } else null;
 
                     if (cond_val) |val| {
                         defer val.deinit(self.allocator);
@@ -258,6 +265,7 @@ pub const Optimizer = struct {
                     } else {
                         // Condition is not constant - optimize branches recursively
                         try self.optimizeStatements(&if_stmt.body, depth + 1);
+                        for (if_stmt.elif_bodies.items) |*elif_body| try self.optimizeStatements(elif_body, depth + 1);
                         try self.optimizeStatements(&if_stmt.else_body, depth + 1);
                     }
                 },

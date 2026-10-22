@@ -16,7 +16,7 @@ pub fn createDict(allocator: std.mem.Allocator, capacity: usize) !*value_mod.Dic
     errdefer dict.deinit(allocator);
     if (capacity > 0) {
         const map_capacity = std.math.cast(u32, capacity) orelse std.math.maxInt(u32);
-        try dict.map.ensureTotalCapacity(map_capacity);
+        try dict.map.ensureTotalCapacity(allocator, map_capacity);
     }
     return dict;
 }

@@ -88,6 +88,7 @@ const value_format = @import("value_format.zig");
 const support = @import("filter_support.zig");
 const html_escape = @import("html_escape.zig");
 const time = @import("time.zig");
+const tests_mod = @import("tests.zig");
 
 /// Re-export Value type for convenience
 pub const Value = value_mod.Value;
@@ -96,11 +97,25 @@ pub const Value = value_mod.Value;
 pub const FilterError = exceptions.TemplateError || std.mem.Allocator.Error || error{ Overflow, InvalidCharacter };
 
 const createList = support.createList;
-const createDict = support.createDict;
 const attributeTruthy = support.attributeTruthy;
 const appendOwnedCopy = support.appendOwnedCopy;
 const appendOwnedString = support.appendOwnedString;
 const deinitGroups = support.deinitGroups;
+
+/// `selectattr(attr)` and `selectattr(attr, test, *args)`: whether `item`'s
+/// attribute is truthy, or passes the named built-in test with `args`. A
+/// missing attribute is undefined, as in Jinja2.
+fn attributeMatches(item: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) FilterError!bool {
+    if (args.len == 0 or args[0] != .string) return exceptions.TemplateError.TypeError;
+    if (args.len == 1) return attributeTruthy(item, args[0].string);
+    if (args[1] != .string) return exceptions.TemplateError.TypeError;
+    const test_fn = tests_mod.BuiltinTestMap.get(args[1].string) orelse return exceptions.TemplateError.RuntimeError;
+    const attr: Value = switch (item) {
+        .dict => |dict| dict.get(args[0].string) orelse .{ .undefined = .{ .name = args[0].string, .behavior = .lenient } },
+        else => .{ .undefined = .{ .name = args[0].string, .behavior = .lenient } },
+    };
+    return test_fn(attr, args[2..], ctx, env);
+}
 
 /// Filter function signature
 /// Takes value, args, kwargs, optional context, optional environment, and returns filtered value
@@ -342,12 +357,21 @@ pub const BuiltinFilters = struct {
 
     /// Return default value if value is empty/undefined
     pub fn default(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
         _ = ctx;
         _ = env;
 
-        // If value is empty/undefined/null, use default
-        if (val.length() == 0 or !(val.isTruthy() catch false)) {
+        // `default(value, default_value='', boolean=false)`: only an undefined
+        // value is replaced -- or, with `boolean`, any falsy one. None counts as
+        // missing, as in llama.cpp's engine (`default_value`, value.cpp); Jinja2
+        // keeps it. `false`, `0` and `''` are values and stay.
+        const check_bool = if (kwargs.get("boolean")) |flag|
+            flag.isTruthy() catch false
+        else if (args.len > 1)
+            args[1].isTruthy() catch false
+        else
+            false;
+        const missing = if (check_bool) !(val.isTruthy() catch false) else (val == .undefined or val == .null);
+        if (missing) {
             if (args.len > 0) {
                 // Return a deep copy to avoid ownership issues
                 return try args[0].deepCopy(allocator);
@@ -1349,6 +1373,7 @@ pub const BuiltinFilters = struct {
 
                 return Value{ .list = result_list };
             },
+            .null, .undefined => Value{ .list = try createList(allocator, 0) },
             else => {
                 const result_list = try createList(allocator, 1);
                 result_list.items.appendAssumeCapacity(try val.deepCopy(allocator));
@@ -1376,6 +1401,8 @@ pub const BuiltinFilters = struct {
 
                 return Value{ .list = result_list };
             },
+            // Nothing to filter: llama.cpp's none and undefined give an empty list.
+            .null, .undefined => Value{ .list = try createList(allocator, 0) },
             else => try val.deepCopy(allocator),
         };
     }
@@ -1383,22 +1410,20 @@ pub const BuiltinFilters = struct {
     /// Reject items by attribute
     pub fn rejectattr(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
-        _ = ctx;
-        _ = env;
-
-        const attr_name = if (args.len > 0) (try args[0].toString(allocator)) else "";
-        defer if (args.len > 0) allocator.free(attr_name);
 
         return switch (val) {
             .list => |l| {
                 const result_list = try createList(allocator, l.items.items.len);
+                errdefer (Value{ .list = result_list }).deinit(allocator);
 
                 for (l.items.items) |item| {
-                    if (!attributeTruthy(item, attr_name)) try appendOwnedCopy(allocator, result_list, item);
+                    if (!(try attributeMatches(item, args, ctx, env))) try appendOwnedCopy(allocator, result_list, item);
                 }
 
                 return Value{ .list = result_list };
             },
+            // Nothing to filter: llama.cpp's none and undefined give an empty list.
+            .null, .undefined => Value{ .list = try createList(allocator, 0) },
             else => try val.deepCopy(allocator),
         };
     }
@@ -1422,6 +1447,8 @@ pub const BuiltinFilters = struct {
 
                 return Value{ .list = result_list };
             },
+            // Nothing to filter: llama.cpp's none and undefined give an empty list.
+            .null, .undefined => Value{ .list = try createList(allocator, 0) },
             else => try val.deepCopy(allocator),
         };
     }
@@ -1429,22 +1456,20 @@ pub const BuiltinFilters = struct {
     /// Select items by attribute
     pub fn selectattr(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
-        _ = ctx;
-        _ = env;
-
-        const attr_name = if (args.len > 0) (try args[0].toString(allocator)) else "";
-        defer if (args.len > 0) allocator.free(attr_name);
 
         return switch (val) {
             .list => |l| {
                 const result_list = try createList(allocator, l.items.items.len);
+                errdefer (Value{ .list = result_list }).deinit(allocator);
 
                 for (l.items.items) |item| {
-                    if (attributeTruthy(item, attr_name)) try appendOwnedCopy(allocator, result_list, item);
+                    if (try attributeMatches(item, args, ctx, env)) try appendOwnedCopy(allocator, result_list, item);
                 }
 
                 return Value{ .list = result_list };
             },
+            // Nothing to filter: llama.cpp's none and undefined give an empty list.
+            .null, .undefined => Value{ .list = try createList(allocator, 0) },
             else => try val.deepCopy(allocator),
         };
     }
@@ -1828,13 +1853,13 @@ pub const BuiltinFilters = struct {
         try result.items.ensureTotalCapacity(allocator, entries.items.len);
 
         for (entries.items) |entry| {
-            // Dictsort's public result owns one key/value dictionary per source entry.
-            const pair = try createDict(allocator, 2);
+            // A `(key, value)` pair per entry, as Jinja2 returns, so `for k, v in d|dictsort` unpacks.
+            const pair = try createList(allocator, 2);
             errdefer pair.deinit(allocator);
             // Each returned pair must own its key and value independently of the source mapping.
-            try pair.set("key", .{ .string = try allocator.dupe(u8, entry.key) });
-            try pair.set("value", try entry.value.deepCopy(allocator));
-            result.items.appendAssumeCapacity(.{ .dict = pair });
+            pair.items.appendAssumeCapacity(.{ .string = try allocator.dupe(u8, entry.key) });
+            pair.items.appendAssumeCapacity(try entry.value.deepCopy(allocator));
+            result.items.appendAssumeCapacity(.{ .list = pair });
         }
         return .{ .list = result };
     }

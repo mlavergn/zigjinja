@@ -1,5 +1,6 @@
 const std = @import("std");
 const html_escape = @import("html_escape.zig");
+const provenance = @import("provenance.zig");
 
 /// Logging callback for undefined access
 /// Called when undefined value is accessed
@@ -499,7 +500,8 @@ pub const Value = union(enum) {
     /// Hot path - inlined for performance
     pub inline fn deinit(self: *const Self, allocator: std.mem.Allocator) void {
         switch (self.*) {
-            .string => |s| allocator.free(s),
+            // A marked string belongs to the provenance record; see provenance.zig.
+            .string => |s| if (!provenance.Provenance.activeOwns(s)) allocator.free(s),
             .markup => |m| {
                 var markup_mut = m;
                 markup_mut.deinit(allocator);
@@ -878,7 +880,8 @@ pub const Value = union(enum) {
     /// Returns a new value with independent memory
     pub fn deepCopy(self: Self, allocator: std.mem.Allocator) !Self {
         return switch (self) {
-            .string => |s| Self{ .string = try allocator.dupe(u8, s) },
+            // Shared, not copied, so the mark travels with it; see provenance.zig.
+            .string => |s| if (provenance.Provenance.activeOwns(s)) Self{ .string = s } else Self{ .string = try allocator.dupe(u8, s) },
             .markup => |m| {
                 const markup_copy = try allocator.create(Markup);
                 markup_copy.* = try Markup.init(allocator, m.content);
@@ -1064,8 +1067,11 @@ pub const List = struct {
 };
 
 /// Dict type for Jinja dictionaries/maps
+///
+/// Iterates in insertion order, as a Python dict does; templates that walk a
+/// dict (`items()`, `tojson`, a `for` over keys) print in that order.
 pub const Dict = struct {
-    map: std.StringHashMap(Value),
+    map: std.StringArrayHashMapUnmanaged(Value),
     allocator: std.mem.Allocator,
 
     const Self = @This();
@@ -1073,7 +1079,7 @@ pub const Dict = struct {
     /// Initialize a new dictionary
     pub fn init(allocator: std.mem.Allocator) Self {
         return Self{
-            .map = std.StringHashMap(Value).init(allocator),
+            .map = .empty,
             .allocator = allocator,
         };
     }
@@ -1085,23 +1091,22 @@ pub const Dict = struct {
             allocator.free(entry.key_ptr.*);
             entry.value_ptr.*.deinit(allocator);
         }
-        self.map.deinit();
+        self.map.deinit(self.allocator);
         allocator.destroy(self);
     }
 
     /// Set a key-value pair
+    ///
+    /// Replacing a key keeps its position, as a Python dict does.
     pub fn set(self: *Self, key: []const u8, value: Value) !void {
+        if (self.map.getPtr(key)) |existing| {
+            existing.deinit(self.allocator);
+            existing.* = value;
+            return;
+        }
         const key_copy = try self.allocator.dupe(u8, key);
         errdefer self.allocator.free(key_copy);
-
-        // Remove old value if exists
-        if (self.map.fetchRemove(key_copy)) |old| {
-            self.allocator.free(old.key);
-            var old_val = old.value;
-            old_val.deinit(self.allocator);
-        }
-
-        try self.map.put(key_copy, value);
+        try self.map.put(self.allocator, key_copy, value);
     }
 
     /// Get a value by key
