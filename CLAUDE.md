@@ -52,13 +52,13 @@ Both report which execution backend ran, read from `CompiledTemplate.bytecode`. 
 Formatting and linting, both of which gate:
 
 ```sh
-make format                     # zig fmt .
+make format                     # zig fmt build.zig, ZIG_DIRS (src cli web test), build.zig.zon
 make format-check               # report without writing
-make lint                       # zlintpre + zlint -c styleguide, fails on findings
+make lint                       # zlintpre + zlint -c ../styleguide -S --deny-warnings, fails on findings and warnings
 make validate                   # clean -> format -> lint -> build -> test -> bench -> demos
 ```
 
-`zlintpre`'s exit status reports whether it could read the files, not what it found, so `make lint` checks its summary line instead. The tree is clean under both; keep it that way rather than adding suppressions.
+`format`, `lint` and `validate` come from `../styleguide/Makefile.in`; a new source directory goes in `ZIG_DIRS` in the Makefile. `zlintpre`'s exit status reports whether it could read the files, not what it found, so `make lint` checks its summary line instead. The tree is clean under both; keep it that way rather than adding suppressions.
 
 There is no `-Dtest-filter`. **A single test file is the narrowest unit you can run**, via its own step or by pointing `zig test` at the file. Adding a new step is the way to narrow further.
 

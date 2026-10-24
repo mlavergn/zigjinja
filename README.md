@@ -236,9 +236,9 @@ zig build bench-aot -Doptimize=ReleaseFast
 Formatting and linting run through `make`, and both fail on findings:
 
 ```sh
-make format        # zig fmt .
+make format        # zig fmt build.zig, src, cli, web, test
 make format-check  # report what format would change, without writing
-make lint          # zlintpre + zlint against styleguide/zlint.json
+make lint          # zlintpre + zlint
 make validate      # clean -> format -> lint -> build -> test -> bench -> demos
 ```
 
