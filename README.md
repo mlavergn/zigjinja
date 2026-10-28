@@ -61,7 +61,7 @@ zig build bench-check -Doptimize=ReleaseFast
 Add the package:
 
 ```sh
-zig fetch --save git+https://github.com/inferise/zigjinja
+zig fetch --save git+https://github.com/mlavergn/zigjinja
 ```
 
 Then import its module in `build.zig`:
