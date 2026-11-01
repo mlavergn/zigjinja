@@ -19,16 +19,23 @@
 
 const std = @import("std");
 
+/// A fixed wall clock for `timestamp`, or null to read the real one. A
+/// harness comparing renders against another engine pins both sides' clocks
+/// so `strftime_now` cannot tick between them.
+pub var fixed_timestamp: ?i64 = null;
+
 /// Wall-clock seconds since the Unix epoch.
 ///
-/// Return: the value the pre-0.16 `std.time.timestamp()` returned.
+/// - Returns: the value the pre-0.16 `std.time.timestamp()` returned, or
+///   `fixed_timestamp` when one is set.
 pub fn timestamp() i64 {
+    if (fixed_timestamp) |t| return t;
     return @intCast(@divTrunc(std.Io.Clock.real.now(std.Io.Threaded.global_single_threaded.io()).nanoseconds, std.time.ns_per_s));
 }
 
 /// Wall-clock milliseconds since the Unix epoch.
 ///
-/// Return: the value the pre-0.16 `std.time.milliTimestamp()` returned.
+/// - Returns: the value the pre-0.16 `std.time.milliTimestamp()` returned.
 pub fn milliTimestamp() i64 {
     return @intCast(@divTrunc(std.Io.Clock.real.now(std.Io.Threaded.global_single_threaded.io()).nanoseconds, std.time.ns_per_ms));
 }
@@ -38,7 +45,7 @@ pub fn milliTimestamp() i64 {
 /// Subject to clock steps, so a difference of two readings can be negative.
 /// Prefer `Timer` when measuring elapsed time.
 ///
-/// Return: the value the pre-0.16 `std.time.nanoTimestamp()` returned.
+/// - Returns: the value the pre-0.16 `std.time.nanoTimestamp()` returned.
 pub fn nanoTimestamp() i128 {
     return @intCast(std.Io.Clock.real.now(std.Io.Threaded.global_single_threaded.io()).nanoseconds);
 }
@@ -56,14 +63,14 @@ pub const Timer = struct {
 
     /// Begin measuring.
     ///
-    /// Return: a timer whose `elapsedNs` counts from this moment.
+    /// - Returns: a timer whose `elapsedNs` counts from this moment.
     pub fn start() Timer {
         return .{ .start_time = monotonic() };
     }
 
     /// Nanoseconds elapsed since `start` or the last `reset`.
     ///
-    /// Return: the elapsed count, saturating at zero.
+    /// - Returns: the elapsed count, saturating at zero.
     pub inline fn elapsedNs(self: Timer) u64 {
         return @intCast(@max(0, monotonic() - self.start_time));
     }
@@ -73,7 +80,7 @@ pub const Timer = struct {
     /// Truncates rather than rounds, so anything under a millisecond reads as
     /// zero — most per-filter debug traces do.
     ///
-    /// Return: the elapsed count, saturating at zero.
+    /// - Returns: the elapsed count, saturating at zero.
     pub inline fn elapsedMs(self: Timer) u64 {
         return self.elapsedNs() / std.time.ns_per_ms;
     }
@@ -84,7 +91,7 @@ pub const Timer = struct {
     /// monotonic clock, so reading the wall clock here would subtract two
     /// different epochs and report the time since 1970.
     ///
-    /// Return: the elapsed count as a fraction of a microsecond.
+    /// - Returns: the elapsed count as a fraction of a microsecond.
     pub fn elapsedUs(self: Timer) f64 {
         return @as(f64, @floatFromInt(self.elapsedNs())) / 1000.0;
     }
@@ -107,7 +114,7 @@ pub const Timer = struct {
     /// Every reader must go through here. Mixing this with a wall-clock read
     /// subtracts two different epochs and yields the time since 1970.
     ///
-    /// Return: a value meaningful only as a difference against another reading.
+    /// - Returns: a value meaningful only as a difference against another reading.
     inline fn monotonic() i128 {
         return @intCast(std.Io.Clock.awake.now(std.Io.Threaded.global_single_threaded.io()).nanoseconds);
     }

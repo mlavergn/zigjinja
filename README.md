@@ -43,6 +43,8 @@ zig build bench-check -Doptimize=ReleaseFast
 - Python's string, dict and list methods as chat templates call them: `strip`, `split`, `format`, `get`, `items`, `append`, `pop` and the rest of `src/methods.zig`
 - `trim_blocks` and `lstrip_blocks`, and a local-time `strftime_now` resolved from `TZ` and the system zone database
 - Opt-in input provenance (`src/provenance.zig`): which bytes of a render came from bound data, by llama.cpp's marking rules, so a chat prompt can be tokenized with control tokens honoured only in the template's own text
+- Opt-in llama.cpp semantics (`Environment.llama_cpp_semantics`, `src/llama_repr.zig`): values written, compared, sorted and filtered as llama.cpp's chat-template engine does where it parts from Jinja2
+- Opt-in usage statistics (`src/stats.zig`): which bound values a render used and which operations it applied, the probe llama.cpp uses to detect a chat template's capabilities
 - Template behavior: inheritance, `super()`, includes, imported macro namespaces, autoescaping, configurable undefined behavior, and loaders
 - More than 60 registered filters and aliases, plus more than 40 registered tests and aliases
 - Hugging Face chat-template fixtures and regression coverage for production template patterns
@@ -120,6 +122,17 @@ env.undefined_behavior = .strict;
 ```
 
 `Environment` also supports custom delimiters, line-statement prefixes, newline handling, cache sizing, auto-reload, sandbox mode, and async mode.
+
+`env.llama_cpp_semantics = true` renders as llama.cpp's chat-template engine does. It is off by default. When it is on:
+
+- a list, mapping, none or boolean concatenated to a string, given to a string filter, or passed to `string` reads as Python writes it (`{'k': 'v'}`, `None`, `True`)
+- `tojson` keeps a mapping's insertion order and takes Hugging Face's arguments
+- `sort`, `indent` and `map` follow llama.cpp
+- `==` uses llama.cpp's equivalence rules
+- a filter or method the value's type lacks is an error
+- `namespace()` is one shared object, not a copy
+
+While the flag is on, `compile()` and `Runtime.renderString` always use the AST interpreter. The bytecode VM applies only the filter changes, so don't request bytecode explicitly with the flag on. To pin the clock `strftime_now` reads, for example when diffing renders against another engine, set `jinja.time.fixed_timestamp`.
 
 ## Loaders
 
@@ -249,6 +262,7 @@ See [test/README.md](test/README.md) for the complete test-step list, benchmark 
 - `compile` selects bytecode when the template uses supported statements and falls back to AST execution for unsupported bytecode features.
 - Imports, includes, inheritance, filter blocks, dict literals, method calls, and some complex assignments currently use the AST path.
 - Chat templates render as llama.cpp's own engine renders them: all 68 templates in its `models/templates/`, over a fixed set of conversations, agree in text, errors and input marking (llamazig's `make jinja-diff`). Where llama.cpp departs from Jinja2 the engine follows Jinja2 unless a shipped template depends on the difference: `default` treats none as missing, as llama.cpp does, while `split()` with no separator splits on whitespace runs, as Python does.
+- Usage statistics and input provenance are written only by the AST interpreter. While either record is active, `render` uses it even for a template compiled to bytecode, and `compile()` always picks it when `llama_cpp_semantics` is set.
 - Sandboxing and async APIs exist, but applications should validate their own security and concurrency requirements.
 - The production chat-template suite is representative, not an exhaustive proof of compatibility with every tokenizer template.
 

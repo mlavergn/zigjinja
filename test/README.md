@@ -46,6 +46,7 @@ zig build test:filters
 zig build test:huggingface
 zig build test:production
 zig build test:slice
+zig build test:llama
 zig build test:async
 
 # Show every executed/cached step

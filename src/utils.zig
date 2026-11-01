@@ -38,6 +38,7 @@ const std = @import("std");
 const value_mod = @import("value.zig");
 const localtime = @import("localtime.zig");
 const time = @import("time.zig");
+const environment_mod = @import("environment.zig");
 
 /// Re-export Value type for convenience
 pub const Value = value_mod.Value;
@@ -878,7 +879,6 @@ pub fn joinerGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaqu
 /// This is the global function available in Jinja templates as `namespace()`.
 pub fn namespaceGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
-    _ = env;
 
     // Create a dict to represent the namespace object
     const dict = try allocator.create(value_mod.Dict);
@@ -888,6 +888,11 @@ pub fn namespaceGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyop
 
     // Mark this as a namespace for special handling
     try dict.set("_type", Value{ .string = try allocator.dupe(u8, "namespace") });
+    // llama.cpp's namespace is one object however it is passed around.
+    if (env) |e| {
+        const environment: *const environment_mod.Environment = @ptrCast(@alignCast(e));
+        dict.shared = environment.llama_cpp_semantics;
+    }
 
     // If single dict argument, copy its contents
     if (args.len == 1 and args[0] == .dict) {

@@ -27,15 +27,18 @@ threadlocal var cached_in_use: bool = false;
 /// A per-render arena scope. Obtain with `acquire`, free with `release`.
 /// Not copyable while in use (the Allocator interface points into it).
 pub const ScopedArena = struct {
+    const Self = @This();
+
+    /// The arena this scope allocates from.
     ptr: *std.heap.ArenaAllocator,
+    /// Whether `ptr` is the thread-local cached arena, reset rather than freed.
     from_cache: bool,
+    /// The caller's allocator, which owns `ptr` when it is not the cache.
     backing: std.mem.Allocator,
 
-    pub fn allocator(self: *const ScopedArena) std.mem.Allocator {
-        return self.ptr.allocator();
-    }
-
-    pub fn release(self: *ScopedArena) void {
+    /// End the scope: reset the cached arena, keeping up to
+    /// `max_retained_bytes`, or free a fallback arena.
+    pub fn release(self: *Self) void {
         if (self.from_cache) {
             _ = self.ptr.reset(.{ .retain_with_limit = max_retained_bytes });
             cached_in_use = false;
@@ -43,6 +46,55 @@ pub const ScopedArena = struct {
             self.ptr.deinit();
             self.backing.destroy(self.ptr);
         }
+    }
+
+    /// The arena's own allocator.
+    ///
+    /// - Returns: The allocator; valid until `release`.
+    pub fn allocator(self: *const Self) std.mem.Allocator {
+        return self.ptr.allocator();
+    }
+
+    /// The arena behind an allocator that never gives memory back before
+    /// `release`: `free` does nothing and a shrink keeps its tail. The plain
+    /// arena reclaims its newest allocation on free, so the next one can land
+    /// at a freed value's address; that breaks anything keyed by address
+    /// mid-render, as usage statistics are (see stats.zig).
+    ///
+    /// - Returns: The retaining allocator; valid until `release`.
+    pub fn retainingAllocator(self: *const Self) std.mem.Allocator {
+        return .{ .ptr = self.ptr, .vtable = &retaining_vtable };
+    }
+
+    const retaining_vtable: std.mem.Allocator.VTable = .{
+        .alloc = retainingAlloc,
+        .resize = retainingResize,
+        .remap = retainingRemap,
+        .free = retainingFree,
+    };
+
+    fn retainingAlloc(ctx: *anyopaque, len: usize, alignment: std.mem.Alignment, ret_addr: usize) ?[*]u8 {
+        const arena: *std.heap.ArenaAllocator = @ptrCast(@alignCast(ctx));
+        return arena.allocator().rawAlloc(len, alignment, ret_addr);
+    }
+
+    fn retainingResize(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) bool {
+        if (new_len <= memory.len) return true;
+        const arena: *std.heap.ArenaAllocator = @ptrCast(@alignCast(ctx));
+        return arena.allocator().rawResize(memory, alignment, new_len, ret_addr);
+    }
+
+    fn retainingRemap(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, new_len: usize, ret_addr: usize) ?[*]u8 {
+        if (new_len <= memory.len) return memory.ptr;
+        const arena: *std.heap.ArenaAllocator = @ptrCast(@alignCast(ctx));
+        return arena.allocator().rawRemap(memory, alignment, new_len, ret_addr);
+    }
+
+    fn retainingFree(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ret_addr: usize) void {
+        _ = ctx;
+        _ = memory;
+        _ = alignment;
+        _ = ret_addr;
     }
 };
 
@@ -203,4 +255,28 @@ test "RenderArena estimateOutputSize" {
 
     // With loops (multiplier)
     try std.testing.expectEqual(@as(usize, 1200), RenderArena.estimateOutputSize(100, 0, 1));
+}
+
+test "the retaining allocator never hands a freed address back" {
+    var scoped = try acquire(std.testing.allocator);
+    defer scoped.release();
+
+    // The plain arena reclaims its newest allocation, so the next one reuses it.
+    const plain = scoped.allocator();
+    const first = try plain.alloc(u8, 8);
+    plain.free(first);
+    const again = try plain.alloc(u8, 8);
+    try std.testing.expectEqual(first.ptr, again.ptr);
+
+    const retaining = scoped.retainingAllocator();
+    const kept = try retaining.alloc(u8, 8);
+    retaining.free(kept);
+    const next = try retaining.alloc(u8, 8);
+    try std.testing.expect(next.ptr != kept.ptr);
+
+    // A shrink keeps the tail, so nothing can land inside the old block.
+    var grown = try retaining.alloc(u8, 16);
+    grown = try retaining.realloc(grown, 4);
+    const after = try retaining.alloc(u8, 4);
+    try std.testing.expect(@intFromPtr(after.ptr) >= @intFromPtr(grown.ptr) + 16);
 }

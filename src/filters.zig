@@ -89,6 +89,8 @@ const support = @import("filter_support.zig");
 const html_escape = @import("html_escape.zig");
 const time = @import("time.zig");
 const tests_mod = @import("tests.zig");
+const llama_repr = @import("llama_repr.zig");
+const environment_mod = @import("environment.zig");
 
 /// Re-export Value type for convenience
 pub const Value = value_mod.Value;
@@ -816,9 +818,8 @@ pub const BuiltinFilters = struct {
 
     /// Indent lines with prefix
     pub fn indent(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
+        if (llamaMode(env)) return indentLlama(allocator, val, args, kwargs);
         _ = ctx;
-        _ = env;
 
         const str = try val.toString(allocator);
         defer allocator.free(str);
@@ -1345,9 +1346,8 @@ pub const BuiltinFilters = struct {
 
     /// Map function over items (simplified - just converts to string for now)
     pub fn map(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
+        if (llamaMode(env)) return mapLlama(allocator, val, args, kwargs);
         _ = ctx;
-        _ = env;
 
         const attr_name = if (args.len > 0) (try args[0].toString(allocator)) else "";
         defer if (args.len > 0) allocator.free(attr_name);
@@ -1567,8 +1567,103 @@ pub const BuiltinFilters = struct {
         return key;
     }
 
+    /// llama.cpp's `sort` (value.cpp): `reverse`, `case_sensitive` and
+    /// `attribute` by keyword or at positions 1-3, the comparison its
+    /// `value_compare` makes -- numbers as numbers, anything with a string as
+    /// strings, always case-sensitive (its `case_sensitive` is read and
+    /// ignored) -- and equal items kept in order, as libc++'s `std::sort`
+    /// keeps the short lists templates sort. An attribute on items that are
+    /// not mappings (or, for an integer attribute, lists) is an error.
+    ///
+    /// - `allocator`: Owns the returned value.
+    /// - `val`: The filter's input.
+    /// - `args`: The positional arguments after the input.
+    /// - `kwargs`: The keyword arguments.
+    /// - Returns: The sorted copy, owned by `allocator`.
+    fn sortLlama(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value)) !Value {
+        if (1 + args.len + kwargs.count() > 4) return exceptions.TemplateError.RuntimeError;
+        if (val != .list) return exceptions.TemplateError.TypeError;
+        const reverse_value: Value = kwargs.get("reverse") orelse (if (args.len > 0) args[0] else Value{ .undefined = .{ .name = "", .behavior = .lenient } });
+        const attribute: ?Value = kwargs.get("attribute") orelse (if (args.len > 2) args[2] else null);
+        const reverse_order = try reverse_value.isTruthy();
+
+        const Entry = struct { value: Value, key: Value };
+        var entries = std.ArrayList(Entry).empty;
+        defer entries.deinit(allocator);
+        for (val.list.items.items) |item| {
+            var key = item;
+            if (attribute) |attr_value| switch (attr_value) {
+                .undefined => {},
+                .integer => |index| {
+                    if (item != .list) return exceptions.TemplateError.RuntimeError;
+                    const n: i64 = @intCast(item.list.items.items.len);
+                    const i = if (index < 0) index + n else index;
+                    key = if (i >= 0 and i < n) item.list.items.items[@intCast(i)] else .{ .null = {} };
+                },
+                else => {
+                    if (item != .dict) return exceptions.TemplateError.RuntimeError;
+                    const name = try llama_repr.LlamaRepr.asString(allocator, attr_value);
+                    defer allocator.free(name);
+                    key = item.dict.get(name) orelse .{ .null = {} };
+                },
+            };
+            try entries.append(allocator, .{ .value = item, .key = key });
+        }
+
+        const SortContext = struct {
+            const Self = @This();
+            reverse: bool,
+            allocator: std.mem.Allocator,
+            failed: *bool,
+
+            fn order(self: Self, left: Value, right: Value) std.math.Order {
+                const ln: ?f64 = switch (left) {
+                    .integer => |i| @floatFromInt(i),
+                    .float => |f| f,
+                    else => null,
+                };
+                const rn: ?f64 = switch (right) {
+                    .integer => |i| @floatFromInt(i),
+                    .float => |f| f,
+                    else => null,
+                };
+                if (ln != null and rn != null) return std.math.order(ln.?, rn.?);
+                if (left != .string and right != .string) {
+                    self.failed.* = true;
+                    return .eq;
+                }
+                const ls = llama_repr.LlamaRepr.asString(self.allocator, left) catch {
+                    self.failed.* = true;
+                    return .eq;
+                };
+                defer self.allocator.free(ls);
+                const rs = llama_repr.LlamaRepr.asString(self.allocator, right) catch {
+                    self.failed.* = true;
+                    return .eq;
+                };
+                defer self.allocator.free(rs);
+                return std.mem.order(u8, ls, rs);
+            }
+
+            fn lessThan(self: Self, left: Entry, right: Entry) bool {
+                const o = self.order(left.key, right.key);
+                return if (self.reverse) o == .gt else o == .lt;
+            }
+        };
+        var failed = false;
+        std.sort.insertion(Entry, entries.items, SortContext{ .reverse = reverse_order, .allocator = allocator, .failed = &failed }, SortContext.lessThan);
+        if (failed) return exceptions.TemplateError.TypeError;
+
+        const result = try allocator.create(value_mod.List);
+        result.* = value_mod.List.init(allocator);
+        errdefer result.deinit(allocator);
+        try result.items.ensureTotalCapacity(allocator, entries.items.len);
+        for (entries.items) |entry| result.items.appendAssumeCapacity(try entry.value.deepCopy(allocator));
+        return .{ .list = result };
+    }
+
     /// Stable O(n log n) sequence sort with keys computed once per item.
-    pub fn sort(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+    fn sortJinja2(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
         _ = env;
@@ -1624,6 +1719,120 @@ pub const BuiltinFilters = struct {
         for (entries.items) |entry| result.items.appendAssumeCapacity(entry.value);
         for (entries.items) |entry| allocator.free(entry.key);
         return .{ .list = result };
+    }
+
+    /// Sort a list: Jinja2's, or llama.cpp's under `llama_cpp_semantics`.
+    ///
+    /// - `allocator`: Owns the returned value.
+    /// - `val`: The filter's input.
+    /// - `args`: The positional arguments after the input.
+    /// - `kwargs`: The keyword arguments.
+    /// - `ctx`: The template context, if any.
+    /// - `env`: The environment, if any; decides which semantics apply.
+    /// - Returns: The sorted copy, owned by `allocator`.
+    pub fn sort(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        if (llamaMode(env)) return sortLlama(allocator, val, args, kwargs);
+        return sortJinja2(allocator, val, args, kwargs, ctx, env);
+    }
+
+    /// Report whether the environment a filter runs in asked for llama.cpp's
+    /// semantics (`Environment.llama_cpp_semantics`).
+    ///
+    /// - `env`: The filter's environment argument, if any.
+    /// - Returns: True when it did.
+    fn llamaMode(env: ?*anyopaque) bool {
+        const environment: *const environment_mod.Environment = @ptrCast(@alignCast(env orelse return false));
+        return environment.llama_cpp_semantics;
+    }
+
+    /// Find an argument as llama.cpp's `get_kwarg_or_pos` does: by keyword,
+    /// else at `pos` counting the input as position 0.
+    ///
+    /// - `args`: The positional arguments after the input.
+    /// - `kwargs`: The keyword arguments.
+    /// - `name`: The keyword.
+    /// - `pos`: The position, the input being 0.
+    /// - Returns: The argument, or null when given neither way.
+    fn llamaArg(args: []Value, kwargs: *const std.StringHashMap(Value), name: []const u8, pos: usize) ?Value {
+        if (kwargs.get(name)) |v| return v;
+        return if (pos >= 1 and pos - 1 < args.len) args[pos - 1] else null;
+    }
+
+    /// llama.cpp's `indent` (value.cpp): `width` spaces (or that string,
+    /// or four), every line after the first unless `first`, empty lines
+    /// only when `blank`.
+    ///
+    /// - `allocator`: Owns the returned value.
+    /// - `val`: The filter's input.
+    /// - `args`: The positional arguments after the input.
+    /// - `kwargs`: The keyword arguments.
+    /// - Returns: The indented string, owned by `allocator`.
+    fn indentLlama(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value)) !Value {
+        if (1 + args.len + kwargs.count() > 4) return exceptions.TemplateError.RuntimeError;
+        if (val != .string) return exceptions.TemplateError.TypeError;
+        const first_line = if (llamaArg(args, kwargs, "first", 2)) |v| try v.isTruthy() else false;
+        const blank = if (llamaArg(args, kwargs, "blank", 3)) |v| try v.isTruthy() else false;
+        var prefix: std.ArrayList(u8) = .empty;
+        defer prefix.deinit(allocator);
+        const width = llamaArg(args, kwargs, "width", 1);
+        if (width != null and width.? == .integer) {
+            try prefix.appendNTimes(allocator, ' ', @intCast(@max(width.?.integer, 0)));
+        } else if (width != null and width.? == .string) {
+            try prefix.appendSlice(allocator, width.?.string);
+        } else {
+            try prefix.appendSlice(allocator, "    ");
+        }
+        const input = val.string;
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
+        // `std::getline` over the input: the lines between newlines, and a
+        // last one only when text follows the last newline.
+        var start: usize = 0;
+        while (start < input.len) {
+            const end = std.mem.indexOfScalarPos(u8, input, start, '\n') orelse input.len;
+            const line = input[start..end];
+            const at_start = out.items.len == 0;
+            if (!at_start) try out.append(allocator, '\n');
+            if (if (at_start) first_line else (line.len != 0 or blank)) try out.appendSlice(allocator, prefix.items);
+            try out.appendSlice(allocator, line);
+            start = end + 1;
+        }
+        if (input.len != 0 and input[input.len - 1] == '\n') {
+            try out.append(allocator, '\n');
+            if (blank) try out.appendSlice(allocator, prefix.items);
+        }
+        return .{ .string = try out.toOwnedSlice(allocator) };
+    }
+
+    /// llama.cpp's `map` (value.cpp): only the `attribute=` form -- an
+    /// item's attribute, or its `default` -- a string or integer attribute.
+    ///
+    /// - `allocator`: Owns the returned value.
+    /// - `val`: The filter's input.
+    /// - `args`: The positional arguments after the input.
+    /// - `kwargs`: The keyword arguments.
+    /// - Returns: The mapped list, owned by `allocator`.
+    fn mapLlama(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value)) !Value {
+        if (val == .null or val == .undefined) return Value{ .list = try createList(allocator, 0) };
+        if (val != .list) return exceptions.TemplateError.TypeError;
+        if (kwargs.count() == 0) return exceptions.TemplateError.RuntimeError;
+        const attribute = llamaArg(args, kwargs, "attribute", 1) orelse return exceptions.TemplateError.RuntimeError;
+        if (attribute != .string and attribute != .integer) return exceptions.TemplateError.RuntimeError;
+        const default_val: Value = kwargs.get("default") orelse .{ .undefined = .{ .name = "", .behavior = .lenient } };
+        const result = try createList(allocator, val.list.items.items.len);
+        errdefer result.deinit(allocator);
+        for (val.list.items.items) |item| {
+            const got: Value = switch (attribute) {
+                .integer => |i| if (item == .list) blk: {
+                    const n: i64 = @intCast(item.list.items.items.len);
+                    const k = if (i < 0) i + n else i;
+                    break :blk if (k >= 0 and k < n) item.list.items.items[@intCast(k)] else default_val;
+                } else default_val,
+                else => if (item == .dict) (item.dict.get(attribute.string) orelse default_val) else default_val,
+            };
+            result.items.appendAssumeCapacity(try got.deepCopy(allocator));
+        }
+        return Value{ .list = result };
     }
 
     /// Sum values
@@ -1869,7 +2078,8 @@ pub const BuiltinFilters = struct {
         _ = args;
         _ = kwargs;
         _ = ctx;
-        _ = env;
+        // llama.cpp's none and undefined have no items: an empty list.
+        if (llamaMode(env) and (val == .undefined or val == .null)) return Value{ .list = try createList(allocator, 0) };
 
         return switch (val) {
             .dict => |d| {
@@ -2082,16 +2292,19 @@ pub const BuiltinFilters = struct {
         _ = args;
         _ = kwargs;
         _ = ctx;
-        _ = env;
 
+        // Under llama_cpp_semantics a container, none or a boolean is
+        // written as llama.cpp's `as_string` writes it: `{'k': 'v'}`, `None`, `True`.
+        if (llamaMode(env)) switch (val) {
+            .list, .dict, .null, .boolean, .float => return Value{ .string = try llama_repr.LlamaRepr.asString(allocator, val) },
+            else => {},
+        };
         const str = try val.toString(allocator);
         defer allocator.free(str);
         return Value{ .string = try allocator.dupe(u8, str) };
     }
 
-    /// Convert to JSON with optional indentation
-    /// Usage: {{ data | tojson }} or {{ data | tojson(indent=4) }}
-    pub fn tojson(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+    fn tojsonJinja2(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = ctx;
         _ = env;
         var indent_size: ?usize = null;
@@ -2105,5 +2318,51 @@ pub const BuiltinFilters = struct {
             }
         }
         return .{ .string = try value_format.json(allocator, val, indent_size) };
+    }
+
+    /// Convert to JSON with optional indentation: Jinja2's, or llama.cpp's
+    /// (Hugging Face's arguments, insertion order) under
+    /// `llama_cpp_semantics`. Usage: `{{ data | tojson }}` or
+    /// `{{ data | tojson(indent=4) }}`.
+    ///
+    /// - `allocator`: Owns the returned value.
+    /// - `val`: The filter's input.
+    /// - `args`: The positional arguments after the input.
+    /// - `kwargs`: The keyword arguments.
+    /// - `ctx`: The template context, if any.
+    /// - `env`: The environment, if any; decides which semantics apply.
+    /// - Returns: The JSON text, owned by `allocator`.
+    pub fn tojson(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        if (!llamaMode(env)) return tojsonJinja2(allocator, val, args, kwargs, ctx, env);
+        // llama.cpp's `tojson` (value.cpp), which is Hugging Face's:
+        // `ensure_ascii`, `indent`, `separators` and `sort_keys` by keyword
+        // or at positions 1-4, a mapping's keys in insertion order, items
+        // separated by ", " on one line and "," across lines.
+        if (1 + args.len + kwargs.count() > 5) return exceptions.TemplateError.RuntimeError;
+        var json_indent: i64 = -1;
+        if (llamaArg(args, kwargs, "indent", 2)) |v| if (v == .integer) {
+            json_indent = v.integer;
+        };
+        if (llamaArg(args, kwargs, "sort_keys", 4)) |v| if (try v.isTruthy()) return exceptions.TemplateError.RuntimeError;
+        const ensure_ascii = if (llamaArg(args, kwargs, "ensure_ascii", 1)) |v| try v.isTruthy() else false;
+        var item_sep: []const u8 = if (json_indent < 0) ", " else ",";
+        var key_sep: []const u8 = ": ";
+        var owned: [2]?[]u8 = .{ null, null };
+        defer for (owned) |o| if (o) |x| allocator.free(x);
+        if (llamaArg(args, kwargs, "separators", 3)) |v| if (v == .list) {
+            const seps = v.list.items.items;
+            if (seps.len > 0) {
+                owned[0] = try llama_repr.LlamaRepr.asString(allocator, seps[0]);
+                item_sep = owned[0].?;
+            }
+            if (seps.len > 1) {
+                owned[1] = try llama_repr.LlamaRepr.asString(allocator, seps[1]);
+                key_sep = owned[1].?;
+            }
+        };
+        const text = try llama_repr.LlamaRepr.json(allocator, val, json_indent, item_sep, key_sep);
+        if (!ensure_ascii) return .{ .string = text };
+        defer allocator.free(text);
+        return .{ .string = try llama_repr.LlamaRepr.ensureAscii(allocator, text) };
     }
 };

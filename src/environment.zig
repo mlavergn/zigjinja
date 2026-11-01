@@ -106,6 +106,12 @@ pub const Environment = struct {
     /// If set, this function is called on every variable expression value before it's output
     /// Can be used to convert null to empty string, apply global transformations, etc.
     finalize: ?FinalizeFn = null,
+    /// Write values as llama.cpp's chat-template engine does, where it parts
+    /// from Jinja2 (see llama_repr.zig): `tojson` keeps a mapping's order and
+    /// takes Hugging Face's arguments, `sort` is llama.cpp's, and a list,
+    /// mapping, none or boolean concatenated to a string, given to a string
+    /// filter or to `string` reads as Python writes it. Off by default.
+    llama_cpp_semantics: bool = false,
     /// Source line of the first syntax error the last failed `fromString`
     /// parse met, or 0. The error itself carries no position.
     last_syntax_error_line: usize = 0,

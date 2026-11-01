@@ -682,6 +682,21 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_slice_globals_tests.step);
     integration_test_step.dependOn(&run_slice_globals_tests.step);
 
+    const llama_semantics_test_module = b.addModule("llama_semantics_test", .{
+        .root_source_file = b.path("test/integration/llama_semantics.zig"),
+        .target = target,
+        .optimize = optimize,
+    });
+    llama_semantics_test_module.addImport("zigjinja", root_module);
+    const llama_semantics_tests = b.addTest(.{
+        .root_module = llama_semantics_test_module,
+    });
+    const run_llama_semantics_tests = b.addRunArtifact(llama_semantics_tests);
+    const llama_semantics_step = b.step("test:llama", "Run llama.cpp-semantics tests");
+    llama_semantics_step.dependOn(&run_llama_semantics_tests.step);
+    test_step.dependOn(&run_llama_semantics_tests.step);
+    integration_test_step.dependOn(&run_llama_semantics_tests.step);
+
     // Add async-only test step
     const async_test_step = b.step("test:async", "Run async tests only");
     async_test_step.dependOn(&run_async_tests.step);

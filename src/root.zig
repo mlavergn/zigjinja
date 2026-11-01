@@ -84,6 +84,10 @@ pub const context = @import("context.zig");
 /// Value module - value types for template variables
 pub const value = @import("value.zig");
 pub const provenance = @import("provenance.zig");
+/// Usage statistics for capability probes; see stats.zig.
+pub const stats = @import("stats.zig");
+/// Values as llama.cpp's chat-template engine writes them; see llama_repr.zig.
+pub const llama_repr = @import("llama_repr.zig");
 pub const methods = @import("methods.zig");
 pub const localtime = @import("localtime.zig");
 /// Filters module - filter function definitions

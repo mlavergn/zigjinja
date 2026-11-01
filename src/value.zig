@@ -1,6 +1,7 @@
 const std = @import("std");
 const html_escape = @import("html_escape.zig");
 const provenance = @import("provenance.zig");
+const stats = @import("stats.zig");
 
 /// Logging callback for undefined access
 /// Called when undefined value is accessed
@@ -508,7 +509,9 @@ pub const Value = union(enum) {
                 allocator.destroy(m);
             },
             .list => |l| l.deinit(allocator),
-            .dict => |d| d.deinit(allocator),
+            // A shared mapping (a llama.cpp-mode namespace) is every reader's;
+            // its render's arena frees it.
+            .dict => |d| if (!d.shared) d.deinit(allocator),
             .undefined => {}, // Undefined doesn't own its name, so no cleanup needed
             .async_result => |ar| {
                 var ar_mut = ar;
@@ -878,7 +881,15 @@ pub const Value = union(enum) {
     /// Create a deep copy of the value
     /// Recursively copies nested structures (lists, dicts)
     /// Returns a new value with independent memory
-    pub fn deepCopy(self: Self, allocator: std.mem.Allocator) !Self {
+    pub fn deepCopy(self: Self, allocator: std.mem.Allocator) std.mem.Allocator.Error!Self {
+        const copy = try self.deepCopyOnce(allocator);
+        errdefer copy.deinit(allocator);
+        // A read of the same value, as far as usage statistics go; see stats.zig.
+        try stats.Stats.activeAlias(copy, self);
+        return copy;
+    }
+
+    fn deepCopyOnce(self: Self, allocator: std.mem.Allocator) std.mem.Allocator.Error!Self {
         return switch (self) {
             // Shared, not copied, so the mark travels with it; see provenance.zig.
             .string => |s| if (provenance.Provenance.activeOwns(s)) Self{ .string = s } else Self{ .string = try allocator.dupe(u8, s) },
@@ -912,7 +923,8 @@ pub const Value = union(enum) {
 
                 return Self{ .list = new_list };
             },
-            .dict => |d| {
+            // Read again, a shared mapping is the same mapping.
+            .dict => |d| if (d.shared) return Self{ .dict = d } else {
                 // Deep copy dict - create new dict and copy all key-value pairs
                 const new_dict = try allocator.create(Dict);
                 errdefer allocator.destroy(new_dict);
@@ -1073,6 +1085,10 @@ pub const List = struct {
 pub const Dict = struct {
     map: std.StringArrayHashMapUnmanaged(Value),
     allocator: std.mem.Allocator,
+    /// Passed by reference rather than copied, and never freed singly: a
+    /// `namespace()` under `Environment.llama_cpp_semantics`, which a macro
+    /// given it can change, as llama.cpp's shared objects can be.
+    shared: bool = false,
 
     const Self = @This();
 

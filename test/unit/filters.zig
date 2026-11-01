@@ -1653,3 +1653,37 @@ test "a pass-through filter arm copies a string input" {
     try std.testing.expect(result == .string);
     try std.testing.expectEqualStrings("not a list", result.string);
 }
+
+/// One llama-mode `map(attribute='name')` over `input`, its result freed.
+///
+/// - `allocator`: The allocator under test; owns the result until it is freed.
+/// - `input`: The list to map; borrowed.
+/// - `env`: An environment with `llama_cpp_semantics` set.
+fn mapLlamaOnce(allocator: std.mem.Allocator, input: value.Value, env: *environment.Environment) !void {
+    var kwargs = std.StringHashMap(value.Value).init(allocator);
+    defer kwargs.deinit();
+    try kwargs.put("attribute", .{ .string = "name" });
+    var no_args = [_]value.Value{};
+    const result = try filters.BuiltinFilters.map(allocator, input, &no_args, &kwargs, null, env);
+    result.deinit(allocator);
+}
+
+test "llama map frees what it built when an allocation fails" {
+    const allocator = std.testing.allocator;
+    var env = environment.Environment.init(allocator);
+    defer env.deinit();
+    env.llama_cpp_semantics = true;
+
+    const list = try allocator.create(value.List);
+    list.* = value.List.init(allocator);
+    const input: value.Value = .{ .list = list };
+    defer input.deinit(allocator);
+    for ([_][]const u8{ "a", "b", "c" }) |name| {
+        const dict = try allocator.create(value.Dict);
+        dict.* = value.Dict.init(allocator);
+        try list.items.append(allocator, .{ .dict = dict });
+        try dict.set("name", .{ .string = try allocator.dupe(u8, name) });
+    }
+
+    try std.testing.checkAllAllocationFailures(allocator, mapLlamaOnce, .{ input, &env });
+}

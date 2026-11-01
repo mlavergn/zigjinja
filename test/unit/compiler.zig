@@ -306,3 +306,168 @@ test "renderWithOptions with timeout succeeds for quick templates" {
 
     try testing.expectEqualStrings("Quick: 3", result);
 }
+
+/// Render `source` through `Runtime.renderString` with llama.cpp semantics
+/// set as `llama`, no variables bound.
+///
+/// - `allocator`: Owns the returned text.
+/// - `source`: The template.
+/// - `llama`: The value of `Environment.llama_cpp_semantics`.
+/// - Returns: The rendered text, owned by the caller.
+fn renderLlama(allocator: std.mem.Allocator, source: []const u8, llama: bool) ![]const u8 {
+    var env = environment.Environment.init(allocator);
+    defer env.deinit();
+    env.llama_cpp_semantics = llama;
+    var rt = zigjinja.runtime.Runtime.init(&env, allocator);
+    defer rt.deinit();
+    var vars = std.StringHashMap(value.Value).init(allocator);
+    defer vars.deinit();
+    return rt.renderString(source, vars, "llama");
+}
+
+test "llama mode always compiles to the AST path" {
+    const allocator = std.testing.allocator;
+    var env = environment.Environment.init(allocator);
+    defer env.deinit();
+
+    for ([_]bool{ false, true }) |llama| {
+        env.llama_cpp_semantics = llama;
+        // The environment's template cache owns the parsed template.
+        const template = try env.fromString("{{ 1 + 2 }}", "backend");
+        var compiled = try compiler.compile(&env, template, "backend", allocator);
+        defer compiled.deinit();
+        try std.testing.expectEqual(!llama, compiled.bytecode != null);
+    }
+}
+
+test "llama mode joins with ~ only when one side of the first pair is a string" {
+    const allocator = std.testing.allocator;
+    const cases = [_]struct { source: []const u8, expected: []const u8 }{
+        .{ .source = "{{ none ~ 'x' }}", .expected = "x" },
+        .{ .source = "{{ 'x' ~ missing }}", .expected = "x" },
+        .{ .source = "{{ 'x' ~ none ~ 1 }}", .expected = "x1" },
+        .{ .source = "{{ [1] ~ 'x' }}", .expected = "[1]x" },
+    };
+    for (cases) |case| {
+        const out = try renderLlama(allocator, case.source, true);
+        defer allocator.free(out);
+        try std.testing.expectEqualStrings(case.expected, out);
+    }
+    for ([_][]const u8{ "{{ none ~ none }}", "{{ missing ~ 5 }}", "{{ 1 ~ 2 }}", "{{ 1 ~ 2 ~ 'x' }}" }) |source| {
+        try std.testing.expectError(error.RuntimeError, renderLlama(allocator, source, true));
+    }
+    // Jinja2's `~` is unchanged outside llama mode.
+    const out = try renderLlama(allocator, "{{ 1 ~ 2 }}", false);
+    defer allocator.free(out);
+    try std.testing.expectEqualStrings("12", out);
+}
+
+test "llama mode filters an undefined with its builtins" {
+    const allocator = std.testing.allocator;
+    const out = try renderLlama(allocator, "[{{ missing | upper }}{{ missing | title }}]", true);
+    defer allocator.free(out);
+    try std.testing.expectEqualStrings("[]", out);
+}
+
+test "llama mode resolves an unknown name without allocating" {
+    const allocator = std.testing.allocator;
+    var env = environment.Environment.init(allocator);
+    defer env.deinit();
+    env.llama_cpp_semantics = true;
+
+    const name_node = try allocator.create(nodes.Name);
+    name_node.* = try nodes.Name.init(allocator, "missing", .load, 1, "test");
+    defer {
+        name_node.deinit(allocator);
+        allocator.destroy(name_node);
+    }
+    var comp = compiler.Compiler.init(&env, "test", allocator);
+    defer comp.deinit();
+    var frame = compiler.Frame.init("test", null, allocator);
+    defer frame.deinit();
+    var vars = std.StringHashMap(value.Value).init(allocator);
+    defer vars.deinit();
+    var ctx = try context.Context.init(&env, vars, "test", allocator);
+    defer ctx.deinit();
+
+    var expr = nodes.Expression{ .name = name_node };
+    const result = try comp.visitExpression(&expr, &frame, &ctx);
+    defer result.deinit(allocator);
+    try std.testing.expect(result == .undefined);
+    try std.testing.expectEqualStrings("missing", result.undefined.name);
+}
+
+test "stats never credit a bound value with what a later value at its old address did" {
+    const allocator = std.testing.allocator;
+    var env = environment.Environment.init(allocator);
+    defer env.deinit();
+    // Statistics are recorded on the AST path, which llama mode forces.
+    env.llama_cpp_semantics = true;
+    var record = zigjinja.stats.Stats.init(allocator);
+    defer record.deinit();
+    var vars = std.StringHashMap(value.Value).init(allocator);
+    defer vars.deinit();
+    const bound: value.Value = .{ .string = "hello" };
+    try vars.put("x", bound);
+
+    zigjinja.stats.active = &record;
+    defer zigjinja.stats.active = null;
+    var rt = zigjinja.runtime.Runtime.init(&env, allocator);
+    defer rt.deinit();
+    // `x`'s copy is freed as the arena's newest allocation; the literal is
+    // allocated next, where the copy was.
+    const out = try rt.renderString("{% if x %}{% endif %}{{ 'abc' is string }}", vars, "probe");
+    defer allocator.free(out);
+
+    try std.testing.expectEqualStrings("true", out);
+    try std.testing.expect(record.isUsed(bound));
+    try std.testing.expect(!record.hasOp(bound, "test_is_string"));
+}
+
+test "a bytecode template renders on the AST while provenance or stats are active" {
+    const allocator = std.testing.allocator;
+    var env = environment.Environment.init(allocator);
+    defer env.deinit();
+    // The environment's template cache owns the parsed template.
+    const template = try env.fromString("A{{ x }}", "records");
+    var compiled = try compiler.compile(&env, template, "records", allocator);
+    defer compiled.deinit();
+    try std.testing.expect(compiled.bytecode != null);
+
+    // Input marks survive: the VM writes none, so input would read as template text.
+    {
+        var record = zigjinja.provenance.Provenance.init(allocator);
+        defer record.deinit();
+        var vars = std.StringHashMap(value.Value).init(allocator);
+        defer vars.deinit();
+        try vars.put("x", .{ .string = try record.markInput("hi") });
+        zigjinja.provenance.active = &record;
+        defer zigjinja.provenance.active = null;
+        var ctx = try context.Context.init(&env, vars, "records", allocator);
+        defer ctx.deinit();
+        const out = try compiled.render(&ctx, allocator);
+        defer allocator.free(out);
+        const text = try record.decode(out);
+        try std.testing.expectEqualStrings("Ahi", text);
+        try std.testing.expect(record.anyInput(text));
+        try std.testing.expect(!record.allInput(text));
+    }
+
+    // Usage is recorded: the VM records none, so the template would look unused.
+    {
+        var record = zigjinja.stats.Stats.init(allocator);
+        defer record.deinit();
+        var vars = std.StringHashMap(value.Value).init(allocator);
+        defer vars.deinit();
+        const bound: value.Value = .{ .string = "hi" };
+        try vars.put("x", bound);
+        zigjinja.stats.active = &record;
+        defer zigjinja.stats.active = null;
+        var ctx = try context.Context.init(&env, vars, "records", allocator);
+        defer ctx.deinit();
+        const out = try compiled.render(&ctx, allocator);
+        defer allocator.free(out);
+        try std.testing.expectEqualStrings("Ahi", out);
+        try std.testing.expect(record.isUsed(bound));
+    }
+}

@@ -1,5 +1,8 @@
 const std = @import("std");
 const provenance = @import("provenance.zig");
+const stats = @import("stats.zig");
+const llama_repr = @import("llama_repr.zig");
+const lexer = @import("lexer.zig");
 const methods = @import("methods.zig");
 const environment = @import("environment.zig");
 const nodes = @import("nodes.zig");
@@ -198,10 +201,10 @@ pub const CompiledTemplate = struct {
         var scoped = try render_arena.acquire(allocator);
         defer scoped.release();
 
-        const arena_alloc = scoped.allocator();
+        const arena_alloc = renderAllocator(&scoped);
 
         // Use bytecode if available, otherwise use AST interpretation
-        const result = if (self.bytecode) |*bc| blk: {
+        const result = if (self.executableBytecode()) |bc| blk: {
             var vm = bytecode_mod.BytecodeVM.init(arena_alloc, bc, ctx);
             defer vm.deinit();
             break :blk try vm.execute();
@@ -248,7 +251,7 @@ pub const CompiledTemplate = struct {
         var scoped = try render_arena.acquire(allocator);
         defer scoped.release();
 
-        const arena_alloc = scoped.allocator();
+        const arena_alloc = renderAllocator(&scoped);
 
         // Always use AST interpretation for async - bytecode async executor is incomplete
         // (doesn't support filters, complex expressions, etc.)
@@ -310,7 +313,7 @@ pub const CompiledTemplate = struct {
         var scoped = try render_arena.acquire(allocator);
         defer scoped.release();
 
-        const arena_alloc = scoped.allocator();
+        const arena_alloc = renderAllocator(&scoped);
 
         // Check timeout before starting
         if (options.timeout_ms) |timeout| {
@@ -324,7 +327,7 @@ pub const CompiledTemplate = struct {
         }
 
         // Use bytecode if available, otherwise use AST interpretation
-        const result = if (self.bytecode) |*bc| blk: {
+        const result = if (self.executableBytecode()) |bc| blk: {
             var vm = bytecode_mod.BytecodeVM.init(arena_alloc, bc, ctx);
             defer vm.deinit();
             break :blk try vm.execute();
@@ -370,6 +373,32 @@ pub const CompiledTemplate = struct {
             bc.deinit();
         }
         // Template is owned by environment cache, don't free it
+    }
+
+    /// Choose the bytecode a render runs, or null to walk the AST. Only the
+    /// AST visitors write input marks and record usage, so while a provenance
+    /// or statistics record is active the AST runs even when bytecode exists;
+    /// on the VM, marks would vanish and input would read as template text.
+    ///
+    /// - Returns: The bytecode, or null for the AST.
+    fn executableBytecode(self: *Self) ?*bytecode_mod.Bytecode {
+        if (provenance.active != null or stats.active != null) {
+            @branchHint(.unlikely);
+            return null;
+        }
+        return if (self.bytecode) |*bc| bc else null;
+    }
+
+    /// Choose the allocator a render's intermediate values come from: the
+    /// render arena, made retaining while usage statistics are active,
+    /// because they key values by address and the plain arena reuses a freed
+    /// value's address for the next allocation (see stats.zig).
+    ///
+    /// - `scoped`: The render's arena scope.
+    /// - Returns: The allocator; valid until `scoped` is released.
+    fn renderAllocator(scoped: *const render_arena.ScopedArena) std.mem.Allocator {
+        if (stats.active != null) return scoped.retainingAllocator();
+        return scoped.allocator();
     }
 };
 
@@ -730,10 +759,138 @@ pub const Compiler = struct {
     /// A name's value, or an undefined value when nothing binds it -- what
     /// `visitName` returns except under lenient undefined, where it returns "".
     fn resolveNameKeepUndefined(self: *Self, node: *nodes.Name, frame: *Frame, ctx: *context.Context) !value_mod.Value {
-        if (frame.resolve(node.name)) |val| return try val.deepCopy(self.allocator);
+        if (frame.resolve(node.name)) |val| {
+            try stats.Stats.activeUsed(val);
+            return try val.deepCopy(self.allocator);
+        }
         const val = ctx.resolve(node.name);
         if (val == .undefined) return .{ .undefined = .{ .name = node.name, .behavior = val.undefined.behavior } };
+        try stats.Stats.activeUsed(val);
         return try val.deepCopy(self.allocator);
+    }
+
+    /// Answer a binary operator as llama.cpp's engine does where zigjinja
+    /// would answer otherwise (`binary_expression`, runtime.cpp): `==` and
+    /// `!=` by its equivalence, and an undefined or none operand an error
+    /// unless the operator is a membership test it allows or a concatenation
+    /// with a string.
+    ///
+    /// - `kind`: The operator's token.
+    /// - `left`: The left operand.
+    /// - `right`: The right operand.
+    /// - Returns: The result, or null to go on as zigjinja does.
+    fn llamaBinary(kind: lexer.TokenKind, left: value_mod.Value, right: value_mod.Value) !?value_mod.Value {
+        const op = semantics.BinaryOp.fromTokenKind(kind) orelse return null;
+        switch (op) {
+            .eq => return .{ .boolean = llama_repr.LlamaRepr.equal(left, right) },
+            .ne => return .{ .boolean = !llama_repr.LlamaRepr.equal(left, right) },
+            .and_op, .or_op => return null,
+            else => {},
+        }
+        // Two lists meet only in `+`; anything else between them is an
+        // unknown operator there. A list or mapping is no mapping's key.
+        if (left == .list and right == .list and op != .add) return exceptions.TemplateError.RuntimeError;
+        if (op == .in_op and right == .dict and (left == .list or left == .dict)) return exceptions.TemplateError.RuntimeError;
+        const concat_with_string = op == .add and (isLlamaString(left) or isLlamaString(right));
+        if (left == .undefined or right == .undefined) {
+            if (right == .undefined and op == .in_op) return .{ .boolean = false };
+            if (concat_with_string) return null;
+            return exceptions.TemplateError.RuntimeError;
+        }
+        if (left == .null or right == .null) {
+            if (right != .null and op == .in_op) return null;
+            if (concat_with_string) return null;
+            return exceptions.TemplateError.RuntimeError;
+        }
+        return null;
+    }
+
+    /// Write a non-string operand of a string concatenation as llama.cpp's
+    /// engine reads it: none and undefined as nothing (its
+    /// `workaround_concat_null_with_str`), a container, a number or a
+    /// boolean as its `as_string` writes it.
+    ///
+    /// - `allocator`: Owns the returned string.
+    /// - `val`: The non-string operand.
+    /// - Returns: The string, owned by `allocator`, or null for a value this
+    ///   does not cover, left to zigjinja's own conversion.
+    fn llamaConcatPiece(allocator: std.mem.Allocator, val: value_mod.Value) !?[]u8 {
+        return switch (val) {
+            .null, .undefined => try allocator.dupe(u8, ""),
+            .list, .dict, .boolean, .float, .integer => try llama_repr.LlamaRepr.asString(allocator, val),
+            else => null,
+        };
+    }
+
+    /// Report whether llama.cpp's engine takes `v` for a string (its
+    /// `value_string`, which a safe string also is).
+    ///
+    /// - `v`: The operand.
+    /// - Returns: True for a string or markup.
+    fn isLlamaString(v: value_mod.Value) bool {
+        return v == .string or v == .markup;
+    }
+
+    /// The text of a value `isLlamaString` accepts.
+    ///
+    /// - `v`: A string or markup.
+    /// - Returns: Its text, borrowed from `v`.
+    fn llamaStringText(v: value_mod.Value) []const u8 {
+        return if (v == .markup) v.markup.content else v.string;
+    }
+
+    /// Report whether llama.cpp's engine coerces a filter's non-string input
+    /// to a string first (`filter_expression`, runtime.cpp).
+    ///
+    /// - `name`: The filter's name, as written or canonical.
+    /// - Returns: True for a filter that coerces.
+    fn coercesToString(name: []const u8) bool {
+        for ([_][]const u8{ "capitalize", "lower", "replace", "strip", "trim", "title", "upper", "wordcount" }) |f| {
+            if (std.mem.eql(u8, name, f)) return true;
+        }
+        return false;
+    }
+
+    /// Usage statistics for a filter applied to `input`, as llama.cpp's
+    /// `filter_expression` and `try_builtin_func` record them: the input,
+    /// used, with the filter's canonical name -- unless the filter is one
+    /// llama.cpp first coerces a non-string input to a new string for, which
+    /// is what it records against -- and `tojson`, or `string` of a list or
+    /// mapping, mark it used all the way down. See stats.zig.
+    ///
+    /// - `input`: The value the filter receives.
+    /// - `name`: The filter's name, as written.
+    /// - `bare`: Whether it was applied without arguments (`x | upper`), the
+    ///   only form llama.cpp coerces for.
+    fn recordFilter(input: value_mod.Value, name: []const u8, bare: bool) !void {
+        const canonical = llama_repr.LlamaRepr.canonicalFilter(name);
+        const coerced = bare and input != .undefined and !isLlamaString(input) and coercesToString(canonical);
+        if (!coerced) try stats.Stats.activeOp(input, canonical);
+        if (std.mem.eql(u8, canonical, "tojson") or (std.mem.eql(u8, canonical, "string") and (input == .list or input == .dict))) {
+            try stats.Stats.activeUsedDeep(input);
+        }
+    }
+
+    /// Usage statistics for `object[index]`, as llama.cpp's
+    /// `member_expression` records them: an integer index is `array_access`,
+    /// a string one `object_access` (and, where the key is missing or the
+    /// object no mapping, the key itself, tried as a builtin), and the
+    /// result is used. See stats.zig.
+    ///
+    /// - `object`: The value subscripted.
+    /// - `index`: The subscript.
+    /// - `result`: What the subscript produced.
+    fn recordGetItem(object: value_mod.Value, index: value_mod.Value, result: value_mod.Value) !void {
+        if (object == .undefined) return;
+        switch (index) {
+            .integer => try stats.Stats.activeOp(object, "array_access"),
+            .string => |key| {
+                if (object != .dict or result == .undefined) try stats.Stats.activeOp(object, key);
+                try stats.Stats.activeOp(object, "object_access");
+            },
+            else => try stats.Stats.activeUsed(object),
+        }
+        try stats.Stats.activeUsed(result);
     }
 
     /// Visit Filter node - apply filter to expression
@@ -756,6 +913,27 @@ pub const Compiler = struct {
         else
             try self.visitExpression(&node.node, frame, ctx);
         defer base_val.deinit(self.allocator);
+        // llama.cpp coerces only a filter applied as a bare name; with
+        // arguments (`x | replace('a', 'b')`) its input goes as it is. The
+        // AST does not keep `upper()` apart from `upper`; both count as bare.
+        const bare = node.args.items.len == 0 and node.kwargs.count() == 0;
+        if (stats.active != null) try recordFilter(base_val, node.name, bare);
+        // llama.cpp turns a non-string input to a string filter into its
+        // `as_string` first: `none | trim` is "None".
+        if (self.environment.llama_cpp_semantics and bare and coercesToString(node.name) and base_val != .undefined and !isLlamaString(base_val)) {
+            switch (base_val) {
+                .null, .list, .dict, .boolean, .float, .integer => {
+                    const coerced = try llama_repr.LlamaRepr.asString(self.allocator, base_val);
+                    base_val.deinit(self.allocator);
+                    base_val = .{ .string = coerced };
+                },
+                else => {},
+            }
+        }
+        // llama.cpp resolves a filter among the input type's builtins only.
+        if (self.environment.llama_cpp_semantics and !llama_repr.LlamaRepr.hasBuiltin(base_val, llama_repr.LlamaRepr.canonicalFilter(node.name))) {
+            return exceptions.TemplateError.RuntimeError;
+        }
 
         // Optimize: use stack-allocated array for small argument counts
         // For larger counts, fall back to ArrayList
@@ -876,6 +1054,7 @@ pub const Compiler = struct {
     pub inline fn visitName(self: *Self, node: *nodes.Name, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         // Resolve variable from frame first
         if (frame.resolve(node.name)) |val| {
+            try stats.Stats.activeUsed(val);
             // Return deep copy - caller owns it
             return try val.deepCopy(self.allocator);
         }
@@ -885,6 +1064,11 @@ pub const Compiler = struct {
 
         // Handle undefined based on behavior
         if (val == .undefined) {
+            // llama.cpp keeps an unknown name undefined, which a loop takes
+            // as empty and an operator other than `+` with a string rejects.
+            if (self.environment.llama_cpp_semantics and val.undefined.behavior != .strict) {
+                return .{ .undefined = .{ .name = node.name, .behavior = val.undefined.behavior } };
+            }
             return switch (val.undefined.behavior) {
                 .strict => exceptions.TemplateError.UndefinedError,
                 .lenient => value_mod.Value{ .string = try self.allocator.dupe(u8, "") },
@@ -892,6 +1076,7 @@ pub const Compiler = struct {
                 .chainable => try val.deepCopy(self.allocator), // Return copy of undefined for chaining
             };
         }
+        try stats.Stats.activeUsed(val);
 
         // Return deep copy - caller owns it
         return try val.deepCopy(self.allocator);
@@ -949,7 +1134,9 @@ pub const Compiler = struct {
     /// Visit Getattr node - access object attribute (obj.attr)
     pub fn visitGetattr(self: *Self, node: *nodes.Getattr, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         if (node.node == .name and std.mem.eql(u8, node.node.name.name, "loop")) {
-            if (frame.resolveLoopAttr(node.attr)) |value| return value;
+            // `loop.previtem` and `loop.nextitem` are the loop's own items,
+            // borrowed; the caller frees what it is given, so give a copy.
+            if (frame.resolveLoopAttr(node.attr)) |value| return try value.deepCopy(self.allocator);
         }
 
         var object = try self.visitExpression(&node.node, frame, ctx);
@@ -958,7 +1145,14 @@ pub const Compiler = struct {
             const sandbox_mod = @import("sandbox.zig");
             if (!sandbox_mod.isSafeAttribute(object, node.attr)) return exceptions.TemplateError.SecurityError;
         }
-        return self.attributeFromValue(object, node.attr);
+        const result = try self.attributeFromValue(object, node.attr);
+        errdefer result.deinit(self.allocator);
+        if (stats.active != null) {
+            try stats.Stats.activeOp(object, node.attr);
+            try stats.Stats.activeOp(object, "object_access");
+            try stats.Stats.activeUsed(result);
+        }
+        return result;
     }
     /// Visit Getitem node - access list/dict item (obj[index]) or slice (obj[start:stop:step])
     pub fn visitGetitem(self: *Self, node: *nodes.Getitem, frame: *Frame, ctx: *context.Context) !value_mod.Value {
@@ -968,6 +1162,7 @@ pub const Compiler = struct {
 
         // Check if this is a slice expression
         if (node.arg == .slice) {
+            try stats.Stats.activeOp(obj_val, "slice");
             return try self.evaluateSlice(obj_val, node.arg.slice, frame, ctx);
         }
 
@@ -975,7 +1170,18 @@ pub const Compiler = struct {
         var index_val = try self.visitExpression(&node.arg, frame, ctx);
         defer index_val.deinit(self.allocator);
 
-        return semantics.getItem(self.allocator, obj_val, index_val, self.environment.undefined_behavior);
+        // llama.cpp subscripts only a list, a mapping or a string with a
+        // non-string key; `none[0]` is an error there.
+        if (self.environment.llama_cpp_semantics and index_val != .string and obj_val != .list and obj_val != .dict and obj_val != .string and obj_val != .undefined) {
+            return exceptions.TemplateError.RuntimeError;
+        }
+        if (self.environment.llama_cpp_semantics and obj_val == .dict and (index_val == .list or index_val == .dict)) {
+            return exceptions.TemplateError.RuntimeError;
+        }
+        const result = try semantics.getItem(self.allocator, obj_val, index_val, self.environment.undefined_behavior);
+        errdefer result.deinit(self.allocator);
+        if (stats.active != null) try recordGetItem(obj_val, index_val, result);
+        return result;
     }
 
     /// Evaluate slice expression on a value
@@ -1136,6 +1342,22 @@ pub const Compiler = struct {
         var right_val = try self.visitExpression(&node.right, frame, ctx);
         defer right_val.deinit(self.allocator);
 
+        if (self.environment.llama_cpp_semantics) {
+            if (try llamaBinary(node.op, left_val, right_val)) |result| return result;
+        }
+        // A string `+` anything else is llama.cpp's: the other side as its
+        // `as_string` writes it, none and undefined as nothing.
+        if (self.environment.llama_cpp_semantics and node.op == .ADD and isLlamaString(left_val) != isLlamaString(right_val)) {
+            const string_on_left = isLlamaString(left_val);
+            if (try llamaConcatPiece(self.allocator, if (string_on_left) right_val else left_val)) |other| {
+                defer self.allocator.free(other);
+                const pieces: [2][]const u8 = if (string_on_left) .{ llamaStringText(left_val), other } else .{ other, llamaStringText(right_val) };
+                if (provenance.active) |record| {
+                    if (try record.concat(&pieces)) |joined| return .{ .string = joined };
+                }
+                return .{ .string = try std.mem.concat(self.allocator, u8, &pieces) };
+            }
+        }
         // String `+` keeps each side's parts; see provenance.zig.
         if (node.op == .ADD and left_val == .string and right_val == .string) {
             if (provenance.active) |record| {
@@ -1158,8 +1380,13 @@ pub const Compiler = struct {
         if (!inspects_definition or node.node != .name) return self.visitExpression(&node.node, frame, ctx);
 
         const name = node.node.name.name;
-        if (frame.resolve(name)) |resolved| return resolved.deepCopy(self.allocator);
-        return ctx.resolve(name).deepCopy(self.allocator);
+        if (frame.resolve(name)) |resolved| {
+            try stats.Stats.activeUsed(resolved);
+            return resolved.deepCopy(self.allocator);
+        }
+        const resolved = ctx.resolve(name);
+        if (resolved != .undefined) try stats.Stats.activeUsed(resolved);
+        return resolved.deepCopy(self.allocator);
     }
 
     /// Visit TestExpr node - evaluate test expression (value is test)
@@ -1178,6 +1405,12 @@ pub const Compiler = struct {
         // name even under StrictUndefined; normal name evaluation raises.
         var val = try self.visitTestSubject(node, frame, ctx);
         defer val.deinit(self.allocator);
+        if (stats.active) |record| {
+            const op_name = try std.mem.concat(self.allocator, u8, &.{ "test_is_", node.name });
+            defer self.allocator.free(op_name);
+            try record.markUsed(val);
+            try record.addOp(val, op_name);
+        }
 
         // Evaluate test arguments
         var args = std.ArrayList(value_mod.Value).empty;
@@ -1436,6 +1669,13 @@ pub const Compiler = struct {
         // Evaluate iterable expression
         var iter_val = try self.visitExpression(&node.iter, frame, ctx);
         defer iter_val.deinit(self.allocator);
+        try stats.Stats.activeOp(iter_val, "array_access");
+        if (iter_val == .dict) try stats.Stats.activeOp(iter_val, "object_access");
+        // llama.cpp iterates only a list or a mapping; an undefined is
+        // empty, anything else -- none, a string -- an error.
+        if (self.environment.llama_cpp_semantics and iter_val != .list and iter_val != .dict and iter_val != .undefined) {
+            return exceptions.TemplateError.RuntimeError;
+        }
 
         const source_items = try semantics.collectIterationItems(self.allocator, iter_val);
         defer source_items.deinit(self.allocator);
@@ -1640,12 +1880,19 @@ pub const Compiler = struct {
         // A mutating method changes the stored list, which a read would only copy.
         if (std.mem.eql(u8, attribute.attr, "append") or std.mem.eql(u8, attribute.attr, "pop")) {
             if (try self.resolveStored(&attribute.node, frame, ctx)) |stored| {
+                try stats.Stats.activeOp(stored, attribute.attr);
                 if (stored == .list) return try methods.Methods.callList(self.allocator, stored.list, attribute.attr, call_args);
             }
         }
 
         var object = try self.visitExpression(&attribute.node, frame, ctx);
         defer object.deinit(self.allocator);
+        try stats.Stats.activeOp(object, attribute.attr);
+        // llama.cpp calls only a builtin of the receiver's type; any other
+        // attribute is undefined there, and calling it raises.
+        if (self.environment.llama_cpp_semantics and object != .custom and !llama_repr.LlamaRepr.hasBuiltin(object, attribute.attr) and !(object == .dict and object.dict.get(attribute.attr) != null)) {
+            return exceptions.TemplateError.RuntimeError;
+        }
         return switch (object) {
             .string => |str| try methods.Methods.callString(self.allocator, str, attribute.attr, call_args),
             .dict => |dict| try methods.Methods.callDict(self.allocator, dict, attribute.attr, call_args),
@@ -1697,7 +1944,9 @@ pub const Compiler = struct {
 
         var object = try self.visitExpression(&attribute.node, frame, ctx);
         defer object.deinit(self.allocator);
+        if (stats.active != null) try recordFilter(object, attribute.attr, false);
         if (object == .custom) return null;
+        if (self.environment.llama_cpp_semantics and !llama_repr.LlamaRepr.hasBuiltin(object, attribute.attr)) return exceptions.TemplateError.RuntimeError;
         if (object == .dict and !std.mem.eql(u8, attribute.attr, "items")) return null;
 
         var args = std.ArrayList(value_mod.Value).empty;
@@ -1991,11 +2240,20 @@ pub const Compiler = struct {
             owned.deinit(self.allocator);
         }
 
-        for (node.nodes.items) |*expr| {
+        for (node.nodes.items, 0..) |*expr, i| {
             const val = try self.visitExpression(expr, frame, ctx);
             try values.append(self.allocator, val);
+            // llama.cpp's `~` is binary and left-associative, and joins only
+            // when one side is a string: after the first pair the left side
+            // is one, so only that pair can fail (`none ~ none`, `1 ~ 2`).
+            if (self.environment.llama_cpp_semantics and i == 1 and !isLlamaString(values.items[0]) and !isLlamaString(val)) {
+                return exceptions.TemplateError.RuntimeError;
+            }
             if (val == .string) {
                 try pieces.append(self.allocator, val.string);
+            } else if (if (self.environment.llama_cpp_semantics) try llamaConcatPiece(self.allocator, val) else null) |str| {
+                try owned.append(self.allocator, str);
+                try pieces.append(self.allocator, str);
             } else {
                 const str = try val.toString(self.allocator);
                 try owned.append(self.allocator, str);
@@ -2883,8 +3141,10 @@ pub const Compiler = struct {
 pub fn compile(env: *environment.Environment, template: *nodes.Template, filename: ?[]const u8, allocator: std.mem.Allocator) !CompiledTemplate {
     var compiler = Compiler.init(env, filename, allocator);
     defer compiler.deinit();
-    // Check if template uses features not supported by bytecode
-    const use_bytecode = !templateHasUnsupportedFeatures(template);
+    // Check if template uses features not supported by bytecode. llama.cpp's
+    // semantics live in the AST visitors (the VM applies only their filter
+    // half), so that mode always takes the AST path.
+    const use_bytecode = !env.llama_cpp_semantics and !templateHasUnsupportedFeatures(template);
     return try compiler.compile(template, use_bytecode);
 }
 

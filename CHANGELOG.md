@@ -19,6 +19,9 @@ llamazig's `make jinja-diff`, which started at 26 of 68.
 - **`trim_blocks` and `lstrip_blocks`** are implemented; they were configuration fields the lexer never read.
 - **`strftime_now` formats local time** (`src/localtime.zig`): `TZ` (a TZif path, a zone name or a POSIX rule) when the environment is reachable through libc, else `/etc/localtime`, with the TZif footer's POSIX rule evaluated past the last listed transition; `GetTimeZoneInformation` on Windows. It formatted UTC.
 - `Environment.last_syntax_error_line`, the line a failed parse stopped at.
+- **llama.cpp semantics**, opt-in (`Environment.llama_cpp_semantics`, `src/llama_repr.zig`): where llama.cpp's engine departs from Jinja2, render as it does. See *llama.cpp departures* below. `compile()` takes the AST path whenever the flag is set, because the bytecode VM applies only the filter half.
+- **Usage statistics**, opt-in (`src/stats.zig`): with a `Stats` record active, the AST path records which bound values a render used and which operations it applied, keyed by address as provenance is. This is llama.cpp's capability probe (`common/jinja/caps.cpp`). While a record is active, renders allocate through a retaining arena (`ScopedArena.retainingAllocator`), so a freed copy's address cannot be reused and credited to the wrong value.
+- `time.fixed_timestamp` pins the wall clock `strftime_now` reads, so a harness can compare two engines' renders.
 
 ### Fixed
 
@@ -34,11 +37,24 @@ llamazig's `make jinja-diff`, which started at 26 of 68.
 - Statement keywords (`call`, `block`, `set`, ...) are names outside the statement position: `{% for call in calls %}`.
 - `x if cond` without `else` is undefined when false; `True`/`False` are literals; `-#}` trims after a comment.
 - `select`, `reject`, `selectattr`, `rejectattr` and `map` give `[]` for none and undefined, as llama.cpp's do.
+- **`loop.previtem` and `loop.nextitem` were the loop's own items, handed to a caller that frees what it gets**, on the AST path. They are now copies.
+
+### llama.cpp departures
+
+All of these apply only with `llama_cpp_semantics` set. The defaults stay Jinja2's. Each follows `common/jinja/runtime.cpp` and `value.cpp`, and each is pinned by `test/integration/llama_semantics.zig` (`zig build test:llama`).
+
+- **Writing values**: a list, mapping, none or boolean joined to a string with `+` or `~`, given to `string`, or given bare to a string filter (`capitalize`, `lower`, `replace`, `strip`/`trim`, `title`, `upper`, `wordcount`) reads as Python writes it: `{'k': 'v'}`, `None`, `True`. A filter given arguments (`x | replace('a', 'b')`) is not coerced.
+- **`tojson`** keeps a mapping's insertion order, takes Hugging Face's `ensure_ascii`, `indent`, `separators` and `sort_keys` (which raises), and writes floats as `std::ostream` does (`1e+06`).
+- **`sort`** compares numbers as numbers and anything with a string as strings, always case-sensitive, and keeps equal items in order. **`indent`** takes llama.cpp's `width`/`first`/`blank`. **`map`** takes only `attribute=` with `default`. **`items`** of none or undefined is `[]`.
+- **`==` and `!=`** are llama.cpp's equivalence: numbers by integer and double, and lists or mappings element by element, except that one holding a container equals nothing.
+- **Strictness**: an undefined or none operand raises unless it is joined to a string. The exceptions are `x in undefined`, which is false, and `none in x`, which is looked up like any value. `~` raises unless one side of its first pair is a string. Only a list or mapping iterates, and undefined iterates as empty. A subscript needs a list, mapping or string. A filter or method the value's type lacks (each type's `get_builtins()`) raises. An unknown name stays undefined rather than lenient's `""`.
+- **`namespace()`** is one shared object, so a macro's change to it is visible to its caller.
 
 ### Compatibility
 
 - Method calls and dict literals run on the AST path; a template using them no longer compiles to bytecode.
 - `''|default('x')` is now `''`, as in Jinja2; use `default('x', true)` for the old behaviour. Two tests were updated accordingly.
+- `Value.deepCopy` returns `std.mem.Allocator.Error!Value` rather than an inferred error set.
 
 ## [2.0.2] - 2026-09-30
 
