@@ -1518,6 +1518,19 @@ pub const Compiler = struct {
         // Create a mutable copy to avoid const issues
         var node_expr = node.node;
         var expr_val = try self.visitExpression(&node_expr, frame, ctx);
+        if (self.environment.llama_cpp_semantics and (node.op == .ADD or node.op == .SUB)) {
+            // llama.cpp's unary_expression (common/jinja/runtime.cpp, v0.5.0):
+            // an integer or a float, nothing else -- not a boolean, not a
+            // numeric string
+            switch (expr_val) {
+                .integer => |i| return if (node.op == .SUB) value_mod.Value{ .integer = -%i } else expr_val,
+                .float => |f| return if (node.op == .SUB) value_mod.Value{ .float = -f } else expr_val,
+                else => {
+                    expr_val.deinit(self.allocator);
+                    return exceptions.TemplateError.TypeError;
+                },
+            }
+        }
         defer expr_val.deinit(self.allocator);
         return switch (node.op) {
             .ADD => expr_val, // Unary plus - no change

@@ -36,6 +36,10 @@ pub const Parser = struct {
     allocator: std.mem.Allocator,
     /// Current expression nesting depth (bounded by `max_expr_depth`).
     expr_depth: usize = 0,
+    /// `Environment.llama_cpp_semantics`, read once: llama.cpp's parser
+    /// (common/jinja/parser.cpp, v0.5.0) binds a unary `+` or `-` tighter
+    /// than a filter, so `-n|abs` is `(-n)|abs`, and nests them.
+    llama_cpp_semantics: bool = false,
     /// A for-loop iterable suppresses a conditional expression only at its
     /// outer parse depth; parenthesized and collection expressions retain it.
     conditional_expression_suppression_depth: ?usize = null,
@@ -65,6 +69,7 @@ pub const Parser = struct {
             .stream = stream,
             .filename = filename,
             .allocator = allocator,
+            .llama_cpp_semantics = if (@hasField(Env, "llama_cpp_semantics")) env.llama_cpp_semantics else false,
         };
     }
 
@@ -1021,6 +1026,12 @@ pub const Parser = struct {
 
     /// Parse unary expression
     fn parseUnary(self: *Self) (exceptions.TemplateError || std.mem.Allocator.Error)!?nodes.Expression {
+        if (self.llama_cpp_semantics) {
+            // llama.cpp's parse_filter_expression over parse_unary_expression:
+            // the filters apply to the whole unary expression.
+            const operand = try self.parseUnaryLlama() orelse return null;
+            return try self.parseFilter(operand);
+        }
         if (self.stream.hasNext()) {
             const token = self.stream.current();
             if (token) |t| {
@@ -1053,6 +1064,32 @@ pub const Parser = struct {
         const primary_expr = try self.parsePrimary() orelse return null;
         // Parse filters on the primary expression
         return try self.parseFilter(primary_expr);
+    }
+
+    /// llama.cpp's `parse_unary_expression`: any number of unary `+` and `-`
+    /// over a call or member expression, with no filter between them.
+    fn parseUnaryLlama(self: *Self) (exceptions.TemplateError || std.mem.Allocator.Error)!?nodes.Expression {
+        if (self.expr_depth >= max_expr_depth) {
+            return exceptions.TemplateError.SyntaxError;
+        }
+        self.expr_depth += 1;
+        defer self.expr_depth -= 1;
+        const t = self.stream.current() orelse return null;
+        if (t.kind != .ADD and t.kind != .SUB) return try self.parsePrimary();
+        _ = self.stream.next();
+        self.skipWhitespace();
+        const operand = try self.parseUnaryLlama() orelse return exceptions.TemplateError.SyntaxError;
+        const unary_expr = try self.allocator.create(nodes.UnaryExpr);
+        unary_expr.* = nodes.UnaryExpr{
+            .base = nodes.Node{
+                .lineno = t.lineno,
+                .filename = t.filename,
+                .environment = self.environment,
+            },
+            .node = operand,
+            .op = t.kind,
+        };
+        return nodes.Expression{ .unary_expr = unary_expr };
     }
 
     /// Parse primary expression (literals, names, calls, etc.)
