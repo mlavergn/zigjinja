@@ -329,6 +329,53 @@ pub const Environment = struct {
         try self.addFilter("e", filters.BuiltinFilters.escape); // Alias for escape
     }
 
+    /// `iterable` and `sequence`: llama.cpp (v0.6.0, value.cpp) counts a
+    /// mapping, a list, a string and an undefined value under
+    /// `llama_cpp_semantics`.
+    fn iterableTest(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
+        if (llamaEnv(env)) return switch (val) {
+            .dict, .list, .string, .undefined => true,
+            else => false,
+        };
+        return tests.BuiltinTests.iterable(val, args, ctx, env);
+    }
+
+    fn sequenceTest(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
+        if (llamaEnv(env)) return switch (val) {
+            .dict, .list, .string, .undefined => true,
+            else => false,
+        };
+        return tests.BuiltinTests.sequence(val, args, ctx, env);
+    }
+
+    /// `sameas`: llama.cpp's (v0.6.0, value.cpp) answers by value for none,
+    /// booleans and integers in Python's small-int cache, by identity for
+    /// the rest, and never for an undefined operand. Strings and floats are
+    /// never the same here: upstream's are only when one value is compared
+    /// with itself, which a copied variable cannot tell apart.
+    fn sameasTest(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
+        if (!llamaEnv(env)) return tests.BuiltinTests.sameas(val, args, ctx, env);
+        if (args.len == 0) return false;
+        const other = args[0];
+        if (val == .undefined or other == .undefined) return false;
+        return switch (val) {
+            .null => other == .null,
+            .boolean => |x| other == .boolean and other.boolean == x,
+            .integer => |x| other == .integer and x >= -5 and x <= 256 and other.integer == x,
+            // a variable read here is a copy, so identity is approximated by
+            // equality: a container is the same as an equal one
+            .list => |x| other == .list and (other.list == x or (val.isEqual(other) catch false)),
+            .dict => |x| other == .dict and (other.dict == x or (val.isEqual(other) catch false)),
+            else => false,
+        };
+    }
+
+    fn llamaEnv(env: ?*anyopaque) bool {
+        const env_ptr = env orelse return false;
+        const self: *Self = @ptrCast(@alignCast(env_ptr));
+        return self.llama_cpp_semantics;
+    }
+
     fn filterExistsTest(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -402,10 +449,10 @@ pub const Environment = struct {
         try self.addTest("integer", tests.BuiltinTests.integer);
         try self.addTest("float", tests.BuiltinTests.float);
         try self.addTest("mapping", tests.BuiltinTests.mapping);
-        try self.addTest("sequence", tests.BuiltinTests.sequence);
-        try self.addTest("iterable", tests.BuiltinTests.iterable);
+        try self.addTest("sequence", sequenceTest);
+        try self.addTest("iterable", iterableTest);
         try self.addTest("callable", callableTest);
-        try self.addTest("sameas", tests.BuiltinTests.sameas);
+        try self.addTest("sameas", sameasTest);
         try self.addTest("escaped", tests.BuiltinTests.escaped);
         try self.addTest("in", tests.BuiltinTests.in);
         try self.addTest("filter", filterExistsTest);
@@ -437,6 +484,9 @@ pub const Environment = struct {
         }
         if (self.getTest("test")) |test_test| {
             test_test.pass_arg = .environment;
+        }
+        for ([_][]const u8{ "iterable", "sequence", "sameas" }) |name| {
+            if (self.getTest(name)) |t| t.pass_arg = .environment;
         }
     }
 

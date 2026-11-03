@@ -49,6 +49,7 @@ All of these apply only with `llama_cpp_semantics` set. The defaults stay Jinja2
 - **`==` and `!=`** are llama.cpp's equivalence: numbers by integer and double, and lists or mappings element by element, except that one holding a container equals nothing.
 - **Strictness**: an undefined or none operand raises unless it is joined to a string. The exceptions are `x in undefined`, which is false, and `none in x`, which is looked up like any value. `~` raises unless one side of its first pair is a string. Only a list or mapping iterates, and undefined iterates as empty. A subscript needs a list, mapping or string. A filter or method the value's type lacks (each type's `get_builtins()`) raises. An unknown name stays undefined rather than lenient's `""`.
 - **`namespace()`** is one shared object, so a macro's change to it is visible to its caller.
+- **Tests** (llama.cpp v0.6.0): a test takes one argument without parentheses when a literal, a list, a dict or a name follows it (`x is divisibleby 3`); `iterable` and `sequence` hold for a mapping, a list, a string and undefined; `sameas` answers by value for none, booleans and integers from -5 to 256, by identity for a list or mapping (approximated by equality, a variable being a copy), and never for a string, a float or an undefined operand.
 
 ### Compatibility
 

@@ -778,6 +778,13 @@ pub const Parser = struct {
         return exceptions.TemplateError.SyntaxError;
     }
 
+    /// A name llama.cpp's test parser stops at rather than reading as the
+    /// test's argument.
+    fn isLlamaTestStop(token: Token) bool {
+        if (token.kind != .NAME) return false;
+        return std.mem.eql(u8, token.value, "and") or std.mem.eql(u8, token.value, "or") or std.mem.eql(u8, token.value, "else");
+    }
+
     fn parseTest(self: *Self, left: nodes.Expression) ParseError!nodes.Expression {
         const is_token = self.stream.current() orelse return exceptions.TemplateError.SyntaxError;
         _ = self.stream.next();
@@ -804,6 +811,22 @@ pub const Parser = struct {
         errdefer {
             for (args.items) |*arg| arg.deinit(self.allocator);
             args.deinit(self.allocator);
+        }
+        // llama.cpp (v0.6.0, parser.cpp): a test takes one argument without
+        // parentheses -- `x is divisibleby 3` -- when a literal, a list, a
+        // dict or a name other than `and`, `or` and `else` follows it.
+        if (self.llama_cpp_semantics and args.items.len == 0) {
+            if (self.stream.current()) |next| {
+                const takes = switch (next.kind) {
+                    .STRING, .INTEGER, .FLOAT, .LBRACE, .LBRACKET, .NAME, .BOOLEAN, .NULL => true,
+                    else => false,
+                };
+                if (takes and !isLlamaTestStop(next)) {
+                    const arg = try self.parseUnaryLlama() orelse return exceptions.TemplateError.SyntaxError;
+                    try args.append(self.allocator, arg);
+                    self.skipWhitespace();
+                }
+            }
         }
         const test_expression = self.allocator.create(nodes.TestExpr) catch |err| {
             var owned_left = left;

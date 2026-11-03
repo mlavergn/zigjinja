@@ -218,3 +218,23 @@ test "a namespace is one object wherever it is passed" {
         .{ .source = "{% set ns = namespace(n=0) %}{% macro bump(x) %}{% set x.n = 1 %}{% endmacro %}{{ bump(ns) }}{{ ns.n }}", .expected = "1" },
     });
 }
+
+test "a test takes one argument without parentheses (v0.6.0)" {
+    try expectRenders(&.{
+        .{ .source = "{% if 6 is divisibleby 3 %}a{% endif %}{% if 7 is divisibleby 2 %}b{% endif %}", .expected = "a" },
+        .{ .source = "{% if 2 is eq 2 and 3 is ge 1 %}c{% endif %}", .expected = "c" },
+        .{ .source = "{{ 'x' if 2 is gt 1 else 'y' }}", .expected = "x" },
+    });
+}
+
+test "a mapping is iterable and a sequence (v0.6.0)" {
+    try expectRenders(&.{
+        .{ .source = "{% if {'a': 1} is iterable %}a{% endif %}{% if {'a': 1} is sequence %}b{% endif %}{% if 'ab' is sequence %}c{% endif %}{% if 1 is iterable %}d{% endif %}", .expected = "abc" },
+    });
+}
+
+test "sameas answers by value for none, booleans and small integers (v0.6.0)" {
+    try expectRenders(&.{
+        .{ .source = "{% if none is sameas none %}a{% endif %}{% if true is sameas true %}b{% endif %}{% if 256 is sameas 256 %}c{% endif %}{% if 257 is sameas 257 %}d{% endif %}{% if 1 is sameas true %}e{% endif %}{% if 'a' is sameas 'a' %}f{% endif %}", .expected = "abc" },
+    });
+}
