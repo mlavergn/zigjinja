@@ -314,9 +314,7 @@ test "renderWithOptions with timeout succeeds for quick templates" {
 /// - `options`: The limits to render under.
 /// - `expected`: The error both paths must return.
 fn expectLimit(source: []const u8, options: environment.RenderOptions, expected: anyerror) !void {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -350,9 +348,7 @@ test "renderWithOptions stops a render that allocates past max_bytes" {
 }
 
 test "renderWithOptions leaves a render within its limits alone" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();

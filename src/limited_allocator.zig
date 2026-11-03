@@ -98,13 +98,17 @@ test "limited allocator refuses past its budget and says so" {
 
     const first = try budget.alloc(u8, 48);
     defer budget.free(first);
+    try std.testing.expectEqual(48, limited.used);
     try std.testing.expect(!limited.exceeded);
 
+    // A refused request is not counted.
     try std.testing.expectError(error.OutOfMemory, budget.alloc(u8, 32));
+    try std.testing.expectEqual(48, limited.used);
     try std.testing.expect(limited.exceeded);
 
     // A free does not refund: the budget counts what was handed out.
     const second = try budget.alloc(u8, 16);
     budget.free(second);
+    try std.testing.expectEqual(64, limited.used);
     try std.testing.expectError(error.OutOfMemory, budget.alloc(u8, 1));
 }

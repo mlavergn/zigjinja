@@ -11,7 +11,7 @@ This is `zigjinja` — a Jinja2-compatible template engine in pure Zig, modeled 
 
 ## Toolchain
 
-Zig **0.17.0**, declared as `minimum_zig_version` in `build.zig.zon` and what is installed. The port from 0.16.0 is complete: every build step passes, **790 tests across 100 steps** are green, and `bench-check` still gates.
+Zig **0.17.0**, declared as `minimum_zig_version` in `build.zig.zon` and what is installed. The port from 0.16.0 is complete: every build step passes, **795 tests across 100 steps** are green, and `bench-check` still gates.
 
 Two decisions from that migration constrain how you write new code here:
 
@@ -97,6 +97,8 @@ The pipeline is `lexer → parser → nodes (AST) → optimizer → compiler →
 - **A new statement or expression form must be handled in both backends, or explicitly added to the fallback list.** Silently supporting it in only one means the template's behavior depends on whether some unrelated feature elsewhere in the file forced the AST path.
 - `src/semantics.zig` exists precisely so the two cannot drift on operators: binary/unary/comparison semantics live there and both backends call in. Put shared expression behavior there, not in one backend.
 - Async always uses the AST path — `renderAsync` ignores bytecode because the async executor is incomplete (`src/compiler.zig:250`).
+
+**`RenderOptions` limits (`timeout_ms`, `max_depth`, `max_bytes`) are enforced by both backends, and only `renderWithOptions` installs them.** It copies the options into `ctx.render_options`, where both read them: the AST path checks `render_timer` and `Compiler.macro_depth` in `callMacro`; the VM calls `checkTimeout` from `executeRange` (one branch per instruction, a clock read every `timeout_stride`) and bounds `macro_frames` in its macro call. A new loop or call construct needs the same check in both, or a template escapes a limit by which backend it landed on. `max_bytes` puts `src/limited_allocator.zig` over the render arena; it counts growth and never refunds a free, so it bounds work as well as footprint. A refusal is recognised by `LimitedAllocator.exceeded`, not by the error that surfaced, because filters and globals remap `OutOfMemory` to `RuntimeError` on the way out — `overBudget` turns any failure after a refusal into `LimitExceeded`. The options stay on the `Context` afterwards, and the backends then disagree: a later plain `render` with that context gets the depth check on both, the timeout on the VM only (the AST timer is set by `renderWithOptions` alone), and the byte budget on neither.
 
 Two public API surfaces, both used in-tree:
 

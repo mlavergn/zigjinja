@@ -318,8 +318,9 @@ pub const CompiledTemplate = struct {
         defer scoped.release();
 
         // A byte budget sits over the arena, so every intermediate value counts.
-        var limited = limited_allocator.LimitedAllocator.init(renderAllocator(&scoped), options.max_bytes orelse std.math.maxInt(usize));
-        const arena_alloc = if (options.max_bytes != null) limited.allocator() else renderAllocator(&scoped);
+        const render_alloc = renderAllocator(&scoped);
+        var limited = limited_allocator.LimitedAllocator.init(render_alloc, options.max_bytes orelse std.math.maxInt(usize));
+        const arena_alloc = if (options.max_bytes != null) limited.allocator() else render_alloc;
 
         // Check timeout before starting
         if (options.timeout_ms) |timeout| {
@@ -376,11 +377,15 @@ pub const CompiledTemplate = struct {
 
     /// Report a byte-budget refusal as the limit rather than as the machine running out.
     ///
+    /// A refused allocation surfaces as `OutOfMemory` or, where a filter or a
+    /// global maps its failures, as `RuntimeError`, so the budget's own record is
+    /// what decides: once it has refused, the render failed for the limit.
+    ///
     /// - `err`: The error the render failed with.
     /// - `limited`: The budget the render ran under.
-    /// - Returns: `LimitExceeded` for an `OutOfMemory` the budget caused, else `err`.
+    /// - Returns: `LimitExceeded` once the budget has refused anything, else `err`.
     fn overBudget(err: anyerror, limited: *const limited_allocator.LimitedAllocator) anyerror {
-        if (err == error.OutOfMemory and limited.exceeded) return exceptions.TemplateError.LimitExceeded;
+        if (limited.exceeded) return exceptions.TemplateError.LimitExceeded;
         return err;
     }
 

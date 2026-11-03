@@ -123,6 +123,19 @@ env.undefined_behavior = .strict;
 
 `Environment` also supports custom delimiters, line-statement prefixes, newline handling, cache sizing, auto-reload, sandbox mode, and async mode.
 
+To render a template whose author you don't trust to keep it small, bound the render with `renderWithOptions`. Each limit is off when null:
+
+```zig
+const output = try compiled.renderWithOptions(&ctx, allocator, .{
+    .timeout_ms = 1000, // past it: error.TimeoutError
+    .max_depth = 64, // macro calls nested past it: error.LimitExceeded
+    .max_bytes = 16 * 1024 * 1024, // allocated past it: error.LimitExceeded
+});
+defer allocator.free(output);
+```
+
+`max_bytes` counts every byte the render allocates for intermediate values, without refunding frees, so it bounds the work done as well as the memory held. Both execution backends apply all three limits.
+
 `env.llama_cpp_semantics = true` renders as llama.cpp's chat-template engine does. It is off by default. When it is on:
 
 - a list, mapping, none or boolean concatenated to a string, given to a string filter, or passed to `string` reads as Python writes it (`{'k': 'v'}`, `None`, `True`)
@@ -263,7 +276,7 @@ See [test/README.md](test/README.md) for the complete test-step list, benchmark 
 - Imports, includes, inheritance, filter blocks, dict literals, method calls, and some complex assignments currently use the AST path.
 - Chat templates render as llama.cpp's own engine renders them: all 68 templates in its `models/templates/`, over a fixed set of conversations, agree in text, errors and input marking (llamazig's `make jinja-diff`). Where llama.cpp departs from Jinja2 the engine follows Jinja2 unless a shipped template depends on the difference: `default` treats none as missing, as llama.cpp does, while `split()` with no separator splits on whitespace runs, as Python does.
 - Usage statistics and input provenance are written only by the AST interpreter. While either record is active, `render` uses it even for a template compiled to bytecode, and `compile()` always picks it when `llama_cpp_semantics` is set.
-- Sandboxing and async APIs exist, but applications should validate their own security and concurrency requirements.
+- Sandboxing and async APIs exist, but applications should validate their own security and concurrency requirements. The sandbox restricts what a template can reach, not how long it runs; pair it with `renderWithOptions` limits for untrusted templates.
 - The production chat-template suite is representative, not an exhaustive proof of compatibility with every tokenizer template.
 
 ## License
