@@ -129,6 +129,8 @@ pub const async_utils = @import("async_utils.zig");
 pub const diagnostics = @import("diagnostics.zig");
 /// Counting allocator - allocation tracking for profiling
 pub const counting_allocator = @import("counting_allocator.zig");
+/// Limited allocator - the byte budget behind `RenderOptions.max_bytes`
+pub const limited_allocator = @import("limited_allocator.zig");
 /// Optimized loop context - zero-allocation loop iteration
 pub const loop_context = @import("loop_context.zig");
 /// Render arena - bulk memory allocation for rendering

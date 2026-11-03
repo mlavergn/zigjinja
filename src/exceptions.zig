@@ -112,6 +112,8 @@ pub const TemplateError = error{
     BreakError,
     /// Execution timeout exceeded
     TimeoutError,
+    /// A render limit other than time was exceeded: macro nesting or memory
+    LimitExceeded,
 };
 
 /// Template stack entry for tracking template call chain

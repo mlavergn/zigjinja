@@ -14,6 +14,7 @@ const bytecode_mod = @import("bytecode.zig");
 const loop_context_mod = @import("loop_context.zig");
 const value_pool = @import("value_pool.zig");
 const render_arena = @import("render_arena.zig");
+const limited_allocator = @import("limited_allocator.zig");
 const semantics = @import("semantics.zig");
 const filters_mod = @import("filters.zig");
 const time = @import("time.zig");
@@ -273,20 +274,23 @@ pub const CompiledTemplate = struct {
     ///
     /// This method provides enhanced rendering with:
     /// - **Timeout enforcement**: Fails fast with TimeoutError if rendering exceeds timeout_ms
+    /// - **Nesting and memory limits**: Fails with LimitExceeded past max_depth or max_bytes
     /// - **Debug tracing**: Logs filter/test execution with timing when debug_trace is enabled
     ///
-    /// Use this for debugging hangs and performance issues.
+    /// Use this for debugging hangs and performance issues, and for rendering
+    /// a template whose author is not trusted to keep it small.
     ///
     /// # Arguments
     /// - `ctx`: Context containing variables and template state
     /// - `allocator`: Memory allocator for rendering
-    /// - `options`: RenderOptions with timeout_ms and debug_trace settings
+    /// - `options`: RenderOptions with the limits and debug_trace settings
     ///
     /// # Returns
     /// Rendered template output as a string. The caller is responsible for freeing the memory.
     ///
     /// # Errors
     /// - `error.TimeoutError` - Rendering exceeded timeout_ms
+    /// - `error.LimitExceeded` - Macro calls nested past max_depth, or the render allocated past max_bytes
     /// - Template rendering errors
     /// - `error.OutOfMemory` - Memory allocation failed
     ///
@@ -313,7 +317,9 @@ pub const CompiledTemplate = struct {
         var scoped = try render_arena.acquire(allocator);
         defer scoped.release();
 
-        const arena_alloc = renderAllocator(&scoped);
+        // A byte budget sits over the arena, so every intermediate value counts.
+        var limited = limited_allocator.LimitedAllocator.init(renderAllocator(&scoped), options.max_bytes orelse std.math.maxInt(usize));
+        const arena_alloc = if (options.max_bytes != null) limited.allocator() else renderAllocator(&scoped);
 
         // Check timeout before starting
         if (options.timeout_ms) |timeout| {
@@ -326,11 +332,12 @@ pub const CompiledTemplate = struct {
             }
         }
 
-        // Use bytecode if available, otherwise use AST interpretation
+        // Use bytecode if available, otherwise use AST interpretation. The VM
+        // reads the limits from `ctx.render_options`, set above.
         const result = if (self.executableBytecode()) |bc| blk: {
             var vm = bytecode_mod.BytecodeVM.init(arena_alloc, bc, ctx);
             defer vm.deinit();
-            break :blk try vm.execute();
+            break :blk vm.execute() catch |err| return overBudget(err, &limited);
         } else blk: {
             // Fall back to AST interpretation with timeout checking
             var compiler_inst = Compiler.init(self.environment, self.template.base.filename, arena_alloc);
@@ -344,7 +351,7 @@ pub const CompiledTemplate = struct {
             var frame = Frame.init("root", null, arena_alloc);
             defer frame.deinit();
 
-            break :blk try compiler_inst.visitTemplate(self.template, &frame, ctx);
+            break :blk compiler_inst.visitTemplate(self.template, &frame, ctx) catch |err| return overBudget(err, &limited);
         };
 
         // Final timeout check
@@ -365,6 +372,16 @@ pub const CompiledTemplate = struct {
 
         // Copy result to caller's allocator (only allocation that escapes arena)
         return try allocator.dupe(u8, result);
+    }
+
+    /// Report a byte-budget refusal as the limit rather than as the machine running out.
+    ///
+    /// - `err`: The error the render failed with.
+    /// - `limited`: The budget the render ran under.
+    /// - Returns: `LimitExceeded` for an `OutOfMemory` the budget caused, else `err`.
+    fn overBudget(err: anyerror, limited: *const limited_allocator.LimitedAllocator) anyerror {
+        if (err == error.OutOfMemory and limited.exceeded) return exceptions.TemplateError.LimitExceeded;
+        return err;
     }
 
     /// Deinitialize the compiled template
@@ -420,6 +437,8 @@ pub const Compiler = struct {
     render_timer: ?time.Timer = null,
     render_timeout_ms: ?u64 = null,
     debug_trace: bool = false,
+    /// Macro calls in progress, checked against `RenderOptions.max_depth`
+    macro_depth: usize = 0,
 
     const Self = @This();
 
@@ -2489,6 +2508,13 @@ pub const Compiler = struct {
 
     /// Helper function to call a macro with arguments
     fn callMacro(self: *Self, macro: *nodes.Macro, args: []nodes.Expression, kwargs: std.StringHashMap(nodes.Expression), frame: *Frame, ctx: *context.Context, caller: ?value_mod.Value) ![]const u8 {
+        // A macro that calls itself would otherwise recurse until the stack runs out.
+        if (ctx.render_options.max_depth) |limit| {
+            if (self.macro_depth >= limit) return exceptions.TemplateError.LimitExceeded;
+        }
+        self.macro_depth += 1;
+        defer self.macro_depth -= 1;
+
         var macro_frame = Frame.init("macro", frame, self.allocator);
         defer macro_frame.deinit();
         var used_kwargs = std.StringHashMap(void).init(self.allocator);

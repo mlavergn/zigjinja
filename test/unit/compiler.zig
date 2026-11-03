@@ -307,6 +307,72 @@ test "renderWithOptions with timeout succeeds for quick templates" {
     try testing.expectEqualStrings("Quick: 3", result);
 }
 
+/// Render `source` with `options` through the bytecode VM and through the AST,
+/// expecting both to fail with `expected`.
+///
+/// - `source`: The template.
+/// - `options`: The limits to render under.
+/// - `expected`: The error both paths must return.
+fn expectLimit(source: []const u8, options: environment.RenderOptions, expected: anyerror) !void {
+    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
+    defer _ = gpa.deinit();
+    const allocator = gpa.allocator();
+
+    var env = environment.Environment.init(allocator);
+    defer env.deinit();
+    const template = try env.fromString(source, "limits");
+
+    for ([_]bool{ true, false }) |use_bytecode| {
+        var comp = compiler.Compiler.init(&env, "limits", allocator);
+        defer comp.deinit();
+        var compiled = try comp.compile(template, use_bytecode);
+        defer compiled.deinit();
+
+        var vars = std.StringHashMap(value.Value).init(allocator);
+        defer vars.deinit();
+        var ctx = try context.Context.init(&env, vars, "limits", allocator);
+        defer ctx.deinit();
+
+        try testing.expectError(expected, compiled.renderWithOptions(&ctx, allocator, options));
+    }
+}
+
+test "renderWithOptions stops a macro that calls itself at max_depth" {
+    try expectLimit("{% macro f(n) %}{{ f(n) }}{% endmacro %}{{ f(1) }}", .{ .max_depth = 32 }, error.LimitExceeded);
+}
+
+test "renderWithOptions stops nested loops at timeout_ms" {
+    try expectLimit("{% for i in range(20000) %}{% for j in range(20000) %}{% endfor %}{% endfor %}", .{ .timeout_ms = 50 }, error.TimeoutError);
+}
+
+test "renderWithOptions stops a render that allocates past max_bytes" {
+    try expectLimit("{% for i in range(1000000) %}{{ i }}{% endfor %}", .{ .max_bytes = 1024 * 1024 }, error.LimitExceeded);
+}
+
+test "renderWithOptions leaves a render within its limits alone" {
+    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
+    defer _ = gpa.deinit();
+    const allocator = gpa.allocator();
+
+    var env = environment.Environment.init(allocator);
+    defer env.deinit();
+    const template = try env.fromString("{% macro f(n) %}{% if n > 0 %}{{ n }}{{ f(n - 1) }}{% endif %}{% endmacro %}{{ f(5) }}", "limits");
+
+    var comp = compiler.Compiler.init(&env, "limits", allocator);
+    defer comp.deinit();
+    var compiled = try comp.compile(template, true);
+    defer compiled.deinit();
+
+    var vars = std.StringHashMap(value.Value).init(allocator);
+    defer vars.deinit();
+    var ctx = try context.Context.init(&env, vars, "limits", allocator);
+    defer ctx.deinit();
+
+    const result = try compiled.renderWithOptions(&ctx, allocator, .{ .timeout_ms = 10000, .max_depth = 32, .max_bytes = 1024 * 1024 });
+    defer allocator.free(result);
+    try testing.expectEqualStrings("54321", result);
+}
+
 /// Render `source` through `Runtime.renderString` with llama.cpp semantics
 /// set as `llama`, no variables bound.
 ///

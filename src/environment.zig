@@ -27,6 +27,13 @@ pub const RenderOptions = struct {
     /// Enable debug tracing for filter/test execution
     /// When true, logs entry/exit and timing for each filter/test call
     debug_trace: bool = false,
+    /// Deepest macro calls may nest (null = no limit)
+    /// A call past it fails with LimitExceeded rather than exhausting the stack
+    max_depth: ?usize = null,
+    /// Bytes a render may allocate for its intermediate values (null = no limit)
+    /// Counted as allocated, not as live, so it bounds the work as well as the
+    /// footprint; past it the render fails with LimitExceeded
+    max_bytes: ?usize = null,
 };
 
 /// Re-export cache types for convenience

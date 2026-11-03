@@ -5,6 +5,7 @@ const value_mod = @import("value.zig");
 const exceptions = @import("exceptions.zig");
 const context = @import("context.zig");
 const environment = @import("environment.zig");
+const time = @import("time.zig");
 const semantics = @import("semantics.zig");
 const types = @import("bytecode_types.zig");
 const Instruction = types.Instruction;
@@ -76,6 +77,13 @@ pub const BytecodeVM = struct {
     macro_frames: std.ArrayList(MacroFrame),
     /// Recursion depth of evaluateConstantExpr (bounded; see that function)
     const_eval_depth: usize = 0,
+    /// Started when `RenderOptions.timeout_ms` is set, for `checkTimeout`
+    render_timer: ?time.Timer = null,
+    /// Instructions run, so the clock is read only every `timeout_stride` of them
+    steps: u32 = 0,
+
+    /// Instructions between clock reads while a timeout is set
+    const timeout_stride: u32 = 4096;
 
     const Self = @This();
     const Value = value_mod.Value;
@@ -214,6 +222,7 @@ pub const BytecodeVM = struct {
             .locals_count = 0,
             .runtime_macros = std.StringHashMap(u32).init(allocator),
             .macro_frames = std.ArrayList(MacroFrame).empty,
+            .render_timer = if (ctx.render_options.timeout_ms != null) time.Timer.start() else null,
         };
     }
 
@@ -1264,8 +1273,27 @@ pub const BytecodeVM = struct {
         while (pc < bounded_end) {
             const instruction = self.bytecode.instructions.items[@intCast(pc)];
             pc += 1;
+            if (self.render_timer != null) {
+                @branchHint(.unlikely);
+                try self.checkTimeout();
+            }
             if (try self.executeInstruction(instruction, &pc, output)) break;
         }
+    }
+
+    /// Fail the render once it has run past `RenderOptions.timeout_ms`.
+    ///
+    /// Loops are jumps inside `executeRange`, so counting its instructions sees
+    /// every iteration; the clock is read only every `timeout_stride` of them.
+    ///
+    /// - `self`: The VM, whose `render_timer` is set.
+    /// - Returns: Nothing; `TimeoutError` once the time is spent.
+    fn checkTimeout(self: *Self) !void {
+        self.steps +%= 1;
+        if (self.steps % timeout_stride != 0) return;
+        const timer = self.render_timer orelse return;
+        const limit = self.context.render_options.timeout_ms orelse return;
+        if (timer.elapsedMs() > limit) return exceptions.TemplateError.TimeoutError;
     }
 
     /// Execute bytecode and return result string
@@ -1406,6 +1434,11 @@ pub const BytecodeVM = struct {
         };
 
         const macro_info = &self.bytecode.macros.items[@intCast(macro_idx)];
+
+        // A macro that calls itself would otherwise recurse until the stack runs out.
+        if (self.context.render_options.max_depth) |limit| {
+            if (self.macro_frames.items.len >= limit) return exceptions.TemplateError.LimitExceeded;
+        }
 
         // Create new macro frame
         var frame = MacroFrame{
