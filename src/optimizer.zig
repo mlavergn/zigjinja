@@ -65,28 +65,45 @@ const nodes = @import("nodes.zig");
 const value_mod = @import("value.zig");
 const semantics = @import("semantics.zig");
 
-/// Optimizer for template AST
-/// Performs optimizations like constant folding, dead code elimination, etc.
+/// Rewrites a template AST in place: dead-branch removal, empty-output pruning and
+/// constant folding of conditions.
 pub const Optimizer = struct {
+    /// Allocator folded values are drawn from and removed nodes were allocated with.
     allocator: std.mem.Allocator,
 
     const Self = @This();
 
-    /// Initialize a new optimizer
+    /// Creates an optimizer.
+    ///
+    /// - `allocator`: Allocator the template's nodes were allocated with; removed nodes
+    ///   are freed through it.
+    /// - Returns: The optimizer; it owns nothing and needs no deinit.
     pub fn init(allocator: std.mem.Allocator) Self {
         return Self{
             .allocator = allocator,
         };
     }
 
-    /// Optimize a template AST
+    /// Runs every pass over `template`: `removeDeadCode`, then `optimizeOutput`.
+    ///
+    /// - `template`: Template to rewrite in place.
+    /// - Returns: Nothing; fails on allocation, with `error.RuntimeError` when statements
+    ///   nest 256 deep, or with a folding error from a constant `if` condition.
     pub fn optimize(self: *Self, template: *nodes.Template) !void {
         // Perform all optimization passes
         try self.removeDeadCode(template);
         try self.optimizeOutput(template);
     }
 
-    /// Optimize an expression by performing constant folding
+    /// Evaluates `expr` at compile time when it is built only from literals.
+    ///
+    /// Literals, and binary, unary and conditional expressions over them, fold; anything
+    /// else yields null. A binary expression whose evaluation fails with an error other
+    /// than allocation, overflow or undefined also yields null, keeping its runtime error.
+    /// The expression itself is not rewritten.
+    ///
+    /// - `expr`: Expression to fold.
+    /// - Returns: The folded value, owned by the caller, or null when it is not constant.
     pub fn optimizeExpression(self: *Self, expr: *nodes.Expression) (std.mem.Allocator.Error || error{ Overflow, InvalidCharacter, UndefinedError })!?value_mod.Value {
         return switch (expr.*) {
             .string_literal => |lit| value_mod.Value{ .string = try self.allocator.dupe(u8, lit.value) },
@@ -187,8 +204,16 @@ pub const Optimizer = struct {
         };
     }
 
-    /// Remove dead code from template
-    /// Removes unreachable code (e.g., after return statements, false conditions, etc.)
+    /// Removes unreachable code from the template body and every block.
+    ///
+    /// An `if` whose condition folds to a constant is replaced by the branch it takes:
+    /// its body when true, its else body when false, nothing when false with no else.
+    /// An `if` with `elif`s is replaced only when its condition folds true. Other
+    /// branches are walked recursively.
+    ///
+    /// - `template`: Template to rewrite in place; removed nodes are freed.
+    /// - Returns: Nothing; fails on allocation, with `error.RuntimeError` when statements
+    ///   nest 256 deep, or with a folding error from a constant `if` condition.
     pub fn removeDeadCode(self: *Self, template: *nodes.Template) !void {
         // Optimize template body
         try self.optimizeStatements(&template.body, 0);
@@ -298,8 +323,16 @@ pub const Optimizer = struct {
         }
     }
 
-    /// Optimize output statements
-    /// Merges consecutive output statements, removes empty outputs
+    /// Prunes output statements across the template body and every block.
+    ///
+    /// Merges consecutive output statements, removes empty outputs. An output is merged
+    /// into its predecessor only when the predecessor holds plain text and no
+    /// expressions, so text and expressions keep their order. `elif` bodies are not
+    /// walked.
+    ///
+    /// - `template`: Template to rewrite in place; removed nodes are freed.
+    /// - Returns: Nothing; fails on allocation or with `error.RuntimeError` when
+    ///   statements nest 256 deep.
     pub fn optimizeOutput(self: *Self, template: *nodes.Template) !void {
         // Optimize template body
         try self.optimizeOutputStatements(&template.body, 0);

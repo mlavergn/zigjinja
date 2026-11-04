@@ -1,3 +1,4 @@
+//! Compiles and renders a template, reporting which execution backend ran it.
 const std = @import("std");
 const mod = @import("module.zig");
 
@@ -13,10 +14,14 @@ const mod = @import("module.zig");
 /// and the two must agree on every template — a demo that makes the choice
 /// visible is a demo that makes disagreement visible.
 pub const Backend = enum {
+    /// The bytecode VM: `compile` produced a `Bytecode`.
     bytecode,
+    /// The tree-walking AST interpreter: `compile` fell back.
     ast,
 
     /// Reports the backend's name for display.
+    ///
+    /// - Returns: A human-readable name, a static string.
     pub fn label(self: Backend) []const u8 {
         return switch (self) {
             .bytecode => "bytecode VM",

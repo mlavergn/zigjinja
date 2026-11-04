@@ -22,7 +22,10 @@
 const std = @import("std");
 const diagnostics = @import("diagnostics.zig");
 
-/// Counting allocator that wraps another allocator and tracks allocation statistics
+/// An allocator that delegates to another and counts what passes through it.
+///
+/// Requests are counted before they reach `parent`, so an allocation the parent
+/// refuses still shows in the counters.
 pub const CountingAllocator = struct {
     /// The underlying allocator to delegate to
     parent: std.mem.Allocator,
@@ -50,14 +53,22 @@ pub const CountingAllocator = struct {
 
     const Self = @This();
 
-    /// Initialize a counting allocator wrapping another allocator
+    /// Wraps `parent` with zeroed counters.
+    ///
+    /// - `parent`: The allocator every request is passed on to.
+    /// - Returns: The initialised value.
     pub fn init(parent: std.mem.Allocator) Self {
         return Self{
             .parent = parent,
         };
     }
 
-    /// Initialize with diagnostics tracking
+    /// Wraps `parent` with zeroed counters that also feed `diag`.
+    ///
+    /// - `parent`: The allocator every request is passed on to.
+    /// - `diag`: Diagnostics that each allocation and free is recorded into; must
+    ///   outlive the allocator.
+    /// - Returns: The initialised value.
     pub fn initWithDiagnostics(parent: std.mem.Allocator, diag: *diagnostics.RenderDiagnostics) Self {
         return Self{
             .parent = parent,
@@ -65,7 +76,9 @@ pub const CountingAllocator = struct {
         };
     }
 
-    /// Get an allocator interface for this counting allocator
+    /// Reports the allocator interface over these counters.
+    ///
+    /// - Returns: The allocator; valid while `self` stays at its address.
     pub fn allocator(self: *Self) std.mem.Allocator {
         return .{
             .ptr = self,
@@ -78,7 +91,7 @@ pub const CountingAllocator = struct {
         };
     }
 
-    /// Reset all counters to zero
+    /// Resets all counters to zero; `diag` is untouched.
     pub fn reset(self: *Self) void {
         self.allocation_count = 0;
         self.deallocation_count = 0;
@@ -88,7 +101,9 @@ pub const CountingAllocator = struct {
         self.resize_count = 0;
     }
 
-    /// Get a summary of allocation statistics
+    /// Snapshots the counters.
+    ///
+    /// - Returns: The current statistics, by value.
     pub fn getStats(self: *const Self) AllocationStats {
         return .{
             .allocation_count = self.allocation_count,
@@ -100,7 +115,7 @@ pub const CountingAllocator = struct {
         };
     }
 
-    /// Print a summary of allocation statistics
+    /// Prints the counters to standard error.
     pub fn printStats(self: *const Self) void {
         std.debug.print(
             \\Allocation Statistics:
@@ -233,21 +248,33 @@ pub const CountingAllocator = struct {
     }
 };
 
-/// Allocation statistics snapshot
+/// A snapshot of a `CountingAllocator`'s counters.
 pub const AllocationStats = struct {
+    /// Allocations made.
     allocation_count: u64,
+    /// Frees made.
     deallocation_count: u64,
+    /// Bytes allocated, cumulative, frees not subtracted.
     total_bytes: u64,
+    /// Bytes outstanding (allocated minus freed).
     current_bytes: u64,
+    /// Largest `current_bytes` seen.
     peak_bytes: u64,
+    /// Successful resizes and remaps.
     resize_count: u64,
 
-    /// Check if there are memory leaks (allocations != deallocations)
+    /// Reports whether any bytes are still outstanding.
+    ///
+    /// Judged by `current_bytes`, not by comparing allocation and free counts.
+    ///
+    /// - Returns: True when `current_bytes` is non-zero.
     pub fn hasLeaks(self: *const AllocationStats) bool {
         return self.current_bytes > 0;
     }
 
-    /// Get number of outstanding allocations
+    /// Reports how many allocations have not been freed.
+    ///
+    /// - Returns: Allocations minus frees, saturating at zero.
     pub fn outstandingAllocations(self: *const AllocationStats) u64 {
         if (self.allocation_count >= self.deallocation_count) {
             return self.allocation_count - self.deallocation_count;
@@ -256,14 +283,19 @@ pub const AllocationStats = struct {
     }
 };
 
-/// Scoped counting allocator that automatically tracks within a scope
+/// A counting allocator that reports what happened since it was created.
 pub const ScopedCountingAllocator = struct {
+    /// The counters, over the parent allocator.
     counting: CountingAllocator,
+    /// The counters at creation, which `getDelta` subtracts.
     start_stats: AllocationStats,
 
     const Self = @This();
 
-    /// Create a scoped counting allocator
+    /// Wraps `parent` and records the starting counters.
+    ///
+    /// - `parent`: The allocator every request is passed on to.
+    /// - Returns: The initialised value.
     pub fn init(parent: std.mem.Allocator) Self {
         var counting = CountingAllocator.init(parent);
         return Self{
@@ -272,12 +304,17 @@ pub const ScopedCountingAllocator = struct {
         };
     }
 
-    /// Get the allocator
+    /// Reports the allocator interface over these counters.
+    ///
+    /// - Returns: The allocator; valid while `self` stays at its address.
     pub fn allocator(self: *Self) std.mem.Allocator {
         return self.counting.allocator();
     }
 
-    /// Get delta from start
+    /// Reports the counters relative to creation.
+    ///
+    /// - Returns: Counts and totals since `init`; `current_bytes` and `peak_bytes`
+    ///   are absolute.
     pub fn getDelta(self: *const Self) AllocationStats {
         const current = self.counting.getStats();
         return .{
@@ -291,7 +328,9 @@ pub const ScopedCountingAllocator = struct {
     }
 };
 
-// Tests
+// -----------------------------------------------------------------------------
+// Unit Tests
+
 test "CountingAllocator basic operations" {
     var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();

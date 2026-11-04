@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 
 const qwen3_coder_next = @embedFile("templates/qwen3-coder-next.jinja");
@@ -8,7 +7,7 @@ const qwen3_coder_next = @embedFile("templates/qwen3-coder-next.jinja");
 // 5ef70112a1ff19c05324ff889dd30405b1002044.
 
 fn renderTemplate(template: []const u8, json_source: []const u8) ![]const u8 {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     var parsed = try std.json.parseFromSlice(std.json.Value, allocator, json_source, .{});
     defer parsed.deinit();
 
@@ -47,8 +46,8 @@ test "filtered mapping iteration preserves string keys for macro subscripts" {
         \\{{- render_extra_keys(payload, ['handled']) }}
     ;
     const output = try renderTemplate(template, "{\"payload\":{\"handled\":\"skip\",\"extra\":\"value\"}}");
-    defer testing.allocator.free(output);
-    try testing.expectEqualStrings("<extra>value</extra>", output);
+    defer std.testing.allocator.free(output);
+    try std.testing.expectEqualStrings("<extra>value</extra>", output);
 }
 
 test "mapping macro does not subscript non-mapping arguments" {
@@ -61,8 +60,8 @@ test "mapping macro does not subscript non-mapping arguments" {
         \\{{- render_extra_keys(payload) }}
     ;
     const output = try renderTemplate(template, "{\"payload\":\"plain text\"}");
-    defer testing.allocator.free(output);
-    try testing.expectEqualStrings("", output);
+    defer std.testing.allocator.free(output);
+    try std.testing.expectEqualStrings("", output);
 }
 
 test "bytecode mapping iteration yields keys that can subscript the mapping" {
@@ -70,8 +69,8 @@ test "bytecode mapping iteration yields keys that can subscript the mapping" {
         "{% for key in payload %}<{{ key }}>{{ payload[key] }}</{{ key }}>{% endfor %}",
         "{\"payload\":{\"extra\":\"value\"}}",
     );
-    defer testing.allocator.free(output);
-    try testing.expectEqualStrings("<extra>value</extra>", output);
+    defer std.testing.allocator.free(output);
+    try std.testing.expectEqualStrings("<extra>value</extra>", output);
 }
 
 test "filtered loop retains nested conditional expressions in its iterable" {
@@ -79,16 +78,16 @@ test "filtered loop retains nested conditional expressions in its iterable" {
         "{% for item in ([1] if true else [2]) if item == 1 %}{{ item }}{% endfor %}",
         "{}",
     );
-    defer testing.allocator.free(output);
-    try testing.expectEqualStrings("1", output);
+    defer std.testing.allocator.free(output);
+    try std.testing.expectEqualStrings("1", output);
 }
 
 test "malformed filtered loop recovery releases partial expressions" {
     // `for ... if` with no condition is malformed, and is now reported as such
     // rather than recovered from and left to fail later as UndefinedError. The
     // test's subject is unchanged: recovery must release the partial expressions
-    // it built, which `testing.allocator` is what checks.
-    try testing.expectError(
+    // it built, which `std.testing.allocator` is what checks.
+    try std.testing.expectError(
         error.SyntaxError,
         renderTemplate(
             "{% for key in payload if %}{{ key }}{% endfor %}",
@@ -98,7 +97,7 @@ test "malformed filtered loop recovery releases partial expressions" {
 }
 
 test "environment trailing newline policy matches Jinja" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     var vars = std.StringHashMap(zigjinja.Value).init(allocator);
     defer vars.deinit();
 
@@ -109,12 +108,12 @@ test "environment trailing newline policy matches Jinja" {
 
     const stripped = try runtime.renderString("line\n", vars, "default-newline-policy");
     defer allocator.free(stripped);
-    try testing.expectEqualStrings("line", stripped);
+    try std.testing.expectEqualStrings("line", stripped);
 
     environment.keep_trailing_newline = true;
     const preserved = try runtime.renderString("line\n", vars, "preserve-newline-policy");
     defer allocator.free(preserved);
-    try testing.expectEqualStrings("line\n", preserved);
+    try std.testing.expectEqualStrings("line\n", preserved);
 }
 
 test "Qwen3 Coder Next renders messages without a generation prompt" {
@@ -122,8 +121,8 @@ test "Qwen3 Coder Next renders messages without a generation prompt" {
         qwen3_coder_next,
         "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}],\"add_generation_prompt\":false}",
     );
-    defer testing.allocator.free(output);
-    try testing.expectEqualStrings("<|im_start|>user\nHello<|im_end|>\n", output);
+    defer std.testing.allocator.free(output);
+    try std.testing.expectEqualStrings("<|im_start|>user\nHello<|im_end|>\n", output);
 }
 
 test "Qwen3 Coder Next renders a leading system message" {
@@ -131,8 +130,8 @@ test "Qwen3 Coder Next renders a leading system message" {
         qwen3_coder_next,
         "{\"messages\":[{\"role\":\"system\",\"content\":\"Follow the rules.\"},{\"role\":\"user\",\"content\":\"Hello\"}],\"add_generation_prompt\":false}",
     );
-    defer testing.allocator.free(output);
-    try testing.expectEqualStrings(
+    defer std.testing.allocator.free(output);
+    try std.testing.expectEqualStrings(
         "<|im_start|>system\nFollow the rules.<|im_end|>\n<|im_start|>user\nHello<|im_end|>\n",
         output,
     );
@@ -143,7 +142,7 @@ test "Qwen3 Coder Next renders tools and extra mapping keys" {
         qwen3_coder_next,
         "{\"messages\":[{\"role\":\"user\",\"content\":\"Find cats\"}],\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"lookup\",\"description\":\" Search things \",\"parameters\":{\"type\":\"object\",\"properties\":{\"query\":{\"type\":\"string\",\"description\":\" Search term \",\"enum\":[\"cats\",\"dogs\"]}},\"additionalProperties\":false},\"vendor\":\"local\"}}],\"add_generation_prompt\":false}",
     );
-    defer testing.allocator.free(output);
+    defer std.testing.allocator.free(output);
     const expected =
         \\<|im_start|>system
         \\You are Qwen, a helpful AI assistant that can interact with a computer to solve tasks.
@@ -194,7 +193,7 @@ test "Qwen3 Coder Next renders tools and extra mapping keys" {
         \\<|im_start|>user
         \\Find cats<|im_end|>
     ;
-    try testing.expectEqualStrings(expected ++ "\n", output);
+    try std.testing.expectEqualStrings(expected ++ "\n", output);
 }
 
 test "Qwen3 Coder Next renders messages and generation prompt" {
@@ -202,8 +201,8 @@ test "Qwen3 Coder Next renders messages and generation prompt" {
         qwen3_coder_next,
         "{\"messages\":[{\"role\":\"user\",\"content\":\"Hello\"}],\"add_generation_prompt\":true}",
     );
-    defer testing.allocator.free(output);
-    try testing.expectEqualStrings(
+    defer std.testing.allocator.free(output);
+    try std.testing.expectEqualStrings(
         "<|im_start|>user\nHello<|im_end|>\n<|im_start|>assistant\n",
         output,
     );

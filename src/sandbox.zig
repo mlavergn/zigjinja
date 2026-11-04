@@ -66,25 +66,21 @@ pub const Value = value_mod.Value;
 // Safe Range Implementation
 // ============================================================================
 
-/// Maximum number of items a range may produce in sandboxed mode
+/// Maximum number of items a range may produce in sandboxed mode.
+///
 /// This prevents denial of service via large range iterations
 pub const MAX_RANGE: i64 = 100000;
 
-/// Error returned when range is too large
+/// Errors `safeRange` can fail with.
 pub const RangeError = error{
     RangeTooLarge,
 };
 
+/// Builds a range iterator, refusing ranges longer than `MAX_RANGE` items.
+///
 /// A range that can't generate ranges with a length of more than MAX_RANGE items.
 /// Used in sandboxed environments to prevent DoS attacks via large iterations.
-///
-/// # Arguments
-/// - `start`: Range start value (or end if only one arg provided)
-/// - `end_opt`: Optional end value
-/// - `step_opt`: Optional step value (must not be 0)
-///
-/// # Returns
-/// Iterator over the range values, or error if range is too large
+/// Follows Python's `range`: one argument is the end, starting from 0.
 ///
 /// # Example
 /// ```zig
@@ -93,6 +89,12 @@ pub const RangeError = error{
 ///     // Use value
 /// }
 /// ```
+///
+/// - `start`: Range start value (or end if only one arg provided).
+/// - `end_opt`: Optional end value.
+/// - `step_opt`: Optional step value (must not be 0); null means 1.
+/// - Returns: Iterator over the range values; fails with `error.RangeTooLarge`
+///   when the range is too long or the step is 0.
 pub fn safeRange(start: i64, end_opt: ?i64, step_opt: ?i64) RangeError!SafeRangeIterator {
     const end = end_opt orelse start;
     const actual_start = if (end_opt != null) start else 0;
@@ -127,15 +129,20 @@ fn calculateRangeLength(start: i64, end: i64, step: i64) i64 {
     }
 }
 
-/// Safe range iterator
+/// Iterator over a range already checked by `safeRange`.
 pub const SafeRangeIterator = struct {
+    /// Next value to yield.
     current: i64,
+    /// Exclusive bound.
     end: i64,
+    /// Increment per item; never 0.
     step: i64,
 
     const Self = @This();
 
-    /// Get the next value in the range
+    /// Advances the iterator.
+    ///
+    /// - Returns: The next value; null once `end` is reached.
     pub fn next(self: *Self) ?i64 {
         if (self.step > 0) {
             if (self.current >= self.end) return null;
@@ -148,12 +155,21 @@ pub const SafeRangeIterator = struct {
         return result;
     }
 
-    /// Reset the iterator
+    /// Restarts iteration from `start`; the bound and step are unchanged.
+    ///
+    /// The length check is not repeated, so a `start` far from the original can
+    /// yield more than `MAX_RANGE` items.
+    ///
+    /// - `start`: Next value to yield.
     pub fn reset(self: *Self, start: i64) void {
         self.current = start;
     }
 
-    /// Convert range to list (allocates memory)
+    /// Drains the remaining values into a new list of integers.
+    ///
+    /// - `allocator`: Allocator the list is drawn from.
+    /// - Returns: The list, owned by the caller (`deinit`, then destroy); fails
+    ///   with `error.OutOfMemory`.
     pub fn toList(self: *Self, allocator: std.mem.Allocator) !*value_mod.List {
         const list = try allocator.create(value_mod.List);
         list.* = value_mod.List.init(allocator);
@@ -174,7 +190,7 @@ pub const SafeRangeIterator = struct {
 // Mutable Type Restrictions
 // ============================================================================
 
-/// Mutable operation categories for type safety
+/// Names of the methods that mutate a builtin container.
 pub const MutableOp = enum {
     add,
     clear,
@@ -243,8 +259,13 @@ pub const MUTABLE_DEQUE_OPERATIONS = [_][]const u8{
     "rotate",
 };
 
-/// Check if an operation would modify a known mutable object
-/// Returns true if the attribute on the object would modify it if called
+/// Reports whether calling `attr` on `obj` would mutate it.
+///
+/// Only lists and dicts are recognised; every other value reports false.
+///
+/// - `obj`: Value the attribute is read from.
+/// - `attr`: Attribute (method) name.
+/// - Returns: True if the attribute on the object would modify it if called.
 pub fn modifiesKnownMutable(obj: Value, attr: []const u8) bool {
     // Check based on object type
     switch (obj) {
@@ -274,7 +295,7 @@ pub fn modifiesKnownMutable(obj: Value, attr: []const u8) bool {
 // Function Call Restrictions
 // ============================================================================
 
-/// Unsafe function attributes
+/// Attributes of a function that expose its code or scope.
 pub const UNSAFE_FUNCTION_ATTRIBUTES = [_][]const u8{
     "__code__",
     "__globals__",
@@ -284,31 +305,31 @@ pub const UNSAFE_FUNCTION_ATTRIBUTES = [_][]const u8{
     "__kwdefaults__",
 };
 
-/// Unsafe method attributes
+/// Attributes of a bound method that expose its function or receiver.
 pub const UNSAFE_METHOD_ATTRIBUTES = [_][]const u8{
     "__func__",
     "__self__",
 };
 
-/// Unsafe generator attributes
+/// Attributes of a generator that expose its frame or code.
 pub const UNSAFE_GENERATOR_ATTRIBUTES = [_][]const u8{
     "gi_frame",
     "gi_code",
 };
 
-/// Unsafe coroutine attributes
+/// Attributes of a coroutine that expose its frame or code.
 pub const UNSAFE_COROUTINE_ATTRIBUTES = [_][]const u8{
     "cr_frame",
     "cr_code",
 };
 
-/// Unsafe async generator attributes
+/// Attributes of an async generator that expose its frame or code.
 pub const UNSAFE_ASYNC_GENERATOR_ATTRIBUTES = [_][]const u8{
     "ag_code",
     "ag_frame",
 };
 
-/// Callable safety flags (markers that make a callable unsafe)
+/// Markers that make a callable unsafe to call in the sandbox.
 pub const CallableSafetyFlags = struct {
     /// Callable has been marked as unsafe
     unsafe_callable: bool = false,
@@ -316,8 +337,13 @@ pub const CallableSafetyFlags = struct {
     alters_data: bool = false,
 };
 
-/// Check if a callable is marked as unsafe
-/// Checks for unsafe_callable and alters_data markers
+/// Reports whether `obj` is a callable flagged unsafe.
+///
+/// Checks for unsafe_callable and alters_data markers.
+///
+/// - `obj`: Value to inspect.
+/// - Returns: True when `obj` is a callable with either marker set; false for
+///   anything else.
 pub fn hasUnsafeCallableMarker(obj: Value) bool {
     // In Zig, we don't have Python's dynamic attribute system
     // Instead, we check if the callable has safety flags set
@@ -340,7 +366,8 @@ pub fn hasUnsafeCallableMarker(obj: Value) bool {
 // Unsafe Attributes
 // ============================================================================
 
-/// Unsafe attributes that should be blocked in sandboxed mode
+/// Unsafe attributes that should be blocked in sandboxed mode.
+///
 /// These are typically internal Python attributes that could be used to escape the sandbox
 pub const UNSAFE_ATTRIBUTES = [_][]const u8{
     // Internal attributes
@@ -391,7 +418,11 @@ pub const UNSAFE_ATTRIBUTES = [_][]const u8{
     "ag_frame",
 };
 
-/// Check if an attribute name is unsafe (starts with underscore or is in unsafe list)
+/// Reports whether an attribute name is unsafe on any object.
+///
+/// - `attr`: Attribute name.
+/// - Returns: True when `attr` starts with an underscore or is in
+///   `UNSAFE_ATTRIBUTES`.
 pub fn isUnsafeAttribute(attr: []const u8) bool {
     // Attributes starting with underscore are considered unsafe
     if (attr.len > 0 and attr[0] == '_') {
@@ -408,7 +439,8 @@ pub fn isUnsafeAttribute(attr: []const u8) bool {
     return false;
 }
 
-/// Test if the attribute given is an internal attribute.
+/// Reports whether `attr` is an internal attribute of `obj`.
+///
 /// This checks if the attribute is unsafe based on the object type and attribute name.
 ///
 /// This is useful for checking attributes that vary by object type:
@@ -416,6 +448,10 @@ pub fn isUnsafeAttribute(attr: []const u8) bool {
 /// - Method attributes
 /// - Generator/coroutine attributes
 /// - Frame/code/traceback attributes
+///
+/// - `obj`: Value the attribute is read from; its type selects the lists checked.
+/// - `attr`: Attribute name.
+/// - Returns: True for a `__`-prefixed name or one in the lists for `obj`'s type.
 pub fn isInternalAttribute(obj: Value, attr: []const u8) bool {
     // Attributes starting with double underscore are internal
     if (attr.len >= 2 and std.mem.startsWith(u8, attr, "__")) {
@@ -465,8 +501,15 @@ pub fn isInternalAttribute(obj: Value, attr: []const u8) bool {
     }
 }
 
-/// Check if an attribute is safe to access in sandboxed mode (module-level function)
-/// This is the main function used by the sandbox to check attribute access.
+/// Reports whether reading `attr` from `obj` is allowed in sandboxed mode.
+///
+/// This is the main function used by the sandbox to check attribute access. It
+/// rejects underscore-prefixed names and `isInternalAttribute` hits; it does not
+/// consult `UNSAFE_ATTRIBUTES`.
+///
+/// - `obj`: Value the attribute is read from.
+/// - `attr`: Attribute name.
+/// - Returns: Whether the access is allowed.
 pub fn isSafeAttributeModule(obj: Value, attr: []const u8) bool {
     // Attributes starting with underscore are considered unsafe
     if (attr.len > 0 and attr[0] == '_') {
@@ -481,21 +524,34 @@ pub fn isSafeAttributeModule(obj: Value, attr: []const u8) bool {
     return true;
 }
 
-/// Alias for isSafeAttributeModule for compatibility
+/// Alias for isSafeAttributeModule for compatibility.
+///
+/// - `obj`: Value the attribute is read from.
+/// - `attr`: Attribute name.
+/// - Returns: Whether the access is allowed.
 pub fn isSafeAttribute(obj: Value, attr: []const u8) bool {
     return isSafeAttributeModule(obj, attr);
 }
 
-/// Alias for isSafeCallableModule for compatibility
+/// Alias for isSafeCallableModule for compatibility.
+///
+/// - `obj`: Value about to be called.
+/// - Returns: Whether the call is allowed.
 pub fn isSafeCallable(obj: Value) bool {
     return isSafeCallableModule(obj);
 }
 
-/// Check if a callable is safe to call in sandboxed mode (module-level function)
+/// Reports whether calling `obj` is allowed in sandboxed mode.
+///
 /// A callable is unsafe if:
 /// - It has the `unsafe_callable` marker set
 /// - It has the `alters_data` marker set (Django convention)
 /// - It's a built-in dangerous function
+///
+/// Non-callable values report safe; calling them fails elsewhere.
+///
+/// - `obj`: Value about to be called.
+/// - Returns: Whether the call is allowed.
 pub fn isSafeCallableModule(obj: Value) bool {
     // Check for unsafe callable markers
     if (hasUnsafeCallableMarker(obj)) {
@@ -521,7 +577,7 @@ pub fn isSafeCallableModule(obj: Value) bool {
 }
 
 /// List of known unsafe callable names that should be blocked
-const UNSAFE_CALLABLE_NAMES = [_][]const u8{
+const unsafe_callable_names = [_][]const u8{
     // Potentially dangerous built-ins
     "eval",
     "exec",
@@ -545,7 +601,7 @@ const UNSAFE_CALLABLE_NAMES = [_][]const u8{
 
 /// Check if a callable name is known to be unsafe
 fn isUnsafeCallableName(name: []const u8) bool {
-    for (UNSAFE_CALLABLE_NAMES) |unsafe_name| {
+    for (unsafe_callable_names) |unsafe_name| {
         if (std.mem.eql(u8, name, unsafe_name)) {
             return true;
         }
@@ -553,11 +609,13 @@ fn isUnsafeCallableName(name: []const u8) bool {
     return false;
 }
 
-/// SandboxedEnvironment - wraps Environment with security checks
+/// An `Environment` with attribute, call and range restrictions.
+///
 /// The sandboxed environment tells the compiler to generate sandboxed code.
 /// Additionally, methods can be overridden to control what attributes or
 /// functions are safe to access.
 pub const SandboxedEnvironment = struct {
+    /// Wrapped environment, with `sandboxed` set; owned.
     base: environment.Environment,
     /// Whether sandboxing is enabled
     sandboxed: bool = true,
@@ -570,7 +628,10 @@ pub const SandboxedEnvironment = struct {
 
     const Self = @This();
 
-    /// Initialize a sandboxed environment
+    /// Creates a sandboxed environment with default settings and empty whitelists.
+    ///
+    /// - `allocator`: Allocator the environment and whitelists are drawn from.
+    /// - Returns: The environment, released with `deinit`; currently never fails.
     pub fn init(allocator: std.mem.Allocator) !Self {
         var self = Self{
             .base = environment.Environment.init(allocator),
@@ -590,7 +651,7 @@ pub const SandboxedEnvironment = struct {
         return self;
     }
 
-    /// Deinitialize the sandboxed environment
+    /// Frees the wrapped environment and both whitelists.
     pub fn deinit(self: *Self) void {
         self.base.deinit();
 
@@ -609,9 +670,16 @@ pub const SandboxedEnvironment = struct {
         self.safe_functions.deinit();
     }
 
-    /// Check if an attribute is safe to access
+    /// Reports whether reading `attr` from `obj` is allowed.
+    ///
     /// Per default all attributes starting with an underscore are considered
-    /// private as well as special internal attributes.
+    /// private as well as special internal attributes. A non-empty
+    /// `safe_attributes` whitelist replaces every other check, the mutable-
+    /// operation block included.
+    ///
+    /// - `obj`: Value the attribute is read from.
+    /// - `attr`: Attribute name.
+    /// - Returns: Whether the access is allowed.
     pub fn isSafeAttributeAccess(self: *Self, obj: Value, attr: []const u8) bool {
         // If custom safe attributes list is provided, check it first
         if (self.safe_attributes.count() > 0) {
@@ -627,9 +695,14 @@ pub const SandboxedEnvironment = struct {
         return isSafeAttributeModule(obj, attr);
     }
 
-    /// Check if a callable is safe to call
+    /// Reports whether calling `obj` is allowed.
+    ///
     /// By default callables are considered safe unless marked with unsafe_callable
-    /// or alters_data (Django convention)
+    /// or alters_data (Django convention). A non-empty `safe_functions` whitelist
+    /// decides alone for a named callable.
+    ///
+    /// - `obj`: Value about to be called.
+    /// - Returns: Whether the call is allowed.
     pub fn isSafeCallableCheck(self: *Self, obj: Value) bool {
         // Check custom safe functions list
         switch (obj) {
@@ -647,21 +720,40 @@ pub const SandboxedEnvironment = struct {
         return isSafeCallableModule(obj);
     }
 
-    /// Add a safe attribute to the whitelist
+    /// Adds `attr` to the attribute whitelist.
+    ///
+    /// Once the whitelist is non-empty, only whitelisted attributes are readable.
+    ///
+    /// - `attr`: Attribute name; copied.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn addSafeAttribute(self: *Self, attr: []const u8) !void {
         const attr_copy = try self.base.allocator.dupe(u8, attr);
         errdefer self.base.allocator.free(attr_copy);
         try self.safe_attributes.put(attr_copy, {});
     }
 
-    /// Add a safe function to the whitelist
+    /// Adds `func_name` to the function whitelist.
+    ///
+    /// Once the whitelist is non-empty, only whitelisted named callables may be called.
+    ///
+    /// - `func_name`: Callable name; copied.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn addSafeFunction(self: *Self, func_name: []const u8) !void {
         const func_copy = try self.base.allocator.dupe(u8, func_name);
         errdefer self.base.allocator.free(func_copy);
         try self.safe_functions.put(func_copy, {});
     }
 
-    /// Check attribute access and raise SecurityError if unsafe
+    /// Fails when reading `attr` from `obj` is not allowed.
+    ///
+    /// Always succeeds while `sandboxed` is false.
+    ///
+    /// - `obj`: Value the attribute is read from.
+    /// - `attr`: Attribute name, quoted in the error message.
+    /// - `filename`: Template name for the error report.
+    /// - `lineno`: Source line for the error report.
+    /// - Returns: Nothing; fails with `error.SecurityError` when the access is
+    ///   refused, or `error.OutOfMemory` while building the report.
     pub fn checkAttributeAccess(self: *Self, obj: Value, attr: []const u8, filename: ?[]const u8, lineno: ?usize) !void {
         if (!self.sandboxed) {
             return;
@@ -684,7 +776,16 @@ pub const SandboxedEnvironment = struct {
         }
     }
 
-    /// Check function call and raise SecurityError if unsafe
+    /// Fails when calling `obj` is not allowed.
+    ///
+    /// Always succeeds while `sandboxed` is false.
+    ///
+    /// - `obj`: Value about to be called.
+    /// - `func_name`: Name it is called by, quoted in the error message.
+    /// - `filename`: Template name for the error report.
+    /// - `lineno`: Source line for the error report.
+    /// - Returns: Nothing; fails with `error.SecurityError` when the call is
+    ///   refused, or `error.OutOfMemory` while building the report.
     pub fn checkFunctionCall(self: *Self, obj: Value, func_name: []const u8, filename: ?[]const u8, lineno: ?usize) !void {
         if (!self.sandboxed) {
             return;
@@ -707,7 +808,15 @@ pub const SandboxedEnvironment = struct {
         }
     }
 
-    /// Check range call for safety (prevents DoS via large ranges)
+    /// Builds a bounded range iterator; see `safeRange`.
+    ///
+    /// Prevents DoS via large ranges. The `MAX_RANGE` bound applies whether or not
+    /// `sandboxed` is set.
+    ///
+    /// - `start`: Range start value (or end if only one arg provided).
+    /// - `end_opt`: Optional end value.
+    /// - `step_opt`: Optional step value; null means 1.
+    /// - Returns: The iterator; fails with `error.RangeTooLarge`.
     pub fn checkSafeRange(self: *Self, start: i64, end_opt: ?i64, step_opt: ?i64) !SafeRangeIterator {
         if (!self.sandboxed) {
             // In non-sandboxed mode, still use safe range but with higher limit
@@ -717,47 +826,80 @@ pub const SandboxedEnvironment = struct {
         return try safeRange(start, end_opt, step_opt);
     }
 
-    /// Delegate to base environment methods
+    /// Loads template `name`; delegates to `Environment.getTemplate`.
+    ///
+    /// - `name`: Template name.
+    /// - Returns: The parsed template, owned as `Environment.fromString` describes.
     pub fn getTemplate(self: *Self, name: []const u8) !*nodes.Template {
         return try self.base.getTemplate(name);
     }
 
+    /// Parses `source`; delegates to `Environment.fromString`.
+    ///
+    /// - `source`: Template source text.
+    /// - `name`: Template name; null for anonymous.
+    /// - Returns: The parsed template, owned as `Environment.fromString` describes.
     pub fn fromString(self: *Self, source: []const u8, name: ?[]const u8) !*nodes.Template {
         return try self.base.fromString(source, name);
     }
 
+    /// Registers a filter; delegates to `Environment.addFilter`.
+    ///
+    /// - `name`: Filter name; copied.
+    /// - `filter_func`: Filter implementation.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn addFilter(self: *Self, name: []const u8, filter_func: environment.filters.FilterFn) !void {
         return try self.base.addFilter(name, filter_func);
     }
 
+    /// Registers an `is` test; delegates to `Environment.addTest`.
+    ///
+    /// - `name`: Test name; copied.
+    /// - `test_func`: Test implementation.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn addTest(self: *Self, name: []const u8, test_func: environment.tests.TestFn) !void {
         return try self.base.addTest(name, test_func);
     }
 
+    /// Binds a global; delegates to `Environment.addGlobal`.
+    ///
+    /// - `name`: Global name; copied.
+    /// - `val`: Value; owned by the environment on success.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn addGlobal(self: *Self, name: []const u8, val: Value) !void {
         return try self.base.addGlobal(name, val);
     }
 
+    /// Installs a loader; delegates to `Environment.setLoader`.
+    ///
+    /// - `loader`: Loader to use.
     pub fn setLoader(self: *Self, loader: *environment.loaders.Loader) void {
         self.base.setLoader(loader);
     }
 
+    /// Clears the wrapped environment's caches.
     pub fn clearCaches(self: *Self) void {
         self.base.clearCaches();
     }
 };
 
+/// A sandboxed environment that also blocks mutating container methods.
+///
 /// ImmutableSandboxedEnvironment - a sandboxed environment that also blocks
 /// mutable operations on builtin types like list, dict, and set.
 ///
 /// This provides additional protection by preventing templates from modifying
 /// data structures that were passed in from the application.
 pub const ImmutableSandboxedEnvironment = struct {
+    /// Wrapped sandbox, with `block_mutable_operations` set; owned.
     inner: SandboxedEnvironment,
 
     const Self = @This();
 
-    /// Initialize an immutable sandboxed environment
+    /// Creates an immutable sandboxed environment.
+    ///
+    /// - `allocator`: Allocator the wrapped environment is drawn from.
+    /// - Returns: The environment, released with `deinit`; currently never fails.
     pub fn init(allocator: std.mem.Allocator) !Self {
         var inner = try SandboxedEnvironment.init(allocator);
         inner.block_mutable_operations = true;
@@ -766,13 +908,19 @@ pub const ImmutableSandboxedEnvironment = struct {
         };
     }
 
-    /// Deinitialize
+    /// Frees the wrapped sandbox.
     pub fn deinit(self: *Self) void {
         self.inner.deinit();
     }
 
-    /// Check if an attribute is safe to access
-    /// Also blocks mutable operations on known mutable types
+    /// Reports whether reading `attr` from `obj` is allowed.
+    ///
+    /// Also blocks mutable operations on known mutable types. The inner sandbox's
+    /// attribute whitelist is not consulted.
+    ///
+    /// - `obj`: Value the attribute is read from.
+    /// - `attr`: Attribute name.
+    /// - Returns: Whether the access is allowed.
     pub fn isSafeAttributeAccess(_: *Self, obj: Value, attr: []const u8) bool {
         // First check base safety
         if (!isSafeAttributeModule(obj, attr)) {
@@ -787,11 +935,24 @@ pub const ImmutableSandboxedEnvironment = struct {
         return true;
     }
 
-    /// Delegate to inner environment
+    /// Reports whether calling `obj` is allowed; delegates to the inner sandbox.
+    ///
+    /// - `obj`: Value about to be called.
+    /// - Returns: Whether the call is allowed.
     pub fn isSafeCallableCheck(self: *Self, obj: Value) bool {
         return self.inner.isSafeCallableCheck(obj);
     }
 
+    /// Fails when reading `attr` from `obj` is not allowed.
+    ///
+    /// Unlike the inner sandbox's check, this ignores the `sandboxed` flag.
+    ///
+    /// - `obj`: Value the attribute is read from.
+    /// - `attr`: Attribute name, quoted in the error message.
+    /// - `filename`: Template name for the error report.
+    /// - `lineno`: Source line for the error report.
+    /// - Returns: Nothing; fails with `error.SecurityError` when the access is
+    ///   refused, or `error.OutOfMemory` while building the report.
     pub fn checkAttributeAccess(self: *Self, obj: Value, attr: []const u8, filename: ?[]const u8, lineno: ?usize) !void {
         if (!self.isSafeAttributeAccess(obj, attr)) {
             const message = try self.inner.base.allocator.print("Access to attribute '{s}' is not allowed in immutable sandboxed mode", .{attr});
@@ -810,30 +971,64 @@ pub const ImmutableSandboxedEnvironment = struct {
         }
     }
 
+    /// Fails when calling `obj` is not allowed; delegates to the inner sandbox.
+    ///
+    /// - `obj`: Value about to be called.
+    /// - `func_name`: Name it is called by, quoted in the error message.
+    /// - `filename`: Template name for the error report.
+    /// - `lineno`: Source line for the error report.
+    /// - Returns: Nothing; fails with `error.SecurityError` when the call is refused.
     pub fn checkFunctionCall(self: *Self, obj: Value, func_name: []const u8, filename: ?[]const u8, lineno: ?usize) !void {
         return self.inner.checkFunctionCall(obj, func_name, filename, lineno);
     }
 
+    /// Loads template `name`; delegates to `Environment.getTemplate`.
+    ///
+    /// - `name`: Template name.
+    /// - Returns: The parsed template, owned as `Environment.fromString` describes.
     pub fn getTemplate(self: *Self, name: []const u8) !*nodes.Template {
         return try self.inner.getTemplate(name);
     }
 
+    /// Parses `source`; delegates to `Environment.fromString`.
+    ///
+    /// - `source`: Template source text.
+    /// - `name`: Template name; null for anonymous.
+    /// - Returns: The parsed template, owned as `Environment.fromString` describes.
     pub fn fromString(self: *Self, source: []const u8, name: ?[]const u8) !*nodes.Template {
         return try self.inner.fromString(source, name);
     }
 
+    /// Registers a filter; delegates to `Environment.addFilter`.
+    ///
+    /// - `name`: Filter name; copied.
+    /// - `filter_func`: Filter implementation.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn addFilter(self: *Self, name: []const u8, filter_func: environment.filters.FilterFn) !void {
         return try self.inner.addFilter(name, filter_func);
     }
 
+    /// Registers an `is` test; delegates to `Environment.addTest`.
+    ///
+    /// - `name`: Test name; copied.
+    /// - `test_func`: Test implementation.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn addTest(self: *Self, name: []const u8, test_func: environment.tests.TestFn) !void {
         return try self.inner.addTest(name, test_func);
     }
 
+    /// Binds a global; delegates to `Environment.addGlobal`.
+    ///
+    /// - `name`: Global name; copied.
+    /// - `val`: Value; owned by the environment on success.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn addGlobal(self: *Self, name: []const u8, val: Value) !void {
         return try self.inner.addGlobal(name, val);
     }
 
+    /// Installs a loader; delegates to `Environment.setLoader`.
+    ///
+    /// - `loader`: Loader to use.
     pub fn setLoader(self: *Self, loader: *environment.loaders.Loader) void {
         self.inner.setLoader(loader);
     }

@@ -1,3 +1,6 @@
+//! In-memory LRU cache of parsed templates, keyed by template name, with
+//! hit/miss/eviction counters. The cache owns every entry it holds.
+
 const std = @import("std");
 const nodes = @import("nodes.zig");
 
@@ -10,6 +13,12 @@ const LRUNode = struct {
 
     const Self = @This();
 
+    /// Creates an unlinked node holding a copy of `key`.
+    ///
+    /// - `allocator`: Allocator the key copy is drawn from.
+    /// - `key`: Cache key; copied, so the caller keeps ownership.
+    /// - `value`: Entry the node points at; not owned by the node itself.
+    /// - Returns: The node; fails with `error.OutOfMemory` when the copy fails.
     pub fn init(allocator: std.mem.Allocator, key: []const u8, value: *TemplateCacheEntry) !Self {
         return Self{
             .key = try allocator.dupe(u8, key),
@@ -19,27 +28,40 @@ const LRUNode = struct {
         };
     }
 
+    /// Frees the node's key copy; the entry it points at is left alone.
+    ///
+    /// - `allocator`: Allocator the key was drawn from.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         allocator.free(self.key);
     }
 };
 
-/// Template cache entry
+/// One template held by the cache.
 ///
-/// Represents a single entry in the template cache, storing the compiled template AST
-/// along with metadata for cache management and auto-reload functionality.
+/// Stores the parsed template AST along with metadata for cache management and
+/// auto-reload functionality.
 pub const TemplateCacheEntry = struct {
+    /// Parsed template; owned by the entry and destroyed by `deinit`.
     template: *nodes.Template,
+    /// When the entry was stored, as a Unix timestamp.
     last_modified: i64, // Unix timestamp
+    /// Number of cache hits served by this entry.
     access_count: usize, // Number of times accessed
+    /// Checksum of the template source, compared on auto-reload.
     source_checksum: u64, // Hash/checksum of template source (for auto-reload)
 
+    /// Tears down and destroys the owned template; the entry itself is not freed.
+    ///
+    /// - `allocator`: Allocator the template was drawn from.
     pub fn deinit(self: *TemplateCacheEntry, allocator: std.mem.Allocator) void {
         self.template.deinit(allocator);
         allocator.destroy(self.template);
     }
 
-    /// Calculate checksum of source content
+    /// Computes the checksum stored in `source_checksum`.
+    ///
+    /// - `source`: Template source text.
+    /// - Returns: The FNV-1a 64-bit hash of `source`.
     pub fn calculateChecksum(source: []const u8) u64 {
         var hasher = std.hash.Fnv1a_64.init();
         hasher.update(source);
@@ -81,20 +103,33 @@ pub const TemplateCacheEntry = struct {
 /// std.debug.print("Hit rate: {d:.2}%\n", .{stats.hit_rate * 100.0});
 /// ```
 pub const LRUCache = struct {
+    /// Allocator nodes and keys are drawn from, and that entries were drawn from.
     allocator: std.mem.Allocator,
+    /// Most entries held at once; zero disables caching.
     capacity: usize,
+    /// Key to node index; keys are the nodes' own copies.
     map: std.StringHashMap(*LRUNode),
+    /// Most recently used node.
     head: ?*LRUNode,
+    /// Least recently used node, the next to be evicted.
     tail: ?*LRUNode,
 
     // Statistics
+    /// Lookups that found an entry.
     hits: usize,
+    /// Lookups that found nothing.
     misses: usize,
+    /// Entries dropped to make room.
     evictions: usize,
 
     const Self = @This();
 
-    /// Initialize a new LRU cache
+    /// Creates an empty cache.
+    ///
+    /// - `allocator`: Allocator nodes and keys are drawn from; entries handed to
+    ///   `put` must come from it too.
+    /// - `capacity`: Most entries held at once; zero makes `put` discard every entry.
+    /// - Returns: The cache; release it with `deinit`.
     pub fn init(allocator: std.mem.Allocator, capacity: usize) Self {
         return Self{
             .allocator = allocator,
@@ -108,7 +143,7 @@ pub const LRUCache = struct {
         };
     }
 
-    /// Deinitialize the cache and free all memory
+    /// Destroys every entry and node and frees the index.
     pub fn deinit(self: *Self) void {
         // Free all nodes
         var current = self.head;
@@ -123,7 +158,10 @@ pub const LRUCache = struct {
         self.map.deinit();
     }
 
-    /// Get a value from the cache
+    /// Looks up `key`, marking it most recently used and counting a hit or miss.
+    ///
+    /// - `key`: Cache key.
+    /// - Returns: The entry, still owned by the cache; null on a miss.
     pub fn get(self: *Self, key: []const u8) ?*TemplateCacheEntry {
         if (self.map.get(key)) |node| {
             // Move to front (most recently used)
@@ -136,7 +174,16 @@ pub const LRUCache = struct {
         return null;
     }
 
-    /// Put a value into the cache
+    /// Stores `value` under `key`, taking ownership of `value`.
+    ///
+    /// An existing entry under `key` is destroyed and replaced; a full cache evicts
+    /// its least recently used entry first. With zero capacity `value` is destroyed
+    /// immediately.
+    ///
+    /// - `key`: Cache key; copied.
+    /// - `value`: Entry to store; owned by the cache on success.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`, in which case `value`
+    ///   stays the caller's (an eviction already made is not undone).
     pub fn put(self: *Self, key: []const u8, value: *TemplateCacheEntry) !void {
         if (self.capacity == 0) {
             value.deinit(self.allocator);
@@ -171,7 +218,10 @@ pub const LRUCache = struct {
         self.addToFront(node);
     }
 
-    /// Remove a value from the cache
+    /// Removes and destroys the entry under `key`.
+    ///
+    /// - `key`: Cache key.
+    /// - Returns: Whether an entry was removed.
     pub fn remove(self: *Self, key: []const u8) bool {
         if (self.map.fetchRemove(key)) |kv| {
             const node = kv.value;
@@ -185,7 +235,9 @@ pub const LRUCache = struct {
         return false;
     }
 
-    /// Get cache statistics
+    /// Reports the cache's size and counters.
+    ///
+    /// - Returns: A snapshot of size, capacity, hits, misses, evictions and hit rate.
     pub fn getStats(self: *const Self) CacheStats {
         const total = self.hits + self.misses;
         const hit_rate = if (total > 0) @as(f64, @floatFromInt(self.hits)) / @as(f64, @floatFromInt(total)) else 0.0;
@@ -200,12 +252,14 @@ pub const LRUCache = struct {
         };
     }
 
-    /// Get current cache size
+    /// Reports how many entries the cache holds.
+    ///
+    /// - Returns: The current entry count.
     pub fn count(self: *const Self) usize {
         return self.map.count();
     }
 
-    /// Clear the cache
+    /// Destroys every entry and empties the cache; the counters are kept.
     pub fn clear(self: *Self) void {
         var current = self.head;
         while (current) |node| {
@@ -278,11 +332,17 @@ pub const LRUCache = struct {
 ///
 /// Provides statistics about cache performance including hit rate, misses, and evictions.
 pub const CacheStats = struct {
+    /// Entries currently held.
     size: usize,
+    /// Most entries the cache holds at once.
     capacity: usize,
+    /// Lookups that found an entry.
     hits: usize,
+    /// Lookups that found nothing.
     misses: usize,
+    /// Entries dropped to make room.
     evictions: usize,
+    /// `hits` over all lookups, 0.0 before the first lookup.
     hit_rate: f64,
 };
 

@@ -14,7 +14,6 @@
 //! `selectattr` tests, attributes of scalars, and Python's dict, list and
 //! string methods.
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -38,7 +37,7 @@ fn expectRender(expected: []const u8, source: []const u8) !void {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings(expected, result);
+    try std.testing.expectEqualStrings(expected, result);
 }
 
 test "set with subscript on literal inside if does not hang" {
@@ -170,7 +169,7 @@ fn expectRenderBlocks(expected: []const u8, source: []const u8) !void {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings(expected, result);
+    try std.testing.expectEqualStrings(expected, result);
 }
 
 test "dict literals, nested ones closing with }} inside {{ }}" {

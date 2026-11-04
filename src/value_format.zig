@@ -5,6 +5,8 @@ const exceptions = @import("exceptions.zig");
 const value_mod = @import("value.zig");
 
 const max_depth: usize = 64;
+/// Failures of `json` and `pretty`: `RuntimeError` for a cycle or nesting past the
+/// depth limit, `TypeError` for a non-finite float in JSON, plus allocation errors.
 pub const FormatError = exceptions.TemplateError || std.mem.Allocator.Error || error{ Overflow, InvalidCharacter };
 
 const Traversal = struct {
@@ -126,6 +128,16 @@ fn appendJsonValue(output: *std.ArrayList(u8), allocator: std.mem.Allocator, val
     }
 }
 
+/// Serializes `value` as JSON, with dict keys sorted.
+///
+/// Markup serializes as its content, undefined as `null`, callables as
+/// `"<callable>"`, and custom objects as their string form or type name.
+///
+/// - `allocator`: Allocator the output and scratch key arrays are drawn from.
+/// - `value`: Value to serialize; borrowed.
+/// - `indent`: Spaces per nesting level; null writes everything on one line with `", "` separators.
+/// - Returns: The JSON text, owned by the caller; fails with `error.RuntimeError` on a
+///   reference cycle or nesting 64 deep, `error.TypeError` on a NaN or infinite float.
 pub fn json(allocator: std.mem.Allocator, value: value_mod.Value, indent: ?usize) FormatError![]u8 {
     var output = std.ArrayList(u8).empty;
     errdefer output.deinit(allocator);
@@ -163,6 +175,19 @@ fn appendPrettyValue(output: *std.ArrayList(u8), allocator: std.mem.Allocator, v
     }
 }
 
+/// Formats `value` for the `pprint` filter.
+///
+/// A top-level scalar is written descriptively — `undefined(name)`, `<kind name>`
+/// for callables, `<Type object>` for custom objects. Lists and dicts are written
+/// exactly as `json` writes them with indentation, so their elements follow the
+/// JSON rules rather than the descriptive ones.
+///
+/// - `allocator`: Allocator the output is drawn from.
+/// - `value`: Value to format; borrowed.
+/// - `indent`: Spaces per nesting level.
+/// - Returns: The formatted text, owned by the caller; fails with `error.RuntimeError`
+///   on a reference cycle or nesting 64 deep, `error.TypeError` on a NaN or infinite
+///   float inside a list or dict.
 pub fn pretty(allocator: std.mem.Allocator, value: value_mod.Value, indent: usize) FormatError![]u8 {
     var output = std.ArrayList(u8).empty;
     errdefer output.deinit(allocator);

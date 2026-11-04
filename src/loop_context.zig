@@ -44,43 +44,61 @@ const loop_attributes = std.StaticStringMap(LoopAttribute).initComptime(.{
     .{ "nextitem", .nextitem },
 });
 
-/// Optimized loop context that avoids per-iteration allocations
+/// The state behind a `for` loop's `loop` variable, without per-iteration allocations.
 ///
 /// Instead of creating a new Dict every iteration with deep-copied values,
 /// this struct maintains direct fields that are updated in-place.
 pub const OptimizedLoopContext = struct {
     // Loop counters (updated each iteration - no allocation)
-    index: i64 = 1, // 1-based index
-    index0: i64 = 0, // 0-based index
-    revindex: i64 = 0, // Reverse 1-based index
-    revindex0: i64 = 0, // Reverse 0-based index
+    /// `loop.index`: 1-based index.
+    index: i64 = 1,
+    /// `loop.index0`: 0-based index.
+    index0: i64 = 0,
+    /// `loop.revindex`: reverse 1-based index.
+    revindex: i64 = 0,
+    /// `loop.revindex0`: reverse 0-based index.
+    revindex0: i64 = 0,
+    /// `loop.first`: whether this is the first iteration.
     first: bool = true,
+    /// `loop.last`: whether this is the last iteration.
     last: bool = false,
+    /// `loop.length`: number of items.
     length: i64 = 0,
-    depth: i64 = 1, // Nesting depth (1 for top-level loop)
-    depth0: i64 = 0, // 0-based nesting depth
+    /// `loop.depth`: nesting depth (1 for top-level loop).
+    depth: i64 = 1,
+    /// `loop.depth0`: 0-based nesting depth.
+    depth0: i64 = 0,
 
     // Current iteration state - REFERENCES, not copies
     // These point directly into the items array, avoiding deep copies
+    /// Index into the items of the current iteration.
     current_item_index: usize = 0,
 
-    // Items array reference (owned by caller, not copied)
+    /// Start of the items array (owned by caller, not copied).
     items_ptr: [*]const Value = undefined,
+    /// Number of items.
     items_len: usize = 0,
 
-    // Loop variable name (for resolution)
+    /// Loop variable name (for resolution), borrowed.
     var_name: []const u8 = "",
 
-    // Optional: track if we're in a recursive loop
-    // Note: Currently not fully implemented but reserved for future
+    /// The enclosing loop's context, which sets `depth`.
+    ///
+    /// Optional: track if we're in a recursive loop.
+    /// Note: Currently not fully implemented but reserved for future.
     parent_loop: ?*const OptimizedLoopContext = null,
 
-    // For loop.changed() tracking - stores hash of last value
+    /// For `loop.changed()` tracking: the hash of the last value seen.
     last_changed_hash: ?u64 = null,
 
     const Self = @This();
 
-    /// Initialize for a new loop
+    /// Creates the context for the first iteration of a loop over `items`.
+    ///
+    /// - `items`: The sequence iterated, borrowed; must outlive the context.
+    /// - `var_name`: The loop target's name, borrowed.
+    /// - `parent_loop`: The enclosing loop's context, or null at top level.
+    /// - Returns: The context, positioned on the first item.
     pub fn init(items: []const Value, var_name: []const u8, parent_loop: ?*const OptimizedLoopContext) Self {
         const len: i64 = @intCast(items.len);
         const depth = if (parent_loop) |p| p.depth + 1 else 1;
@@ -103,8 +121,9 @@ pub const OptimizedLoopContext = struct {
         };
     }
 
-    /// Advance to the next iteration
-    /// This is O(1) with no allocations
+    /// Advances to the next iteration.
+    ///
+    /// This is O(1) with no allocations.
     pub fn advance(self: *Self) void {
         self.current_item_index += 1;
         const i: i64 = @intCast(self.current_item_index);
@@ -117,7 +136,9 @@ pub const OptimizedLoopContext = struct {
         self.last = (i + 1 >= self.length);
     }
 
-    /// Get current item (no copy - returns reference)
+    /// Reports the current item.
+    ///
+    /// - Returns: The item, borrowed (no copy); the pooled null when past the end.
     pub fn getCurrentItem(self: *const Self) Value {
         if (self.current_item_index < self.items_len) {
             return self.items_ptr[self.current_item_index];
@@ -125,7 +146,9 @@ pub const OptimizedLoopContext = struct {
         return value_pool.getNull(); // Use pool singleton
     }
 
-    /// Get previous item (no copy - returns reference)
+    /// Reports the previous item, for `loop.previtem`.
+    ///
+    /// - Returns: The item, borrowed (no copy); the pooled null on the first iteration.
     pub fn getPrevItem(self: *const Self) Value {
         if (self.current_item_index > 0) {
             return self.items_ptr[self.current_item_index - 1];
@@ -133,7 +156,9 @@ pub const OptimizedLoopContext = struct {
         return value_pool.getNull(); // Use pool singleton
     }
 
-    /// Get next item (no copy - returns reference)
+    /// Reports the next item, for `loop.nextitem`.
+    ///
+    /// - Returns: The item, borrowed (no copy); the pooled null on the last iteration.
     pub fn getNextItem(self: *const Self) Value {
         if (self.current_item_index + 1 < self.items_len) {
             return self.items_ptr[self.current_item_index + 1];
@@ -141,15 +166,22 @@ pub const OptimizedLoopContext = struct {
         return value_pool.getNull(); // Use pool singleton
     }
 
-    /// Check if this is the variable we're looking for
+    /// Reports whether `name` is this loop's target variable.
+    ///
+    /// - `name`: Variable name as written in the template.
+    /// - Returns: True when it equals `var_name`.
     pub fn isLoopVar(self: *const Self, name: []const u8) bool {
         return std.mem.eql(u8, name, self.var_name);
     }
 
-    /// Resolve a loop.* attribute directly (no Dict creation)
-    /// Returns null if not a loop attribute
-    /// Uses ValuePool for booleans to avoid allocations
     // A static name map plus exhaustive value switch is the complete allocation-free loop API and benchmarks better than fragmented dynamic lookup.
+    /// Resolves a `loop.*` attribute directly (no Dict creation).
+    ///
+    /// Uses ValuePool for booleans to avoid allocations. `changed` and `cycle` are
+    /// not attributes here.
+    ///
+    /// - `attr`: Attribute name, such as `index` or `previtem`.
+    /// - Returns: The value, borrowed or pooled; null if not a loop attribute.
     pub fn resolveLoopAttr(self: *const Self, attr: []const u8) ?Value {
         const attribute = loop_attributes.get(attr) orelse return null;
         return switch (attribute) {
@@ -167,12 +199,19 @@ pub const OptimizedLoopContext = struct {
         };
     }
 
-    /// Check if we have more iterations
+    /// Reports whether the current position is still within the items.
+    ///
+    /// - Returns: True while `current_item_index` is before the end.
     pub fn hasMore(self: *const Self) bool {
         return self.current_item_index < self.items_len;
     }
 
-    /// Reset for reuse (e.g., in nested loops)
+    /// Rewinds the context onto a new sequence, for reuse (e.g., in nested loops).
+    ///
+    /// `depth`, `parent_loop` and `last_changed_hash` are left as they were.
+    ///
+    /// - `items`: The new sequence, borrowed; must outlive the context.
+    /// - `var_name`: The loop target's name, borrowed.
     pub fn reset(self: *Self, items: []const Value, var_name: []const u8) void {
         const len: i64 = @intCast(items.len);
 
@@ -190,24 +229,35 @@ pub const OptimizedLoopContext = struct {
     }
 };
 
-/// A synthetic Dict-like Value that wraps OptimizedLoopContext
-/// This allows `loop` to be used as a dict (loop["index"]) while avoiding allocation
+/// A synthetic Dict-like view of an `OptimizedLoopContext`.
+///
+/// This allows `loop` to be used as a dict (loop["index"]) while avoiding allocation.
 pub const LoopProxy = struct {
+    /// The loop context viewed, borrowed.
     loop_ctx: *const OptimizedLoopContext,
 
     const Self = @This();
 
+    /// Wraps a loop context.
+    ///
+    /// - `loop_ctx`: The context to view; must outlive the proxy.
+    /// - Returns: The proxy.
     pub fn init(loop_ctx: *const OptimizedLoopContext) Self {
         return Self{ .loop_ctx = loop_ctx };
     }
 
-    /// Get an attribute from the loop context
+    /// Looks up a `loop` attribute by key.
+    ///
+    /// - `key`: Attribute name.
+    /// - Returns: The value, as `resolveLoopAttr` gives it; null for an unknown key.
     pub fn get(self: *const Self, key: []const u8) ?Value {
         return self.loop_ctx.resolveLoopAttr(key);
     }
 };
 
-// Tests
+// -----------------------------------------------------------------------------
+// Unit Tests
+
 test "OptimizedLoopContext basic iteration" {
     const items = [_]Value{
         Value{ .integer = 1 },

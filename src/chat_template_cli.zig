@@ -1,8 +1,22 @@
+//! `zigjinja-render-chat-template`: renders one template from a JSON document on stdin.
+//!
+//! The manual equivalent of the chat-template tests: `template` plus one key per variable.
 const std = @import("std");
 const jinja = @import("zigjinja");
 
 const max_input_bytes = 16 * 1024 * 1024;
 
+/// Reads a JSON object from stdin, renders its `template` against the other keys, and
+/// writes the output to stdout.
+///
+/// Every key other than `template` becomes a variable through `json_value.toValue`, so
+/// the variable map is fully owned and released value by value. Input is capped at
+/// `max_input_bytes`.
+///
+/// - `init`: Runtime-supplied process state; supplies the allocator and I/O.
+/// - Returns: Nothing; fails with `error.InvalidInput` when stdin is not a JSON object,
+///   `error.MissingTemplate` when it has no `template` key, `error.InvalidTemplate` when
+///   that key is not a string, or with any read, parse, or render error.
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
     const io = init.io;

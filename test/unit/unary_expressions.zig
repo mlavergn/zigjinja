@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -24,7 +23,7 @@ test "unary negation integer" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("-5", result);
+    try std.testing.expectEqualStrings("-5", result);
 }
 
 test "unary negation float" {
@@ -48,9 +47,9 @@ test "unary negation float" {
 
     // Float precision may vary - check result starts with expected prefix
     // Zig's f32 -> f64 conversion may produce: -3.1400001049041748
-    try testing.expect(result.len > 0);
-    try testing.expect(result[0] == '-');
-    try testing.expect(result[1] == '3');
+    try std.testing.expect(result.len > 0);
+    try std.testing.expect(result[0] == '-');
+    try std.testing.expect(result[1] == '3');
 }
 
 test "unary plus" {
@@ -72,7 +71,7 @@ test "unary plus" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("5", result);
+    try std.testing.expectEqualStrings("5", result);
 }
 
 test "logical NOT true" {
@@ -94,7 +93,7 @@ test "logical NOT true" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("false", result);
+    try std.testing.expectEqualStrings("false", result);
 }
 
 test "logical NOT false" {
@@ -116,7 +115,7 @@ test "logical NOT false" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "logical NOT zero" {
@@ -138,7 +137,7 @@ test "logical NOT zero" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "logical NOT non-zero" {
@@ -160,7 +159,7 @@ test "logical NOT non-zero" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("false", result);
+    try std.testing.expectEqualStrings("false", result);
 }
 
 test "unary negation in expression" {
@@ -182,7 +181,7 @@ test "unary negation in expression" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("-2", result);
+    try std.testing.expectEqualStrings("-2", result);
 }
 
 test "unary NOT in expression" {
@@ -204,5 +203,5 @@ test "unary NOT in expression" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }

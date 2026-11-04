@@ -1,27 +1,44 @@
+//! The template value model: `Value` and the heap types it points at.
+//!
+//! A `Value` is either fully owned or fully borrowed; `Value.deinit` frees a
+//! string unconditionally, so the owner of a map of values must know which.
+
 const std = @import("std");
 const html_escape = @import("html_escape.zig");
 const provenance = @import("provenance.zig");
 const stats = @import("stats.zig");
 
-/// Logging callback for undefined access
-/// Called when undefined value is accessed
+/// Callback invoked when an undefined value is accessed.
 pub const UndefinedLogger = struct {
+    /// Receives the undefined name and the operation that touched it.
     callback: *const fn (name: []const u8, operation: []const u8) void,
+    /// Caller state; carried but never passed to `callback`.
     context: ?*anyopaque,
 
+    /// Reports one access to `callback`.
+    ///
+    /// - `name`: Name of the undefined variable.
+    /// - `operation`: What the template tried, e.g. `"toString"`.
     pub fn log(self: *const UndefinedLogger, name: []const u8, operation: []const u8) void {
         self.callback(name, operation);
     }
 };
 
-/// Undefined variable representation
-/// Defined here to avoid circular dependency
+/// A name that resolved to nothing, carrying the policy for what using it does.
+///
+/// Defined here to avoid circular dependency.
 pub const Undefined = struct {
+    /// Name that failed to resolve; borrowed, never freed by `deinit`.
     name: []const u8,
+    /// What using this value does: fail, print empty, print a hint, or chain.
     behavior: UndefinedBehavior,
+    /// Optional access logger; borrowed.
     logger: ?*const UndefinedLogger = null,
 
     const Self = @This();
+    /// Does nothing: the name is borrowed.
+    ///
+    /// - `allocator`: Ignored.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         _ = self;
         _ = allocator;
@@ -33,7 +50,9 @@ pub const Undefined = struct {
         return error.UndefinedError;
     }
 
-    /// Log undefined access if logger is set
+    /// Reports an access to the logger, if one is set.
+    ///
+    /// - `operation`: What the template tried, e.g. `"toBoolean"`.
     pub fn logAccess(self: *const Self, operation: []const u8) void {
         if (self.logger) |logger| {
             logger.log(self.name, operation);
@@ -49,17 +68,25 @@ pub const UndefinedBehavior = enum {
     chainable, // Allow chaining (undefined.attr)
 };
 
-/// Markup type - represents already-escaped HTML/XML content
-/// Values marked as Markup will not be escaped again
+/// Already-escaped HTML/XML content, which autoescaping leaves alone.
 pub const Markup = struct {
+    /// The escaped text; owned.
     content: []const u8,
 
     const Self = @This();
 
+    /// Frees `content`; the `Markup` itself is the caller's to destroy.
+    ///
+    /// - `allocator`: Allocator `content` was drawn from.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         allocator.free(self.content);
     }
 
+    /// Wraps a copy of `content` as markup without escaping it.
+    ///
+    /// - `allocator`: Allocator the copy is drawn from.
+    /// - `content`: Text already safe to emit; borrowed and copied.
+    /// - Returns: The markup, owning its copy; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, content: []const u8) !Self {
         return Self{
             .content = try allocator.dupe(u8, content),
@@ -67,8 +94,7 @@ pub const Markup = struct {
     }
 };
 
-/// Async result wrapper - represents an async operation result
-/// Used for async filters, tests, and template rendering
+/// The outcome of an async filter, test or render, possibly still pending.
 pub const AsyncResult = struct {
     /// The resolved value (null if not yet resolved)
     value: ?Value,
@@ -81,7 +107,10 @@ pub const AsyncResult = struct {
 
     const Self = @This();
 
-    /// Create a pending async result
+    /// Creates a result for an operation that has not finished.
+    ///
+    /// - `id`: Tracking ID of the operation.
+    /// - Returns: An incomplete result with no value or error.
     pub fn pending(id: u64) Self {
         return Self{
             .value = null,
@@ -91,7 +120,11 @@ pub const AsyncResult = struct {
         };
     }
 
-    /// Create a resolved async result
+    /// Creates a result for an operation that produced `val`.
+    ///
+    /// - `id`: Tracking ID of the operation.
+    /// - `val`: The produced value; ownership passes to the result.
+    /// - Returns: A completed result holding `val`.
     pub fn resolved(id: u64, val: Value) Self {
         return Self{
             .value = val,
@@ -101,7 +134,11 @@ pub const AsyncResult = struct {
         };
     }
 
-    /// Create a failed async result
+    /// Creates a result for an operation that failed.
+    ///
+    /// - `id`: Tracking ID of the operation.
+    /// - `err`: Error message; ownership passes to the result, which frees it in `deinit`.
+    /// - Returns: A completed result holding no value.
     pub fn failed(id: u64, err: []const u8) Self {
         return Self{
             .value = null,
@@ -111,6 +148,9 @@ pub const AsyncResult = struct {
         };
     }
 
+    /// Frees the value and error message; the `AsyncResult` itself is the caller's to destroy.
+    ///
+    /// - `allocator`: Allocator both were drawn from.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         if (self.value) |*v| {
             v.deinit(allocator);
@@ -121,15 +161,16 @@ pub const AsyncResult = struct {
     }
 };
 
-/// Function signature for callable values
-/// Takes allocator, args array, optional context, optional environment
-/// Returns a Value or an error
+/// Signature of a native function a template can call.
+///
+/// It takes the allocator its result is drawn from, the positional arguments,
+/// an optional context and an optional environment, and returns an owned value.
 ///
 /// `ctx` is a `context.Context` pointer and `env` an `environment.Environment`
 /// pointer, both erased to `anyopaque` to avoid a circular import.
 pub const FunctionFn = *const fn (allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) CallError!Value;
 
-/// Error set for callable function execution
+/// Errors a native callable may return.
 pub const CallError = std.mem.Allocator.Error || error{
     RuntimeError,
     UndefinedError,
@@ -138,8 +179,7 @@ pub const CallError = std.mem.Allocator.Error || error{
     NotCallable,
 };
 
-/// Callable wrapper - represents a callable value (function/macro)
-/// Safety flags for callable objects (used in sandboxing)
+/// Safety flags for callable objects (used in sandboxing).
 pub const CallableSafetyFlags = struct {
     /// Callable has been marked as unsafe
     unsafe_callable: bool = false,
@@ -147,6 +187,9 @@ pub const CallableSafetyFlags = struct {
     alters_data: bool = false,
 };
 
+/// A callable value: a native function, or a handle naming a filter, test or macro.
+///
+/// `deinit` frees `name`, so a callable that will be deinitialized must own it.
 pub const Callable = struct {
     /// Name of the callable (optional for anonymous functions)
     name: ?[]const u8,
@@ -161,6 +204,7 @@ pub const Callable = struct {
     /// Safety flags for sandboxing
     flags: ?CallableSafetyFlags = null,
 
+    /// What kind of thing the callable names.
     pub const CallableType = enum {
         filter,
         test_fn,
@@ -171,6 +215,12 @@ pub const Callable = struct {
 
     const Self = @This();
 
+    /// Creates a callable with no function pointer, which `call` refuses.
+    ///
+    /// - `name`: Name; ownership passes to the callable if it is later deinitialized.
+    /// - `callable_type`: Kind; `.method` also sets `is_method`.
+    /// - `is_async`: Whether the callable is async.
+    /// - Returns: The callable.
     pub fn init(name: []const u8, callable_type: CallableType, is_async: bool) Self {
         return Self{
             .name = name,
@@ -182,7 +232,12 @@ pub const Callable = struct {
         };
     }
 
-    /// Create a callable with a function pointer
+    /// Creates a `.function` callable backed by `func`.
+    ///
+    /// - `name`: Name; ownership passes to the callable if it is later deinitialized.
+    /// - `func`: Native function `call` invokes.
+    /// - `is_async`: Whether the callable is async.
+    /// - Returns: The callable.
     pub fn initWithFunc(name: []const u8, func: FunctionFn, is_async: bool) Self {
         return Self{
             .name = name,
@@ -194,7 +249,11 @@ pub const Callable = struct {
         };
     }
 
-    /// Create an unsafe callable (blocked in sandboxed mode)
+    /// Creates a callable flagged unsafe, which the sandbox refuses to call.
+    ///
+    /// - `name`: Name; ownership passes to the callable if it is later deinitialized.
+    /// - `callable_type`: Kind of callable.
+    /// - Returns: A synchronous callable with no function pointer.
     pub fn initUnsafe(name: []const u8, callable_type: CallableType) Self {
         return Self{
             .name = name,
@@ -206,7 +265,7 @@ pub const Callable = struct {
         };
     }
 
-    /// Mark this callable as unsafe
+    /// Flags this callable as unsafe, keeping any other flags.
     pub fn markUnsafe(self: *Self) void {
         if (self.flags) |*flags| {
             flags.unsafe_callable = true;
@@ -215,7 +274,7 @@ pub const Callable = struct {
         }
     }
 
-    /// Mark this callable as altering data
+    /// Flags this callable as altering data, keeping any other flags.
     pub fn markAltersData(self: *Self) void {
         if (self.flags) |*flags| {
             flags.alters_data = true;
@@ -224,7 +283,14 @@ pub const Callable = struct {
         }
     }
 
-    /// Call the function if it has a function pointer
+    /// Invokes the function pointer.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `args`: Positional arguments; borrowed.
+    /// - `ctx`: `context.Context` pointer, or null.
+    /// - `env`: `environment.Environment` pointer, or null.
+    /// - Returns: The function's result, owned by the caller; fails with
+    ///   `error.NotCallable` when there is no function pointer, or with the function's error.
     pub fn call(self: *const Self, allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) CallError!Value {
         if (self.func) |func| {
             return try func(allocator, args, ctx, env);
@@ -232,6 +298,9 @@ pub const Callable = struct {
         return error.NotCallable;
     }
 
+    /// Frees `name`; the `Callable` itself is the caller's to destroy.
+    ///
+    /// - `allocator`: Allocator `name` was drawn from.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         if (self.name) |name| {
             allocator.free(name);
@@ -239,8 +308,9 @@ pub const Callable = struct {
     }
 };
 
-/// VTable for custom objects - allows runtime field/method access on Zig structs
-/// This enables templates to access fields and call methods on arbitrary Zig types
+/// Dispatch table that lets templates read fields of, and call methods on, arbitrary Zig types.
+///
+/// Every entry but `type_name` is optional; a missing entry makes the operation unsupported.
 pub const CustomVTable = struct {
     /// Get a field value by name
     /// Returns null if field doesn't exist
@@ -320,7 +390,13 @@ pub const CustomObject = struct {
 
     const Self = @This();
 
-    /// Create a new CustomObject wrapping a pointer with a vtable
+    /// Wraps `ptr` for use as a `.custom` value.
+    ///
+    /// - `allocator`: Allocator the wrapper is drawn from.
+    /// - `ptr`: Object to expose; must outlive the wrapper.
+    /// - `vtable`: Dispatch table for `ptr`; must outlive the wrapper.
+    /// - `owns_data`: Whether `deinit` runs `vtable.deinit` on `ptr`.
+    /// - Returns: A heap wrapper, released with `deinit`; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, ptr: *anyopaque, vtable: *const CustomVTable, owns_data: bool) !*Self {
         const custom = try allocator.create(Self);
         custom.* = Self{
@@ -331,7 +407,12 @@ pub const CustomObject = struct {
         return custom;
     }
 
-    /// Get a field value by name
+    /// Reads a field through the vtable.
+    ///
+    /// - `field_name`: Field to read.
+    /// - `allocator`: Allocator passed to the vtable entry.
+    /// - Returns: The field value as the vtable returns it; null when the field or
+    ///   the entry is missing. Fails with the vtable entry's error.
     pub fn getField(self: *const Self, field_name: []const u8, allocator: std.mem.Allocator) CallError!?Value {
         if (self.vtable.getField) |getFieldFn| {
             return try getFieldFn(self.ptr, field_name, allocator);
@@ -339,7 +420,12 @@ pub const CustomObject = struct {
         return null;
     }
 
-    /// Get a method by name
+    /// Looks up a method through the vtable.
+    ///
+    /// - `method_name`: Method to find.
+    /// - `allocator`: Allocator passed to the vtable entry.
+    /// - Returns: The method's function pointer; null when the method or the entry
+    ///   is missing. Fails with the vtable entry's error.
     pub fn getMethod(self: *const Self, method_name: []const u8, allocator: std.mem.Allocator) CallError!?FunctionFn {
         if (self.vtable.getMethod) |getMethodFn| {
             return try getMethodFn(self.ptr, method_name, allocator);
@@ -347,7 +433,12 @@ pub const CustomObject = struct {
         return null;
     }
 
-    /// Get an item by index (subscript access)
+    /// Subscripts the object through the vtable.
+    ///
+    /// - `index`: Subscript key; borrowed.
+    /// - `allocator`: Allocator passed to the vtable entry.
+    /// - Returns: The item as the vtable returns it; null when absent or subscripting
+    ///   is unsupported. Fails with the vtable entry's error.
     pub fn getItem(self: *const Self, index: Value, allocator: std.mem.Allocator) CallError!?Value {
         if (self.vtable.getItem) |getItemFn| {
             return try getItemFn(self.ptr, index, allocator);
@@ -355,7 +446,9 @@ pub const CustomObject = struct {
         return null;
     }
 
-    /// Get the length of the object
+    /// Measures the object through the vtable.
+    ///
+    /// - Returns: Its length, or null when length does not apply.
     pub fn getLength(self: *const Self) ?usize {
         if (self.vtable.getLength) |getLengthFn| {
             return getLengthFn(self.ptr);
@@ -363,7 +456,11 @@ pub const CustomObject = struct {
         return null;
     }
 
-    /// Get an iterator over the object
+    /// Lists the object's items through the vtable, for iteration.
+    ///
+    /// - `allocator`: Allocator passed to the vtable entry.
+    /// - Returns: The items as the vtable returns them; null when iteration is
+    ///   unsupported. Fails with the vtable entry's error.
     pub fn getIterator(self: *const Self, allocator: std.mem.Allocator) CallError!?*List {
         if (self.vtable.getIterator) |getIteratorFn| {
             return try getIteratorFn(self.ptr, allocator);
@@ -371,7 +468,11 @@ pub const CustomObject = struct {
         return null;
     }
 
-    /// Convert to string
+    /// Writes the object as a string through the vtable.
+    ///
+    /// - `allocator`: Allocator passed to the vtable entry.
+    /// - Returns: The string as the vtable returns it; null to use the default
+    ///   representation. Fails with the vtable entry's error.
     pub fn toString(self: *const Self, allocator: std.mem.Allocator) CallError!?[]const u8 {
         if (self.vtable.toString) |toStringFn| {
             return try toStringFn(self.ptr, allocator);
@@ -379,7 +480,9 @@ pub const CustomObject = struct {
         return null;
     }
 
-    /// Convert to boolean
+    /// Tests the object for truth through the vtable.
+    ///
+    /// - Returns: The vtable's answer; true when it gives none.
     pub fn toBool(self: *const Self) bool {
         if (self.vtable.toBool) |toBoolFn| {
             if (toBoolFn(self.ptr)) |b| {
@@ -390,12 +493,16 @@ pub const CustomObject = struct {
         return true;
     }
 
-    /// Get the type name
+    /// Names the wrapped type, for messages.
+    ///
+    /// - Returns: `vtable.type_name`, borrowed.
     pub fn typeName(self: *const Self) []const u8 {
         return self.vtable.type_name;
     }
 
-    /// Deinitialize the custom object
+    /// Runs `vtable.deinit` when the wrapper owns the data, then destroys the wrapper.
+    ///
+    /// - `allocator`: Allocator the wrapper was drawn from; also passed to `vtable.deinit`.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         if (self.owns_data) {
             if (self.vtable.deinit) |deinitFn| {
@@ -439,13 +546,16 @@ pub const CustomObject = struct {
 /// defer list_val.deinit(allocator);
 /// ```
 pub const Value = union(enum) {
+    /// Text; owned unless the whole value is borrowed (see the module doc).
     string: []const u8,
+    /// Already-escaped text.
     markup: *Markup,
     integer: i64,
     float: f64,
     boolean: bool,
     list: *List,
     dict: *Dict,
+    /// A name that resolved to nothing, with its undefined policy.
     undefined: Undefined,
     null: void,
     /// Async result wrapper for async operations
@@ -496,9 +606,16 @@ pub const Value = union(enum) {
         }
     };
 
-    /// Deinitialize the value and free any allocated memory
-    /// Takes a const pointer since deinit only reads the value to determine what to free
-    /// Hot path - inlined for performance
+    /// Frees everything the value owns.
+    ///
+    /// A string is freed unconditionally, unless the active provenance record
+    /// owns it. A list, dict, markup, async result or callable is freed along with
+    /// the heap node it points at, and a custom object's wrapper (with its data when
+    /// it owns it); a `shared` dict is left to its render's arena.
+    /// An undefined's name is never freed. Takes a const pointer since deinit only
+    /// reads the value to determine what to free. Hot path - inlined for performance.
+    ///
+    /// - `allocator`: Allocator the value's memory was drawn from.
     pub inline fn deinit(self: *const Self, allocator: std.mem.Allocator) void {
         switch (self.*) {
             // A marked string belongs to the provenance record; see provenance.zig.
@@ -531,7 +648,16 @@ pub const Value = union(enum) {
         }
     }
 
-    /// Convert value to string representation
+    /// Writes the value as display text.
+    ///
+    /// Booleans write as `true`/`false`, null as empty, a list as `[a, b]` and a
+    /// dict as `{"k": v}` in insertion order. An undefined follows its behaviour:
+    /// empty for lenient and chainable, a `{ undefined variable 'x' }` hint for debug.
+    ///
+    /// - `allocator`: Allocator the text is drawn from.
+    /// - Returns: The text, owned by the caller; fails with `error.UndefinedError`
+    ///   for a strict undefined, `error.Overflow` for a cycle or nesting 64 deep,
+    ///   or on allocation.
     pub inline fn toString(self: Self, allocator: std.mem.Allocator) ![]const u8 {
         return switch (self) {
             .list, .dict, .async_result => {
@@ -634,8 +760,13 @@ pub const Value = union(enum) {
         };
     }
 
-    /// Convert value to integer, if possible
-    /// Hot path - inlined for performance
+    /// Converts the value to an integer, if possible.
+    ///
+    /// Floats truncate (a NaN, infinite or out-of-range float is illegal
+    /// behaviour), decimal strings parse, booleans are 0 or 1. Hot path - inlined
+    /// for performance.
+    ///
+    /// - Returns: The integer, or null for any other value or an unparsable string.
     pub inline fn toInteger(self: Self) ?i64 {
         return switch (self) {
             .integer => |i| i,
@@ -646,8 +777,12 @@ pub const Value = union(enum) {
         };
     }
 
-    /// Convert value to float, if possible
-    /// Hot path - inlined for performance
+    /// Converts the value to a float, if possible.
+    ///
+    /// Hot path - inlined for performance.
+    ///
+    /// - Returns: The float, or null for a non-numeric, non-boolean value or an
+    ///   unparsable string.
     pub inline fn toFloat(self: Self) ?f64 {
         return switch (self) {
             .float => |f| f,
@@ -658,7 +793,12 @@ pub const Value = union(enum) {
         };
     }
 
-    /// Convert value to boolean
+    /// Tests the value for truth as Jinja does.
+    ///
+    /// Empty strings and containers, zero, null and non-strict undefined are false;
+    /// callables are true; a pending or failed async result is false.
+    ///
+    /// - Returns: The truth value; fails with `error.UndefinedError` for a strict undefined.
     pub fn toBoolean(self: Self) !bool {
         return switch (self) {
             .boolean => |b| b,
@@ -693,8 +833,11 @@ pub const Value = union(enum) {
         };
     }
 
-    /// Check if value is already escaped (Markup type)
-    /// Hot path - inlined for performance
+    /// Reports whether the value is already escaped markup.
+    ///
+    /// Hot path - inlined for performance.
+    ///
+    /// - Returns: True only for `.markup`.
     pub inline fn isEscaped(self: Self) bool {
         return switch (self) {
             .markup => true,
@@ -702,9 +845,13 @@ pub const Value = union(enum) {
         };
     }
 
-    /// Escape HTML/XML special characters
-    /// Returns a Markup value if already escaped, otherwise escapes and returns Markup
-    /// Optimized to count special characters first to pre-allocate result buffer
+    /// Escapes the value's display text for HTML/XML, `/` included.
+    ///
+    /// Optimized to count special characters first to pre-allocate result buffer.
+    ///
+    /// - `allocator`: Allocator the escaped markup is drawn from.
+    /// - Returns: Markup that is the value itself when already escaped (aliasing
+    ///   `self`, not a copy) and new owned markup otherwise; fails as `toString` does.
     pub fn escape(self: Self, allocator: std.mem.Allocator) !Self {
         // If already escaped, return as-is
         if (self.isEscaped()) {
@@ -732,13 +879,19 @@ pub const Value = union(enum) {
         return Self{ .markup = markup };
     }
 
-    /// Check if value is truthy (non-empty, non-zero, non-null)
+    /// Tests the value for truth (non-empty, non-zero, non-null); same as `toBoolean`.
+    ///
+    /// - Returns: The truth value; fails with `error.UndefinedError` for a strict undefined.
     pub fn isTruthy(self: Self) !bool {
         return self.toBoolean();
     }
 
-    /// Get the length of a value (for strings, lists, dicts, custom objects)
-    /// Optimized hot path - inlined for performance
+    /// Measures a string in bytes, a list or dict in entries, or a custom object
+    /// through its vtable.
+    ///
+    /// Optimized hot path - inlined for performance.
+    ///
+    /// - Returns: The length; 0 for every other value, including markup.
     pub inline fn length(self: Self) usize {
         return switch (self) {
             .string => |s| s.len,
@@ -749,9 +902,17 @@ pub const Value = union(enum) {
         };
     }
 
-    /// Compare two values for equality
-    /// Returns true if values are equal, false otherwise
-    /// May return error.UndefinedError in strict mode
+    /// Compares two values for equality.
+    ///
+    /// Values of different tags compare only as numbers: integers, floats,
+    /// booleans and numeric strings by value, anything else unequal (markup
+    /// included, even to a string of the same text). Lists and dicts compare
+    /// structurally, dicts regardless of order, a cycle counting as equal;
+    /// custom objects compare by identity.
+    ///
+    /// - `other`: Value to compare against.
+    /// - Returns: Whether they are equal; fails with `error.UndefinedError` when
+    ///   both are undefined and `self` is strict, `error.Overflow` when nesting exceeds 64.
     pub fn isEqual(self: Self, other: Self) !bool {
         var state = EqualityState{};
         return self.isEqualWithState(other, &state);
@@ -843,7 +1004,12 @@ pub const Value = union(enum) {
         };
     }
 
-    /// Stable bounded hash shared by AST and bytecode loop.changed paths.
+    /// Hashes the value, stable across runs and bounded in depth.
+    ///
+    /// Shared by AST and bytecode loop.changed paths. Undefined, async, callable
+    /// and custom values each hash to one constant.
+    ///
+    /// - Returns: The hash.
     pub fn hash(self: Self) u64 {
         return self.hashAtDepth(0);
     }
@@ -878,9 +1044,15 @@ pub const Value = union(enum) {
         };
     }
 
-    /// Create a deep copy of the value
-    /// Recursively copies nested structures (lists, dicts)
-    /// Returns a new value with independent memory
+    /// Copies the value and everything it owns.
+    ///
+    /// Recursively copies nested structures (lists, dicts). Three things are
+    /// shared rather than copied: a string the active provenance record owns, a
+    /// `shared` dict, and a custom object's data (the copy wraps it without owning
+    /// it). Under an active stats record the copy answers for the original.
+    ///
+    /// - `allocator`: Allocator the copy is drawn from.
+    /// - Returns: An owned copy, released with `deinit`; fails only on allocation.
     pub fn deepCopy(self: Self, allocator: std.mem.Allocator) std.mem.Allocator.Error!Self {
         const copy = try self.deepCopyOnce(allocator);
         errdefer copy.deinit(allocator);
@@ -987,7 +1159,9 @@ pub const Value = union(enum) {
         };
     }
 
-    /// Check if value is an async result
+    /// Reports whether the value is async.
+    ///
+    /// - Returns: True for an async result or an async callable.
     pub fn isAsync(self: Self) bool {
         return switch (self) {
             .async_result => true,
@@ -996,7 +1170,9 @@ pub const Value = union(enum) {
         };
     }
 
-    /// Check if value is a callable
+    /// Reports whether the value is a callable.
+    ///
+    /// - Returns: True only for `.callable`.
     pub fn isCallable(self: Self) bool {
         return switch (self) {
             .callable => true,
@@ -1004,7 +1180,9 @@ pub const Value = union(enum) {
         };
     }
 
-    /// Get async result value if completed, otherwise return null
+    /// Reads a completed async result's value.
+    ///
+    /// - Returns: The value, borrowed; null when pending, failed, or not async.
     pub fn getAsyncValue(self: Self) ?Value {
         return switch (self) {
             .async_result => |ar| if (ar.completed) ar.value else null,
@@ -1012,7 +1190,9 @@ pub const Value = union(enum) {
         };
     }
 
-    /// Check if async result is completed
+    /// Reports whether the value is ready to use.
+    ///
+    /// - Returns: An async result's completion state; true for every non-async value.
     pub fn isAsyncComplete(self: Self) bool {
         return switch (self) {
             .async_result => |ar| ar.completed,
@@ -1020,7 +1200,9 @@ pub const Value = union(enum) {
         };
     }
 
-    /// Check if value is a custom object
+    /// Reports whether the value wraps a custom object.
+    ///
+    /// - Returns: True only for `.custom`.
     pub fn isCustom(self: Self) bool {
         return switch (self) {
             .custom => true,
@@ -1028,7 +1210,9 @@ pub const Value = union(enum) {
         };
     }
 
-    /// Get custom object if this value is a custom type
+    /// Extracts the custom object wrapper.
+    ///
+    /// - Returns: The wrapper, borrowed; null for any other value.
     pub fn getCustom(self: Self) ?*CustomObject {
         return switch (self) {
             .custom => |c| c,
@@ -1037,14 +1221,22 @@ pub const Value = union(enum) {
     }
 };
 
-/// List type for Jinja lists/arrays
+/// Jinja list: an ordered sequence of owned values.
+///
+/// `deinit` destroys the list itself, so a `List` that will be deinitialized must
+/// have been made with `allocator.create`.
 pub const List = struct {
+    /// The elements, owned by the list.
     items: std.ArrayList(Value),
+    /// Allocator `append` grows `items` with.
     allocator: std.mem.Allocator,
 
     const Self = @This();
 
-    /// Initialize a new list
+    /// Creates an empty list.
+    ///
+    /// - `allocator`: Allocator the elements array grows with.
+    /// - Returns: The empty list, by value; store it in a heap node before `deinit`.
     pub fn init(allocator: std.mem.Allocator) Self {
         // Use same pattern as bytecode.zig - initialize separately
         var list = Self{
@@ -1056,7 +1248,10 @@ pub const List = struct {
         return list;
     }
 
-    /// Deinitialize the list and free all items
+    /// Frees every element, the elements array, and the list node itself.
+    ///
+    /// - `allocator`: Allocator the elements and the node were drawn from; must be
+    ///   the list's own allocator.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         for (self.items.items) |*item| {
             item.deinit(allocator);
@@ -1065,12 +1260,18 @@ pub const List = struct {
         allocator.destroy(self);
     }
 
-    /// Append a value to the list
+    /// Appends `value`, taking ownership of it.
+    ///
+    /// - `value`: Element to add.
+    /// - Returns: Nothing; fails only on allocation, leaving `value` with the caller.
     pub fn append(self: *Self, value: Value) !void {
         try self.items.append(self.allocator, value);
     }
 
-    /// Get an item by index
+    /// Reads an element by position.
+    ///
+    /// - `index`: Zero-based position.
+    /// - Returns: The element, borrowed from the list; null when out of range.
     pub fn get(self: *const Self, index: usize) ?Value {
         if (index < self.items.items.len) {
             return self.items.items[index];
@@ -1083,8 +1284,13 @@ pub const List = struct {
 ///
 /// Iterates in insertion order, as a Python dict does; templates that walk a
 /// dict (`items()`, `tojson`, a `for` over keys) print in that order.
+///
+/// `deinit` destroys the dict itself, so a `Dict` that will be deinitialized must
+/// have been made with `allocator.create`.
 pub const Dict = struct {
+    /// Owned keys mapped to owned values, in insertion order.
     map: std.StringArrayHashMapUnmanaged(Value),
+    /// Allocator keys, values and both tables are drawn from.
     allocator: std.mem.Allocator,
     /// Passed by reference rather than copied, and never freed singly: a
     /// `namespace()` under `Environment.llama_cpp_semantics`, which a macro
@@ -1098,7 +1304,10 @@ pub const Dict = struct {
 
     const Self = @This();
 
-    /// Initialize a new dictionary
+    /// Creates an empty dict.
+    ///
+    /// - `allocator`: Allocator keys, values and tables are drawn from.
+    /// - Returns: The empty dict, by value; store it in a heap node before `deinit`.
     pub fn init(allocator: std.mem.Allocator) Self {
         return Self{
             .map = .empty,
@@ -1106,7 +1315,12 @@ pub const Dict = struct {
         };
     }
 
-    /// Deinitialize the dictionary and free all keys and values
+    /// Frees every key and value, both tables, and the dict node itself.
+    ///
+    /// Ignores `shared`; `Value.deinit` is what honours it.
+    ///
+    /// - `allocator`: Allocator the entries and the node were drawn from; must be
+    ///   the dict's own allocator.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         var iter = self.map.iterator();
         while (iter.next()) |entry| {
@@ -1119,10 +1333,11 @@ pub const Dict = struct {
         allocator.destroy(self);
     }
 
-    /// Record that `key`, already set, was a float key `f`.
+    /// Records that `key`, already set, was a float key `f`.
     ///
-    /// - `key`: The key as stored.
+    /// - `key`: The key as stored; copied the first time it is recorded.
     /// - `f`: The float it was written as.
+    /// - Returns: Nothing; fails only on allocation.
     pub fn setFloatKey(self: *Self, key: []const u8, f: f64) !void {
         const gop = try self.float_keys.getOrPut(self.allocator, key);
         if (!gop.found_existing) {
@@ -1134,15 +1349,23 @@ pub const Dict = struct {
         gop.value_ptr.* = f;
     }
 
-    /// The float `key` was written as, or null for a string key.
+    /// Looks up the float a key was written as.
+    ///
+    /// - `key`: The key as stored.
+    /// - Returns: The float `key` was written as, or null for a string key.
     pub fn floatKey(self: *const Self, key: []const u8) ?f64 {
         if (self.float_keys.count() == 0) return null;
         return self.float_keys.get(key);
     }
 
-    /// Set a key-value pair
+    /// Binds `key` to `value`, taking ownership of `value`.
     ///
-    /// Replacing a key keeps its position, as a Python dict does.
+    /// Replacing a key keeps its position, as a Python dict does, and frees the
+    /// value it replaces. A new key is copied.
+    ///
+    /// - `key`: Key; borrowed.
+    /// - `value`: Value to store.
+    /// - Returns: Nothing; fails only on allocation, leaving `value` with the caller.
     pub fn set(self: *Self, key: []const u8, value: Value) !void {
         if (self.map.getPtr(key)) |existing| {
             existing.deinit(self.allocator);
@@ -1154,7 +1377,10 @@ pub const Dict = struct {
         try self.map.put(self.allocator, key_copy, value);
     }
 
-    /// Get a value by key
+    /// Looks up a value by key.
+    ///
+    /// - `key`: Key to find.
+    /// - Returns: The value, borrowed from the dict; null when absent.
     pub fn get(self: *const Self, key: []const u8) ?Value {
         return self.map.get(key);
     }

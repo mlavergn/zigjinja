@@ -35,13 +35,15 @@ pub const LlamaRepr = struct {
     const none_builtins = [_][]const u8{ "default", "tojson", "string", "safe", "items", "map", "reject", "rejectattr", "select", "selectattr", "unique" };
     const undefined_builtins = [_][]const u8{ "default", "capitalize", "first", "items", "join", "last", "length", "list", "lower", "map", "max", "min", "reject", "rejectattr", "replace", "reverse", "safe", "select", "selectattr", "sort", "string", "strip", "sum", "title", "truncate", "unique", "upper", "wordcount" };
 
-    /// Write `v` as llama.cpp's `value_t::as_string()` does. A value it has
-    /// no string for -- an undefined, a callable -- is an error, as its
-    /// `throw_type_error` is.
+    /// Writes `v` as llama.cpp's `value_t::as_string()` does.
+    ///
+    /// A value it has no string for -- an undefined, a callable -- is an
+    /// error, as its `throw_type_error` is.
     ///
     /// - `allocator`: Owns the returned string.
     /// - `v`: The value to write.
-    /// - Returns: The string, owned by the caller.
+    /// - Returns: The string, owned by the caller; fails with `error.TypeError`
+    ///   when `v` itself is an undefined, callable, custom or async value.
     pub fn asString(allocator: std.mem.Allocator, v: value_mod.Value) Error![]u8 {
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(allocator);
@@ -49,13 +51,14 @@ pub const LlamaRepr = struct {
         return out.toOwnedSlice(allocator);
     }
 
-    /// Write `v` as llama.cpp's `value_to_string_repr()` does: a string
-    /// quoted with `'` -- or as JSON when it holds one -- anything else as
-    /// its `as_repr()`.
+    /// Writes `v` as llama.cpp's `value_to_string_repr()` does.
+    ///
+    /// A string is quoted with `'` -- or written as JSON when it holds one --
+    /// anything else as its `as_repr()`.
     ///
     /// - `allocator`: Owns the returned string.
     /// - `v`: The value to write.
-    /// - Returns: The string, owned by the caller.
+    /// - Returns: The string, owned by the caller; fails only on allocation.
     pub fn repr(allocator: std.mem.Allocator, v: value_mod.Value) Error![]u8 {
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(allocator);
@@ -63,15 +66,18 @@ pub const LlamaRepr = struct {
         return out.toOwnedSlice(allocator);
     }
 
-    /// Write `v` as llama.cpp's `value_to_json(val, indent, item_sep,
-    /// key_sep)` does: a mapping in insertion order.
+    /// Writes `v` as llama.cpp's `value_to_json(val, indent, item_sep,
+    /// key_sep)` does.
+    ///
+    /// A mapping keeps insertion order; a non-finite float is written as
+    /// `NaN`/`Infinity`, which is not JSON, and anything without a JSON form as `null`.
     ///
     /// - `allocator`: Owns the returned string.
     /// - `v`: The value to write.
     /// - `indent`: Spaces per level, or negative for one line.
     /// - `item_sep`: Written between items.
     /// - `key_sep`: Written between a key and its value.
-    /// - Returns: The JSON text, owned by the caller.
+    /// - Returns: The JSON text, owned by the caller; fails only on allocation.
     pub fn json(allocator: std.mem.Allocator, v: value_mod.Value, indent: i64, item_sep: []const u8, key_sep: []const u8) Error![]u8 {
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(allocator);
@@ -79,14 +85,16 @@ pub const LlamaRepr = struct {
         return out.toOwnedSlice(allocator);
     }
 
-    /// Escape every non-ASCII code point inside the strings of JSON text,
-    /// keeping its layout, as llama.cpp's
-    /// `json_ensure_ascii_preserving_format()` does; a malformed byte becomes
-    /// `\ufffd`.
+    /// Escapes every non-ASCII code point inside the strings of JSON text,
+    /// keeping its layout.
+    ///
+    /// This is llama.cpp's `json_ensure_ascii_preserving_format()`; a
+    /// malformed byte becomes `\ufffd`, and a code point past the BMP a
+    /// surrogate pair.
     ///
     /// - `allocator`: Owns the returned string.
     /// - `s`: The JSON text.
-    /// - Returns: The escaped text, owned by the caller.
+    /// - Returns: The escaped text, owned by the caller; fails only on allocation.
     pub fn ensureAscii(allocator: std.mem.Allocator, s: []const u8) Error![]u8 {
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(allocator);
@@ -135,8 +143,10 @@ pub const LlamaRepr = struct {
         return out.toOwnedSlice(allocator);
     }
 
-    /// Compare two values as llama.cpp's `==` (`value_t::equivalent`,
-    /// value.h) does: strings by text, numbers by both their integer and
+    /// Compares two values as llama.cpp's `==` (`value_t::equivalent`,
+    /// value.h) does.
+    ///
+    /// Strings compare by text, numbers by both their integer and
     /// double, none and undefined each only to itself, and two lists or
     /// mappings element by element -- but only when neither holds a list or
     /// mapping, which makes such a value equal to nothing, itself included.
@@ -181,7 +191,8 @@ pub const LlamaRepr = struct {
         }
     }
 
-    /// Resolve a filter's name as llama.cpp's `filter_expression` does:
+    /// Resolves a filter's alias as llama.cpp's `filter_expression` does.
+    ///
     /// `count`, `d`, `e` and `trim` are `length`, `default`, `escape`,
     /// `strip`.
     ///
@@ -195,8 +206,10 @@ pub const LlamaRepr = struct {
         return name;
     }
 
-    /// Report whether llama.cpp's engine has a builtin `name` for a value of
-    /// `v`'s type (each type's `get_builtins()`, value.cpp): what a filter or
+    /// Reports whether llama.cpp's engine has a builtin `name` for a value of
+    /// `v`'s type.
+    ///
+    /// The tables are each type's `get_builtins()` (value.cpp): what a filter or
     /// a method call on it can reach. Anything else is an unknown filter
     /// there, or an undefined attribute that cannot be called.
     ///
@@ -305,15 +318,16 @@ pub const LlamaRepr = struct {
         }
     }
 
-    /// Write `f` as llama.cpp's `float_repr` (value.cpp) does, which is
-    /// Python's `repr()` and `str()` of a float: the shortest digits that
-    /// read back as `f`, fixed for 1e-4 <= |f| < 1e16 and `d.ddde+XX`
-    /// otherwise, `nan`, `inf` and `-inf` as themselves. A float's `string`
-    /// and `safe` write this.
+    /// Writes `f` as llama.cpp's `float_repr` (value.cpp) does, which is
+    /// Python's `repr()` and `str()` of a float.
+    ///
+    /// The shortest digits that read back as `f`, fixed for 1e-4 <= |f| < 1e16
+    /// and `d.ddde+XX` otherwise, `nan`, `inf` and `-inf` as themselves. A
+    /// float's `string` and `safe` write this.
     ///
     /// - `allocator`: Owns the returned string.
     /// - `f`: The double.
-    /// - Returns: The string, owned by the caller.
+    /// - Returns: The string, owned by the caller; fails only on allocation.
     pub fn floatRepr(allocator: std.mem.Allocator, f: f64) Error![]u8 {
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(allocator);

@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -27,7 +26,7 @@ test "set statement" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "42") != null);
+    try std.testing.expect(std.mem.find(u8, result, "42") != null);
 }
 
 test "set block" {
@@ -54,7 +53,7 @@ test "set block" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Hello World") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Hello World") != null);
 }
 
 test "with statement" {
@@ -80,7 +79,7 @@ test "with statement" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "30") != null);
+    try std.testing.expect(std.mem.find(u8, result, "30") != null);
 }
 
 test "with statement scoping" {
@@ -110,8 +109,8 @@ test "with statement scoping" {
     defer allocator.free(result);
 
     // Should show 5, 10, 5 (with creates new scope)
-    try testing.expect(std.mem.find(u8, result, "5") != null);
-    try testing.expect(std.mem.find(u8, result, "10") != null);
+    try std.testing.expect(std.mem.find(u8, result, "5") != null);
+    try std.testing.expect(std.mem.find(u8, result, "10") != null);
 }
 
 // ============================================================================
@@ -137,7 +136,7 @@ test "namespace creation" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "NS_EXISTS") != null);
+    try std.testing.expect(std.mem.find(u8, result, "NS_EXISTS") != null);
 }
 
 test "namespace dict access" {
@@ -176,7 +175,7 @@ test "namespace dict access" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("42", result);
+    try std.testing.expectEqualStrings("42", result);
 }
 
 test "namespace attribute assignment" {
@@ -203,5 +202,5 @@ test "namespace attribute assignment" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "FOUND") != null);
+    try std.testing.expect(std.mem.find(u8, result, "FOUND") != null);
 }

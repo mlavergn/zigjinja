@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -36,7 +35,7 @@ test "for loop basic" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("abc", result);
+    try std.testing.expectEqualStrings("abc", result);
 }
 
 test "for loop with else clause" {
@@ -66,7 +65,7 @@ test "for loop with else clause" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("empty", result);
+    try std.testing.expectEqualStrings("empty", result);
 }
 
 test "for loop with loop.index" {
@@ -99,7 +98,7 @@ test "for loop with loop.index" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("12", result);
+    try std.testing.expectEqualStrings("12", result);
 }
 
 test "for loop with loop.first and loop.last" {
@@ -132,7 +131,7 @@ test "for loop with loop.first and loop.last" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("FL", result);
+    try std.testing.expectEqualStrings("FL", result);
 }
 
 test "if statement basic" {
@@ -157,7 +156,7 @@ test "if statement basic" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("yes", result);
+    try std.testing.expectEqualStrings("yes", result);
 }
 
 test "if statement with else" {
@@ -182,7 +181,7 @@ test "if statement with else" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("no", result);
+    try std.testing.expectEqualStrings("no", result);
 }
 
 test "if statement with elif" {
@@ -207,7 +206,7 @@ test "if statement with elif" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("two", result);
+    try std.testing.expectEqualStrings("two", result);
 }
 
 test "conditional expression" {
@@ -232,7 +231,7 @@ test "conditional expression" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("yes", result);
+    try std.testing.expectEqualStrings("yes", result);
 }
 
 test "conditional expression false" {
@@ -257,7 +256,7 @@ test "conditional expression false" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("no", result);
+    try std.testing.expectEqualStrings("no", result);
 }
 
 test "for loop with break" {
@@ -291,7 +290,7 @@ test "for loop with break" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("ab", result);
+    try std.testing.expectEqualStrings("ab", result);
 }
 
 test "for loop with continue" {
@@ -325,5 +324,5 @@ test "for loop with continue" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("ac", result);
+    try std.testing.expectEqualStrings("ac", result);
 }

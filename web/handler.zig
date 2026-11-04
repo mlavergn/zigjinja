@@ -1,3 +1,4 @@
+//! The playground's JSON API: one render per route, answered as an owned `Reply`.
 const std = @import("std");
 const log = std.log.scoped(.zigjinja_web_handler);
 const mod = @import("module.zig");
@@ -10,7 +11,9 @@ const mod = @import("module.zig");
 pub const Reply = struct {
     const Self = @This();
 
+    /// HTTP status the reply is sent with.
     status: std.http.Status = .ok,
+    /// `Content-Type` header value; borrowed, always a string literal.
     content_type: []const u8 = "application/json",
     /// Owned by whoever built the reply, and freed with `deinit`.
     body: []u8,
@@ -38,7 +41,9 @@ pub const Handler = struct {
     /// only trying the engine on.
     pub const template_max: usize = 1024 * 1024;
 
+    /// Allocator replies and per-request facts are drawn from.
     allocator: std.mem.Allocator,
+    /// I/O implementation the clock and the listing run under.
     io: std.Io,
     /// Process environment, re-read per request so the context stays live.
     environ: std.process.Environ,

@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -49,9 +48,9 @@ test "template inheritance basic" {
     const result = try rt.renderString(child_source, vars, "child.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Child Title") != null);
-    try testing.expect(std.mem.find(u8, result, "Child content") != null);
-    try testing.expect(std.mem.find(u8, result, "Default Title") == null);
+    try std.testing.expect(std.mem.find(u8, result, "Child Title") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Child content") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Default Title") == null);
 }
 
 test "template inheritance with super" {
@@ -90,8 +89,8 @@ test "template inheritance with super" {
     const result = try rt.renderString(child_source, vars, "child.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Custom Header") != null);
-    try testing.expect(std.mem.find(u8, result, "Default Header") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Custom Header") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Default Header") != null);
 }
 
 test "template inheritance multiple levels" {
@@ -136,9 +135,9 @@ test "template inheritance multiple levels" {
     const result = try rt.renderString(child_source, vars, "child.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Child") != null);
-    try testing.expect(std.mem.find(u8, result, "Parent") != null);
-    try testing.expect(std.mem.find(u8, result, "Grandparent") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Child") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Parent") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Grandparent") != null);
 }
 
 test "template inheritance block scoping" {
@@ -177,8 +176,8 @@ test "template inheritance block scoping" {
     const result = try rt.renderString(child_source, vars, "child.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Inner override") != null);
-    try testing.expect(std.mem.find(u8, result, "Inner default") == null);
+    try std.testing.expect(std.mem.find(u8, result, "Inner override") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Inner default") == null);
 }
 
 test "template inheritance multiple blocks" {
@@ -221,9 +220,9 @@ test "template inheritance multiple blocks" {
     const result = try rt.renderString(child_source, vars, "child.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Child Title") != null);
-    try testing.expect(std.mem.find(u8, result, "Child body") != null);
-    try testing.expect(std.mem.find(u8, result, "Body default") == null);
+    try std.testing.expect(std.mem.find(u8, result, "Child Title") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Child body") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Body default") == null);
 }
 
 test "template inheritance required block overridden" {
@@ -265,7 +264,7 @@ test "template inheritance required block overridden" {
     const result = try rt.renderString(child_source, vars, "child.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Child content") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Child content") != null);
 }
 
 test "template inheritance scoped block" {
@@ -320,7 +319,7 @@ test "template inheritance scoped block" {
     const result = try rt.renderString(child_source, vars, "child.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "[1]") != null);
-    try testing.expect(std.mem.find(u8, result, "[2]") != null);
-    try testing.expect(std.mem.find(u8, result, "[3]") != null);
+    try std.testing.expect(std.mem.find(u8, result, "[1]") != null);
+    try std.testing.expect(std.mem.find(u8, result, "[2]") != null);
+    try std.testing.expect(std.mem.find(u8, result, "[3]") != null);
 }

@@ -1,3 +1,7 @@
+//! Render-time variable scope: `Context` resolves names through locals, parent
+//! contexts and environment globals, and holds the blocks, macros and imported
+//! modules a render needs.
+
 const std = @import("std");
 const environment = @import("environment.zig");
 const value_mod = @import("value.zig");
@@ -55,7 +59,9 @@ const ModuleHandle = struct {
 /// const name = ctx.resolve("name");
 /// ```
 pub const Context = struct {
+    /// Environment globals, policies and registries are read from; borrowed.
     environment: *environment.Environment,
+    /// Allocator every map, key and owned value of the context is drawn from.
     allocator: std.mem.Allocator,
     /// Parent context (for inheritance)
     parent: ?*Context,
@@ -87,24 +93,23 @@ pub const Context = struct {
 
     const Self = @This();
 
-    /// Initialize a new context
+    /// Creates a root context with no parent.
     ///
-    /// Creates a new root context with no parent. Variables are resolved from:
+    /// Variables are resolved from:
     /// 1. Local variables (`vars`)
     /// 2. Environment globals
     ///
-    /// # Arguments
-    /// - `env`: Environment to use for global variable resolution
-    /// - `vars`: Map of local variables (keys are owned by the context)
-    /// - `name`: Optional template name (for error messages)
-    /// - `allocator`: Memory allocator to use
+    /// The context makes a deep copy of the vars map, keys and values both, and
+    /// owns the copy. The caller is still responsible for cleaning up the
+    /// original vars map.
     ///
-    /// # Returns
-    /// A new root context
-    ///
-    /// # Note
-    /// The context makes a deep copy of the vars map and takes ownership.
-    /// The caller is still responsible for cleaning up the original vars map.
+    /// - `env`: Environment to use for global variable resolution; borrowed.
+    /// - `vars`: Map of local variables; copied, never consumed.
+    /// - `name`: Optional template name (for error messages); borrowed, must
+    ///   outlive the context.
+    /// - `allocator`: Allocator the context's maps and copies are drawn from.
+    /// - Returns: A new root context, released with `deinit`; fails with
+    ///   `error.OutOfMemory`.
     pub fn init(env: *environment.Environment, vars: std.StringHashMap(Value), name: ?[]const u8, allocator: std.mem.Allocator) !Self {
         // Create a copy of vars so Context owns its own map
         // This avoids memory issues when Context.set() grows the map
@@ -152,24 +157,24 @@ pub const Context = struct {
         };
     }
 
-    /// Initialize a context with a parent
+    /// Creates a context that falls back to `parent` for unresolved names.
     ///
-    /// Creates a new context with a parent context. Variables are resolved from:
+    /// Variables are resolved from:
     /// 1. Local variables (`vars`)
     /// 2. Parent context variables
     /// 3. Environment globals
     ///
-    /// This is used for template inheritance, includes, and scoped blocks.
+    /// This is used for template inheritance, includes, and scoped blocks. As
+    /// with `init`, `vars` is deep-copied and the original stays the caller's.
     ///
-    /// # Arguments
-    /// - `env`: Environment to use for global variable resolution
-    /// - `vars`: Map of local variables (keys are owned by the context)
-    /// - `name`: Optional template name (for error messages)
-    /// - `parent`: Parent context to inherit variables from
-    /// - `allocator`: Memory allocator to use
-    ///
-    /// # Returns
-    /// A new context with the specified parent
+    /// - `env`: Environment to use for global variable resolution; borrowed.
+    /// - `vars`: Map of local variables; copied, never consumed.
+    /// - `name`: Optional template name (for error messages); borrowed.
+    /// - `parent`: Parent context to inherit variables from; borrowed, must
+    ///   outlive this context.
+    /// - `allocator`: Allocator the context's maps and copies are drawn from.
+    /// - Returns: A new context with the specified parent, released with `deinit`;
+    ///   fails with `error.OutOfMemory`.
     pub fn initWithParent(env: *environment.Environment, vars: std.StringHashMap(Value), name: ?[]const u8, parent: *Context, allocator: std.mem.Allocator) !Self {
         // Create a copy of vars so Context owns its own map
         var new_vars = std.StringHashMap(Value).init(allocator);
@@ -216,23 +221,20 @@ pub const Context = struct {
         };
     }
 
-    /// Create a derived context (independent context with same environment)
+    /// Creates an independent child scope holding copies of every visible variable.
     ///
-    /// Creates a new context that inherits all variables from this context but is
-    /// independent (modifications don't affect the parent). Optionally overrides with
-    /// local variables.
+    /// The new context inherits all variables from this context but is independent
+    /// (modifications don't affect the parent). Optionally overrides with local
+    /// variables. It also copies this context's block stacks and borrows its
+    /// template reference, and keeps `self` as its parent.
     ///
     /// This is used for creating new scopes (e.g., in `with` blocks, includes, etc.)
     /// while preserving the parent context.
     ///
-    /// # Arguments
-    /// - `locals`: Optional map of local variables to override parent variables
-    ///
-    /// # Returns
-    /// A new derived context with copied variables
-    ///
-    /// # Errors
-    /// - `error.OutOfMemory` - Memory allocation failed
+    /// - `locals`: Optional map of local variables to override parent variables;
+    ///   deep-copied, never consumed.
+    /// - Returns: A new derived context with copied variables, released with
+    ///   `deinit`; fails with `error.OutOfMemory`.
     pub fn derived(self: *Self, locals: ?std.StringHashMap(Value)) !Self {
         // Create new vars map
         var new_vars = std.StringHashMap(Value).init(self.allocator);
@@ -324,7 +326,14 @@ pub const Context = struct {
         return derived_ctx;
     }
 
-    /// Set template reference (self)
+    /// Installs the template reference (`self`) and binds a `self` variable.
+    ///
+    /// The context takes ownership of the reference and destroys it in `deinit`.
+    /// The `self` variable is a dict of the context's current block names;
+    /// allocation failures leave it partly built or absent rather than failing.
+    ///
+    /// - `template_ref`: Pointer to a heap-allocated reference type with
+    ///   `getBlock(name)` and `deinit()`, created from this context's allocator.
     pub fn setTemplateRef(self: *Self, template_ref: anytype) void {
         const Ref = @typeInfo(@TypeOf(template_ref)).pointer.child;
         const Adapter = struct {
@@ -383,8 +392,11 @@ pub const Context = struct {
         };
     }
 
-    /// Deinitialize the context and free allocated memory
-    /// All keys and values in vars are freed since Context owns its copy of the vars map.
+    /// Frees the context's variables, maps, imported modules and owned name.
+    ///
+    /// All keys and values in vars are freed since Context owns its copy of the
+    /// vars map. Blocks and macros belong to their templates and are left alone;
+    /// the template reference is destroyed only by the context that owns it.
     pub fn deinit(self: *Self) void {
         // Context always owns its vars map (init makes a copy, derived creates new)
         var iter = self.vars.iterator();
@@ -443,8 +455,15 @@ pub const Context = struct {
         }
     }
 
-    /// Resolve a variable name, checking parent contexts and globals
-    /// Returns undefined value if variable is not found, based on environment policy
+    /// Resolves `name` through this context, its parents, and globals.
+    ///
+    /// At each level a local variable wins, then a block of the template
+    /// reference, then an environment global.
+    ///
+    /// - `name`: Variable name as written in the template.
+    /// - Returns: The bound value, borrowed from the context or environment; for a
+    ///   block name, a freshly allocated dict owned by the caller; an undefined
+    ///   carrying the environment's policy when unbound.
     pub fn resolve(self: *Self, name: []const u8) Value {
         var current: ?*Context = self;
         var terminal = self;
@@ -482,7 +501,11 @@ pub const Context = struct {
         } };
     }
 
-    /// Get a variable with a default value
+    /// Resolves `name`, substituting a default when it is undefined.
+    ///
+    /// - `name`: Variable name.
+    /// - `default_value`: Value returned when `name` is undefined; null means "".
+    /// - Returns: The resolved value as `resolve` gives it, or the default.
     pub fn get(self: *Self, name: []const u8, default_value: ?Value) Value {
         const val = self.resolve(name);
         if (val != .undefined) {
@@ -491,8 +514,14 @@ pub const Context = struct {
         return default_value orelse Value{ .string = "" };
     }
 
-    /// Set a variable in this context
-    /// Optimized to avoid unnecessary string duplication if key already exists
+    /// Binds `name` to `val` in this context, taking ownership of `val`.
+    ///
+    /// An existing value under `name` is freed and replaced. Optimized to avoid
+    /// unnecessary string duplication if key already exists.
+    ///
+    /// - `name`: Variable name; copied when new.
+    /// - `val`: Value to bind; must be owned, since `deinit` frees it.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`, leaving `val` the caller's.
     pub inline fn set(self: *Self, name: []const u8, val: Value) !void {
         // Check if key already exists to avoid unnecessary duplication
         if (self.vars.getEntry(name)) |entry| {
@@ -509,19 +538,28 @@ pub const Context = struct {
         }
     }
 
-    /// Export a variable name (makes it available to parent templates)
+    /// Marks `name` as exported, making it available to importing templates.
+    ///
+    /// - `name`: Variable name; copied.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn exportVar(self: *Self, name: []const u8) !void {
         const name_copy = try self.allocator.dupe(u8, name);
         try self.exported_vars.put(name_copy, {});
     }
 
-    /// Check if a variable is exported
+    /// Reports whether `name` was exported from this context.
+    ///
+    /// - `name`: Variable name.
+    /// - Returns: Whether `exportVar` was called for `name` on this context.
     pub fn isExported(self: *Self, name: []const u8) bool {
         return self.exported_vars.contains(name);
     }
 
-    /// Get a block stack by name, checking parent contexts
-    /// Returns the list of blocks (stack) for this name
+    /// Finds the block stack for `name`, checking parent contexts.
+    ///
+    /// - `name`: Block name.
+    /// - Returns: The nearest stack, by value but sharing the context's storage;
+    ///   null when no context in the chain has one.
     pub fn getBlockStack(self: *Self, name: []const u8) ?std.ArrayList(*anyopaque) {
         var current: ?*Context = self;
         while (current) |ctx| : (current = ctx.parent) {
@@ -530,7 +568,10 @@ pub const Context = struct {
         return null;
     }
 
-    /// Get the first (current) block by name
+    /// Finds the active (first) block for `name`, checking parent contexts.
+    ///
+    /// - `name`: Block name.
+    /// - Returns: The block node, owned by its template; null when absent.
     pub fn getBlock(self: *Self, name: []const u8) ?*anyopaque {
         if (self.getBlockStack(name)) |stack| {
             if (stack.items.len > 0) {
@@ -540,8 +581,13 @@ pub const Context = struct {
         return null;
     }
 
-    /// Add a block to the stack (for template inheritance)
-    /// Creates a new stack if one doesn't exist, or appends to existing stack
+    /// Appends `block` to the stack for `name`, creating the stack if needed.
+    ///
+    /// Used for template inheritance; appended blocks sit behind existing ones.
+    ///
+    /// - `name`: Block name; copied when new.
+    /// - `block`: Block node; borrowed from its template.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn addBlock(self: *Self, name: []const u8, block: *anyopaque) !void {
         // Check if key already exists using the original name (not a copy)
         if (self.blocks.getPtr(name)) |stack_ptr| {
@@ -558,7 +604,13 @@ pub const Context = struct {
         }
     }
 
-    /// Prepend a block to the stack (child blocks override parent blocks).
+    /// Inserts `block` at the front of the stack for `name`.
+    ///
+    /// Child blocks override parent blocks, so the prepended block becomes active.
+    ///
+    /// - `name`: Block name; copied when new.
+    /// - `block`: Block node; borrowed from its template.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn prependBlock(self: *Self, name: []const u8, block: *anyopaque) !void {
         if (self.blocks.getPtr(name)) |stack_ptr| {
             try stack_ptr.insert(self.allocator, 0, block);
@@ -572,7 +624,12 @@ pub const Context = struct {
         }
     }
 
-    /// Set a block in this context (replaces existing stack)
+    /// Replaces the stack for `name` with one holding only `block`.
+    ///
+    /// - `name`: Block name; copied.
+    /// - `block`: Block node; borrowed from its template.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`, after the old stack is
+    ///   already gone.
     pub fn setBlock(self: *Self, name: []const u8, block: *anyopaque) !void {
         // Remove old stack if exists, using the original name for lookup
         if (self.blocks.fetchRemove(name)) |old| {
@@ -589,8 +646,14 @@ pub const Context = struct {
         try self.blocks.put(name_copy, stack);
     }
 
-    /// Get super block (parent block in the stack)
-    /// Returns the next block in the stack for the given name, or null if none
+    /// Finds the block `super()` refers to from `current_block`.
+    ///
+    /// Only this context's own stack is searched, not its parents'.
+    ///
+    /// - `name`: Block name.
+    /// - `current_block`: Block currently rendering.
+    /// - Returns: The block after `current_block` in the stack; null when it is
+    ///   last or not in the stack.
     pub fn getSuperBlock(self: *Self, name: []const u8, current_block: *anyopaque) ?*anyopaque {
         if (self.blocks.get(name)) |stack| {
             // Find current block index
@@ -607,7 +670,10 @@ pub const Context = struct {
         return null;
     }
 
-    /// Get a macro by name, checking parent contexts
+    /// Finds the macro bound to `name`, checking parent contexts.
+    ///
+    /// - `name`: Macro name.
+    /// - Returns: The macro node, owned by its template; null when absent.
     pub fn getMacro(self: *Self, name: []const u8) ?*anyopaque {
         var current: ?*Context = self;
         while (current) |ctx| : (current = ctx.parent) {
@@ -616,7 +682,11 @@ pub const Context = struct {
         return null;
     }
 
-    /// Set a macro in this context
+    /// Binds macro `name` in this context, replacing any previous binding.
+    ///
+    /// - `name`: Macro name; copied.
+    /// - `macro`: Macro node; borrowed from its template.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn setMacro(self: *Self, name: []const u8, macro: *anyopaque) !void {
         const name_copy = try self.allocator.dupe(u8, name);
         errdefer self.allocator.free(name_copy);
@@ -629,7 +699,17 @@ pub const Context = struct {
         try self.macros.put(name_copy, macro);
     }
 
-    /// Set an imported module in this context
+    /// Stores an imported module and binds `name` to a dict of its exports.
+    ///
+    /// Any previous module and variable under `name` are destroyed first. On
+    /// success the context owns `module` and destroys it in `deinit`.
+    ///
+    /// - `name`: Alias the module is imported as; copied.
+    /// - `module`: Pointer to a heap-allocated module with `exports` and
+    ///   `deinit()`, created from this context's allocator; its exports are
+    ///   deep-copied into the bound dict.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`, leaving `module` the
+    ///   caller's.
     pub fn setImportedModule(self: *Self, name: []const u8, module: anytype) !void {
         const Module = @typeInfo(@TypeOf(module)).pointer.child;
         const Adapter = struct {
@@ -690,7 +770,10 @@ pub const Context = struct {
         return try val.deepCopy(allocator);
     }
 
-    /// Get an imported module by name
+    /// Finds the imported module stored under `name`, checking parent contexts.
+    ///
+    /// - `name`: Import alias.
+    /// - Returns: The module, owned by the context that stored it; null when absent.
     pub fn getImportedModule(self: *Self, name: []const u8) ?*anyopaque {
         var current: ?*Context = self;
         while (current) |ctx| : (current = ctx.parent) {
@@ -699,7 +782,12 @@ pub const Context = struct {
         return null;
     }
 
-    /// Get all variables (including from parent contexts)
+    /// Collects every visible variable: locals, then parents, then globals.
+    ///
+    /// Entries that fail to allocate are skipped rather than reported.
+    ///
+    /// - Returns: A new map whose keys are owned by the caller and whose values
+    ///   are borrowed; free the keys, then `deinit` the map.
     pub fn getAll(self: *Self) std.StringHashMap(Value) {
         var all = std.StringHashMap(Value).init(self.allocator);
 

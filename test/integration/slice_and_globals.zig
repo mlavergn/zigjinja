@@ -8,7 +8,6 @@
 //! - cycler(), joiner(), namespace() globals
 
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -49,7 +48,7 @@ test "slice: messages[1:] - skip first element" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("secondthird", result);
+    try std.testing.expectEqualStrings("secondthird", result);
 }
 
 test "slice: messages[:-1] - skip last element" {
@@ -82,7 +81,7 @@ test "slice: messages[:-1] - skip last element" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("firstsecond", result);
+    try std.testing.expectEqualStrings("firstsecond", result);
 }
 
 test "slice: messages[1:3] - range slice" {
@@ -116,7 +115,7 @@ test "slice: messages[1:3] - range slice" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("bc", result);
+    try std.testing.expectEqualStrings("bc", result);
 }
 
 test "slice: messages[::2] - step slice (every other)" {
@@ -150,7 +149,7 @@ test "slice: messages[::2] - step slice (every other)" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("ac", result);
+    try std.testing.expectEqualStrings("ac", result);
 }
 
 test "slice: string slicing" {
@@ -181,7 +180,7 @@ test "slice: string slicing" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("ell", result);
+    try std.testing.expectEqualStrings("ell", result);
 }
 
 // ============================================================================
@@ -221,7 +220,7 @@ test "loop.cycle: alternating odd/even" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("oddevenoddeven", result);
+    try std.testing.expectEqualStrings("oddevenoddeven", result);
 }
 
 test "loop.cycle: three values" {
@@ -257,7 +256,7 @@ test "loop.cycle: three values" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("abcabca", result);
+    try std.testing.expectEqualStrings("abcabca", result);
 }
 
 // ============================================================================
@@ -299,7 +298,7 @@ test "loop.changed: detect category changes" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("[A][B][A]", result);
+    try std.testing.expectEqualStrings("[A][B][A]", result);
 }
 
 // ============================================================================
@@ -327,7 +326,7 @@ test "cycler global: creates cycler object" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("cycler", result);
+    try std.testing.expectEqualStrings("cycler", result);
 }
 
 test "joiner global: creates joiner object" {
@@ -351,7 +350,7 @@ test "joiner global: creates joiner object" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("joiner", result);
+    try std.testing.expectEqualStrings("joiner", result);
 }
 
 test "namespace global: creates namespace object" {
@@ -375,7 +374,7 @@ test "namespace global: creates namespace object" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("namespace", result);
+    try std.testing.expectEqualStrings("namespace", result);
 }
 
 // ============================================================================
@@ -410,7 +409,7 @@ test "variable reassignment with slice - skip first element" {
     defer allocator.free(result);
 
     // Should output "2,3,4,5" after slicing off the first element
-    try testing.expect(std.mem.find(u8, result, "2,3,4,5") != null);
+    try std.testing.expect(std.mem.find(u8, result, "2,3,4,5") != null);
 }
 
 test "variable reassignment with slice - skip last element" {
@@ -437,7 +436,7 @@ test "variable reassignment with slice - skip last element" {
     defer allocator.free(result);
 
     // Should output "a,b,c" after slicing off the last element
-    try testing.expect(std.mem.find(u8, result, "a,b,c") != null);
+    try std.testing.expect(std.mem.find(u8, result, "a,b,c") != null);
 }
 
 test "variable reassignment preserves original during evaluation" {
@@ -466,7 +465,7 @@ test "variable reassignment preserves original during evaluation" {
     defer allocator.free(result);
 
     // Should output "b,c,a" - items[1:] = ['b','c'] + items[:1] = ['a']
-    try testing.expect(std.mem.find(u8, result, "b,c,a") != null);
+    try std.testing.expect(std.mem.find(u8, result, "b,c,a") != null);
 }
 
 test "variable reassignment with external list" {
@@ -527,10 +526,10 @@ test "variable reassignment with external list" {
     defer allocator.free(result);
 
     // Should output "HelloHi there" - skipping the system message
-    try testing.expect(std.mem.find(u8, result, "Hello") != null);
-    try testing.expect(std.mem.find(u8, result, "Hi there") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Hello") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Hi there") != null);
     // Should NOT contain the system message content
-    try testing.expect(std.mem.find(u8, result, "You are helpful") == null);
+    try std.testing.expect(std.mem.find(u8, result, "You are helpful") == null);
 }
 
 test "multiple variable reassignments in sequence" {
@@ -560,7 +559,7 @@ test "multiple variable reassignments in sequence" {
 
     // After first slice: [2,3,4,5]
     // After second slice: [3,4,5]
-    try testing.expect(std.mem.find(u8, result, "3,4,5") != null);
+    try std.testing.expect(std.mem.find(u8, result, "3,4,5") != null);
 }
 
 // ============================================================================
@@ -588,15 +587,15 @@ test "strftime_now: date format %Y-%m-%d" {
     defer allocator.free(result);
 
     // Should be exactly 10 characters: YYYY-MM-DD
-    try testing.expect(result.len == 10);
+    try std.testing.expect(result.len == 10);
     // Should have dashes in correct positions
-    try testing.expect(result[4] == '-');
-    try testing.expect(result[7] == '-');
+    try std.testing.expect(result[4] == '-');
+    try std.testing.expect(result[7] == '-');
     // Year should be 4 digits
-    try testing.expect(std.ascii.isDigit(result[0]));
-    try testing.expect(std.ascii.isDigit(result[1]));
-    try testing.expect(std.ascii.isDigit(result[2]));
-    try testing.expect(std.ascii.isDigit(result[3]));
+    try std.testing.expect(std.ascii.isDigit(result[0]));
+    try std.testing.expect(std.ascii.isDigit(result[1]));
+    try std.testing.expect(std.ascii.isDigit(result[2]));
+    try std.testing.expect(std.ascii.isDigit(result[3]));
 }
 
 test "strftime_now: time format %H:%M:%S" {
@@ -619,17 +618,17 @@ test "strftime_now: time format %H:%M:%S" {
     defer allocator.free(result);
 
     // Should be exactly 8 characters: HH:MM:SS
-    try testing.expect(result.len == 8);
+    try std.testing.expect(result.len == 8);
     // Should have colons in correct positions
-    try testing.expect(result[2] == ':');
-    try testing.expect(result[5] == ':');
+    try std.testing.expect(result[2] == ':');
+    try std.testing.expect(result[5] == ':');
     // All other characters should be digits
-    try testing.expect(std.ascii.isDigit(result[0]));
-    try testing.expect(std.ascii.isDigit(result[1]));
-    try testing.expect(std.ascii.isDigit(result[3]));
-    try testing.expect(std.ascii.isDigit(result[4]));
-    try testing.expect(std.ascii.isDigit(result[6]));
-    try testing.expect(std.ascii.isDigit(result[7]));
+    try std.testing.expect(std.ascii.isDigit(result[0]));
+    try std.testing.expect(std.ascii.isDigit(result[1]));
+    try std.testing.expect(std.ascii.isDigit(result[3]));
+    try std.testing.expect(std.ascii.isDigit(result[4]));
+    try std.testing.expect(std.ascii.isDigit(result[6]));
+    try std.testing.expect(std.ascii.isDigit(result[7]));
 }
 
 test "strftime_now: callable and returns value" {
@@ -653,10 +652,10 @@ test "strftime_now: callable and returns value" {
     defer allocator.free(result);
 
     // Should return a 4-digit year
-    try testing.expect(result.len == 4);
+    try std.testing.expect(result.len == 4);
     // All digits
     for (result) |c| {
-        try testing.expect(std.ascii.isDigit(c));
+        try std.testing.expect(std.ascii.isDigit(c));
     }
 }
 
@@ -680,12 +679,12 @@ test "strftime_now: month abbreviation %b" {
     defer allocator.free(result);
 
     // Should be a 3-letter month abbreviation
-    try testing.expect(result.len == 3);
+    try std.testing.expect(result.len == 3);
     // First letter should be uppercase
-    try testing.expect(std.ascii.isUpper(result[0]));
+    try std.testing.expect(std.ascii.isUpper(result[0]));
     // Rest should be lowercase
-    try testing.expect(std.ascii.isLower(result[1]));
-    try testing.expect(std.ascii.isLower(result[2]));
+    try std.testing.expect(std.ascii.isLower(result[1]));
+    try std.testing.expect(std.ascii.isLower(result[2]));
 }
 
 test "strftime_now: full month name %B" {
@@ -708,9 +707,9 @@ test "strftime_now: full month name %B" {
     defer allocator.free(result);
 
     // Should be a valid month name (at least 3 characters)
-    try testing.expect(result.len >= 3);
+    try std.testing.expect(result.len >= 3);
     // First letter should be uppercase
-    try testing.expect(std.ascii.isUpper(result[0]));
+    try std.testing.expect(std.ascii.isUpper(result[0]));
     // Check it's one of the valid month names
     const valid_months = [_][]const u8{
         "January", "February", "March",     "April",   "May",      "June",
@@ -723,7 +722,7 @@ test "strftime_now: full month name %B" {
             break;
         }
     }
-    try testing.expect(found);
+    try std.testing.expect(found);
 }
 
 test "strftime_now: weekday abbreviation %a" {
@@ -746,7 +745,7 @@ test "strftime_now: weekday abbreviation %a" {
     defer allocator.free(result);
 
     // Should be a 3-letter weekday abbreviation
-    try testing.expect(result.len == 3);
+    try std.testing.expect(result.len == 3);
     // Check it's one of the valid weekday abbreviations
     const valid_days = [_][]const u8{ "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
     var found = false;
@@ -756,7 +755,7 @@ test "strftime_now: weekday abbreviation %a" {
             break;
         }
     }
-    try testing.expect(found);
+    try std.testing.expect(found);
 }
 
 test "strftime_now: full weekday name %A" {
@@ -779,7 +778,7 @@ test "strftime_now: full weekday name %A" {
     defer allocator.free(result);
 
     // Should be a valid weekday name (at least 6 characters for "Monday")
-    try testing.expect(result.len >= 6);
+    try std.testing.expect(result.len >= 6);
     // Check it's one of the valid weekday names
     const valid_days = [_][]const u8{
         "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
@@ -791,7 +790,7 @@ test "strftime_now: full weekday name %A" {
             break;
         }
     }
-    try testing.expect(found);
+    try std.testing.expect(found);
 }
 
 test "strftime_now: 12-hour format %I with AM/PM %p" {
@@ -814,12 +813,12 @@ test "strftime_now: 12-hour format %I with AM/PM %p" {
     defer allocator.free(result);
 
     // Should be format like "HH:MM AM" or "HH:MM PM"
-    try testing.expect(result.len == 8);
+    try std.testing.expect(result.len == 8);
     // Should end with AM or PM
-    try testing.expect(std.mem.endsWith(u8, result, "AM") or std.mem.endsWith(u8, result, "PM"));
+    try std.testing.expect(std.mem.endsWith(u8, result, "AM") or std.mem.endsWith(u8, result, "PM"));
     // Hour should be 01-12
     const hour = try std.fmt.parseInt(u8, result[0..2], 10);
-    try testing.expect(hour >= 1 and hour <= 12);
+    try std.testing.expect(hour >= 1 and hour <= 12);
 }
 
 test "strftime_now: year without century %y" {
@@ -842,9 +841,9 @@ test "strftime_now: year without century %y" {
     defer allocator.free(result);
 
     // Should be exactly 2 digits
-    try testing.expect(result.len == 2);
-    try testing.expect(std.ascii.isDigit(result[0]));
-    try testing.expect(std.ascii.isDigit(result[1]));
+    try std.testing.expect(result.len == 2);
+    try std.testing.expect(std.ascii.isDigit(result[0]));
+    try std.testing.expect(std.ascii.isDigit(result[1]));
 }
 
 test "strftime_now: day of year %j" {
@@ -867,14 +866,14 @@ test "strftime_now: day of year %j" {
     defer allocator.free(result);
 
     // Should be exactly 3 digits
-    try testing.expect(result.len == 3);
+    try std.testing.expect(result.len == 3);
     // All should be digits
-    try testing.expect(std.ascii.isDigit(result[0]));
-    try testing.expect(std.ascii.isDigit(result[1]));
-    try testing.expect(std.ascii.isDigit(result[2]));
+    try std.testing.expect(std.ascii.isDigit(result[0]));
+    try std.testing.expect(std.ascii.isDigit(result[1]));
+    try std.testing.expect(std.ascii.isDigit(result[2]));
     // Value should be 001-366
     const doy = try std.fmt.parseInt(u16, result, 10);
-    try testing.expect(doy >= 1 and doy <= 366);
+    try std.testing.expect(doy >= 1 and doy <= 366);
 }
 
 test "strftime_now: weekday as decimal %w" {
@@ -897,10 +896,10 @@ test "strftime_now: weekday as decimal %w" {
     defer allocator.free(result);
 
     // Should be a single digit 0-6
-    try testing.expect(result.len == 1);
-    try testing.expect(std.ascii.isDigit(result[0]));
+    try std.testing.expect(result.len == 1);
+    try std.testing.expect(std.ascii.isDigit(result[0]));
     const dow = try std.fmt.parseInt(u8, result, 10);
-    try testing.expect(dow >= 0 and dow <= 6);
+    try std.testing.expect(dow >= 0 and dow <= 6);
 }
 
 test "strftime_now: literal percent %%" {
@@ -922,7 +921,7 @@ test "strftime_now: literal percent %%" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("100%", result);
+    try std.testing.expectEqualStrings("100%", result);
 }
 
 test "strftime_now: combined date/time format" {
@@ -945,13 +944,13 @@ test "strftime_now: combined date/time format" {
     defer allocator.free(result);
 
     // Should be exactly 19 characters: YYYY-MM-DDTHH:MM:SS
-    try testing.expect(result.len == 19);
+    try std.testing.expect(result.len == 19);
     // Check separators
-    try testing.expect(result[4] == '-');
-    try testing.expect(result[7] == '-');
-    try testing.expect(result[10] == 'T');
-    try testing.expect(result[13] == ':');
-    try testing.expect(result[16] == ':');
+    try std.testing.expect(result[4] == '-');
+    try std.testing.expect(result[7] == '-');
+    try std.testing.expect(result[10] == 'T');
+    try std.testing.expect(result[13] == ':');
+    try std.testing.expect(result[16] == ':');
 }
 
 test "strftime_now: human readable format" {
@@ -974,21 +973,21 @@ test "strftime_now: human readable format" {
     defer allocator.free(result);
 
     // Should be format like "DD Mon YYYY" (11 characters)
-    try testing.expect(result.len == 11);
+    try std.testing.expect(result.len == 11);
     // Day should be 2 digits
-    try testing.expect(std.ascii.isDigit(result[0]));
-    try testing.expect(std.ascii.isDigit(result[1]));
+    try std.testing.expect(std.ascii.isDigit(result[0]));
+    try std.testing.expect(std.ascii.isDigit(result[1]));
     // Space separator
-    try testing.expect(result[2] == ' ');
+    try std.testing.expect(result[2] == ' ');
     // Month abbreviation (3 chars)
-    try testing.expect(std.ascii.isUpper(result[3]));
-    try testing.expect(std.ascii.isLower(result[4]));
-    try testing.expect(std.ascii.isLower(result[5]));
+    try std.testing.expect(std.ascii.isUpper(result[3]));
+    try std.testing.expect(std.ascii.isLower(result[4]));
+    try std.testing.expect(std.ascii.isLower(result[5]));
     // Space separator
-    try testing.expect(result[6] == ' ');
+    try std.testing.expect(result[6] == ' ');
     // Year (4 digits)
-    try testing.expect(std.ascii.isDigit(result[7]));
-    try testing.expect(std.ascii.isDigit(result[8]));
-    try testing.expect(std.ascii.isDigit(result[9]));
-    try testing.expect(std.ascii.isDigit(result[10]));
+    try std.testing.expect(std.ascii.isDigit(result[7]));
+    try std.testing.expect(std.ascii.isDigit(result[8]));
+    try std.testing.expect(std.ascii.isDigit(result[9]));
+    try std.testing.expect(std.ascii.isDigit(result[10]));
 }

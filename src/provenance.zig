@@ -32,7 +32,9 @@ const value_mod = @import("value.zig");
 
 /// One run of a string, either all input or all template text.
 pub const Part = struct {
+    /// Length of the run in bytes; may be zero.
     len: usize,
+    /// Whether the run came from the caller's data rather than the template.
     input: bool,
     /// An input run the caller bound as a token it vouches for -- a model's
     /// BOS or EOS spelling -- rather than as data. It propagates exactly as
@@ -72,12 +74,13 @@ pub const Provenance = struct {
     /// Holds every marked string. Never freed piecemeal, so an address it
     /// handed out is never reused for another string while the record lives.
     arena: std.heap.ArenaAllocator,
+    /// Each stored string's parts, keyed by the address of its first byte.
     entries: std.AutoHashMapUnmanaged(usize, Entry) = .empty,
 
-    /// Parameters:
-    /// - `backing`: allocator for the record's own memory.
+    /// Creates an empty record.
     ///
-    /// Return: an empty record; release with `deinit`.
+    /// - `backing`: Allocator for the record's own memory.
+    /// - Returns: An empty record; release with `deinit`.
     pub fn init(backing: std.mem.Allocator) Self {
         return .{ .arena = std.heap.ArenaAllocator.init(backing) };
     }
@@ -89,13 +92,11 @@ pub const Provenance = struct {
 
     /// Stores `bytes` with the given parts.
     ///
-    /// Parameters:
-    /// - `bytes`: the string's content; copied.
-    /// - `parts`: runs covering `bytes` exactly, in order. Empty runs are
+    /// - `bytes`: The string's content; copied.
+    /// - `parts`: Runs covering `bytes` exactly, in order; copied. Empty runs are
     ///   kept: llama.cpp keeps them, and "every part is input" sees them.
-    ///
-    /// Return: the stored copy, owned by this record. A `Value` may hold it;
-    /// `Value.deinit` will not free it.
+    /// - Returns: The stored copy, owned by this record. A `Value` may hold it;
+    ///   `Value.deinit` will not free it. Fails only on allocation.
     pub fn mark(self: *Self, bytes: []const u8, parts: []const Part) ![]const u8 {
         const allocator = self.arena.allocator();
         // A zero-length allocation has no unique address; one spare byte gives it one.
@@ -110,58 +111,85 @@ pub const Provenance = struct {
     }
 
     /// Stores `bytes` as one input run. See `mark`.
+    ///
+    /// - `bytes`: The string's content; copied.
+    /// - Returns: The stored copy, owned by this record; fails only on allocation.
     pub fn markInput(self: *Self, bytes: []const u8) ![]const u8 {
         return self.mark(bytes, &.{.{ .len = bytes.len, .input = true }});
     }
 
     /// Stores `bytes` as one token run. See `Part.token`.
+    ///
+    /// - `bytes`: The token's spelling; copied.
+    /// - Returns: The stored copy, owned by this record; fails only on allocation.
     pub fn markToken(self: *Self, bytes: []const u8) ![]const u8 {
         return self.mark(bytes, &.{.{ .len = bytes.len, .input = true, .token = true }});
     }
 
-    /// The parts of a stored string.
+    /// Reports the parts of a stored string.
     ///
-    /// Return: the parts, or null for a string this record did not store,
-    /// which is all template text.
+    /// Matched by address and length, so a copy of a stored string, or a
+    /// sub-slice of one, is not found.
+    ///
+    /// - `bytes`: The string to look up.
+    /// - Returns: The parts, borrowed from the record, or null for a string this
+    ///   record did not store, which is all template text.
     pub fn partsOf(self: *const Self, bytes: []const u8) ?[]const Part {
         const entry = self.entries.get(@intFromPtr(bytes.ptr)) orelse return null;
         if (entry.len != bytes.len) return null;
         return entry.parts;
     }
 
-    /// Whether `bytes` is a string this record stored, and so not the
+    /// Reports whether `bytes` is a string this record stored, and so not the
     /// caller's to free.
+    ///
+    /// - `bytes`: The string to look up.
+    /// - Returns: True when `partsOf` finds it.
     pub fn owns(self: *const Self, bytes: []const u8) bool {
         return self.partsOf(bytes) != null;
     }
 
-    /// Whether every part of `bytes` is input -- llama.cpp's
+    /// Reports whether every part of `bytes` is input -- llama.cpp's
     /// `all_parts_are_input`, which decides whether a derived string is
-    /// marked. False for an unmarked string.
+    /// marked.
+    ///
+    /// - `bytes`: The string to look up.
+    /// - Returns: True when every part is input; false for an unmarked string.
     pub fn allInput(self: *const Self, bytes: []const u8) bool {
         const parts = self.partsOf(bytes) orelse return false;
         for (parts) |part| if (!part.input) return false;
         return true;
     }
 
-    /// Whether any byte of `bytes` is input.
+    /// Reports whether any byte of `bytes` is input.
+    ///
+    /// - `bytes`: The string to look up.
+    /// - Returns: True when a non-empty input run exists; false for an unmarked
+    ///   string.
     pub fn anyInput(self: *const Self, bytes: []const u8) bool {
         const parts = self.partsOf(bytes) orelse return false;
         for (parts) |part| if (part.input and part.len > 0) return true;
         return false;
     }
 
-    /// The parts of `bytes`, or one template run for an unmarked string.
+    /// Reports the parts of `bytes`, or one template run for an unmarked string.
+    ///
+    /// - `bytes`: The string to look up.
+    /// - `one`: Caller scratch the single template run is written into.
+    /// - Returns: The parts, borrowed from the record or from `one`.
     pub fn partsOrTemplate(self: *const Self, bytes: []const u8, one: *[1]Part) []const Part {
         if (self.partsOf(bytes)) |parts| return parts;
         one.* = .{.{ .len = bytes.len, .input = false }};
         return one;
     }
 
-    /// llama.cpp's `mark_input_based_on`: `derived` is marked input when
-    /// every part of `source` is input, and otherwise left as it is.
+    /// Marks `derived` input when every part of `source` is input, and otherwise
+    /// leaves it as it is: llama.cpp's `mark_input_based_on`.
     ///
-    /// Return: the string to use in place of `derived`.
+    /// - `derived`: The string built from `source`.
+    /// - `source`: The string it was built from.
+    /// - Returns: The string to use in place of `derived`: a stored copy owned by
+    ///   the record when marked, `derived` itself otherwise. Fails only on allocation.
     pub fn basedOn(self: *Self, derived: []const u8, source: []const u8) ![]const u8 {
         if (!self.allInput(source)) return derived;
         return self.markInput(derived);
@@ -170,8 +198,10 @@ pub const Provenance = struct {
     /// Concatenates strings, keeping each one's parts as they are --
     /// llama.cpp's `string::append`.
     ///
-    /// Return: the joined string, stored here when any piece was marked; null
-    /// when none was, so the caller builds a plain string as before.
+    /// - `pieces`: The strings to join, in order.
+    /// - Returns: The joined string, stored here when any piece was marked; null
+    ///   when none was, so the caller builds a plain string as before. Fails only
+    ///   on allocation.
     pub fn concat(self: *Self, pieces: []const []const u8) !?[]const u8 {
         var marked = false;
         for (pieces) |piece| {
@@ -196,6 +226,11 @@ pub const Provenance = struct {
     /// An empty run of either kind goes out too, as llama.cpp keeps an empty
     /// part: an input one between the sentinels, a template one -- and an
     /// unmarked empty string -- as `empty_template`.
+    ///
+    /// - `out`: Rendered output to append to.
+    /// - `allocator`: Allocator `out` grows with.
+    /// - `bytes`: The string being output.
+    /// - Returns: Nothing; fails only on allocation.
     pub fn encode(self: *const Self, out: *std.ArrayList(u8), allocator: std.mem.Allocator, bytes: []const u8) !void {
         const parts = self.partsOf(bytes) orelse {
             if (bytes.len == 0) return out.append(allocator, empty_template);
@@ -217,15 +252,13 @@ pub const Provenance = struct {
 
     /// Turns rendered text back into a string value's content.
     ///
-    /// Parameters:
-    /// - `text`: rendered output, with sentinels.
-    ///
-    /// Return: the text without sentinels, stored here with its parts when it
-    /// held any input; otherwise `text` itself, which then needs none.
-    /// `error.Unbalanced` when the sentinels do not pair up.
-    ///
     /// Empty text with no sentinel is a string of no parts -- llama.cpp's
     /// gathering of nothing -- so that it outputs no part either.
+    ///
+    /// - `text`: Rendered output, with sentinels.
+    /// - Returns: The text without sentinels, stored here with its parts when it
+    ///   held any sentinel (or was empty); otherwise `text` itself, which then
+    ///   needs none. `error.Unbalanced` when the sentinels do not pair up.
     pub fn decode(self: *Self, text: []const u8) ![]const u8 {
         if (text.len == 0) return self.mark("", &.{});
         if (std.mem.findAny(u8, text, &sentinels) == null) return text;
@@ -264,6 +297,13 @@ pub const Provenance = struct {
     /// Marks every string inside `val` as input, in place: list items and
     /// dict values, not dict keys -- what llama.cpp's
     /// `global_from_json(..., mark_input = true)` does to bound data.
+    ///
+    /// Each string is replaced by a record-owned copy, and the slice it replaces
+    /// is not freed: an owned original must be freed through another reference
+    /// or it leaks.
+    ///
+    /// - `val`: The value to mark, rewritten in place.
+    /// - Returns: Nothing; fails only on allocation.
     pub fn markValue(self: *Self, val: *value_mod.Value) !void {
         switch (val.*) {
             .string => |s| val.* = .{ .string = try self.markInput(s) },
@@ -276,16 +316,21 @@ pub const Provenance = struct {
         }
     }
 
-    /// The parts of `bytes` in this thread's `active` record.
+    /// Reports the parts of `bytes` in this thread's `active` record.
     ///
-    /// Return: null when no record is active or it did not store `bytes`.
+    /// - `bytes`: The string to look up.
+    /// - Returns: The parts, borrowed from the record; null when no record is
+    ///   active or it did not store `bytes`.
     pub fn activePartsOf(bytes: []const u8) ?[]const Part {
         const record = active orelse return null;
         return record.partsOf(bytes);
     }
 
-    /// Whether this thread's `active` record stored `bytes`, so that it is
-    /// not the caller's to free or copy.
+    /// Reports whether this thread's `active` record stored `bytes`, so that it
+    /// is not the caller's to free or copy.
+    ///
+    /// - `bytes`: The string to look up.
+    /// - Returns: True when a record is active and owns `bytes`.
     pub fn activeOwns(bytes: []const u8) bool {
         const record = active orelse return false;
         return record.owns(bytes);

@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const parser = zigjinja.parser;
@@ -8,7 +7,7 @@ const nodes = zigjinja.nodes;
 
 /// Renders `source` with no variables and asserts the output.
 fn expectRenders(expected: []const u8, source: []const u8) !void {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -22,12 +21,12 @@ fn expectRenders(expected: []const u8, source: []const u8) !void {
     const output = try runtime.renderString(source, vars, "parser-test");
     defer allocator.free(output);
 
-    try testing.expectEqualStrings(expected, output);
+    try std.testing.expectEqualStrings(expected, output);
 }
 
 /// Asserts `source` fails to parse rather than rendering something shorter.
 fn expectSyntaxError(source: []const u8) !void {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -38,7 +37,7 @@ fn expectSyntaxError(source: []const u8) !void {
     var vars = std.StringHashMap(zigjinja.Value).init(allocator);
     defer vars.deinit();
 
-    try testing.expectError(error.SyntaxError, runtime.renderString(source, vars, "parser-test"));
+    try std.testing.expectError(error.SyntaxError, runtime.renderString(source, vars, "parser-test"));
 }
 
 test "parse plain text" {
@@ -61,11 +60,11 @@ test "parse plain text" {
         allocator.destroy(template);
     }
 
-    try testing.expect(template.body.items.len == 1);
+    try std.testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
-    try testing.expect(stmt.tag == .output);
+    try std.testing.expect(stmt.tag == .output);
     const output: *nodes.Output = @ptrCast(@alignCast(stmt));
-    try testing.expectEqualStrings("Hello, World!", output.content);
+    try std.testing.expectEqualStrings("Hello, World!", output.content);
 }
 
 test "parse string literal expression" {
@@ -88,12 +87,12 @@ test "parse string literal expression" {
         allocator.destroy(template);
     }
 
-    try testing.expect(template.body.items.len == 1);
+    try std.testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
-    try testing.expect(stmt.tag == .output);
+    try std.testing.expect(stmt.tag == .output);
     const output: *nodes.Output = @ptrCast(@alignCast(stmt));
-    try testing.expect(output.nodes.items.len == 1);
-    try testing.expect(output.nodes.items[0] == .string_literal);
+    try std.testing.expect(output.nodes.items.len == 1);
+    try std.testing.expect(output.nodes.items[0] == .string_literal);
 }
 
 test "parse integer literal expression" {
@@ -116,14 +115,14 @@ test "parse integer literal expression" {
         allocator.destroy(template);
     }
 
-    try testing.expect(template.body.items.len == 1);
+    try std.testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
-    try testing.expect(stmt.tag == .output);
+    try std.testing.expect(stmt.tag == .output);
     const output: *nodes.Output = @ptrCast(@alignCast(stmt));
-    try testing.expect(output.nodes.items.len == 1);
-    try testing.expect(output.nodes.items[0] == .integer_literal);
+    try std.testing.expect(output.nodes.items.len == 1);
+    try std.testing.expect(output.nodes.items[0] == .integer_literal);
     const int_lit = output.nodes.items[0].integer_literal;
-    try testing.expect(int_lit.value == 42);
+    try std.testing.expect(int_lit.value == 42);
 }
 
 test "parse boolean literal expression" {
@@ -146,14 +145,14 @@ test "parse boolean literal expression" {
         allocator.destroy(template);
     }
 
-    try testing.expect(template.body.items.len == 1);
+    try std.testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
-    try testing.expect(stmt.tag == .output);
+    try std.testing.expect(stmt.tag == .output);
     const output: *nodes.Output = @ptrCast(@alignCast(stmt));
-    try testing.expect(output.nodes.items.len == 1);
-    try testing.expect(output.nodes.items[0] == .boolean_literal);
+    try std.testing.expect(output.nodes.items.len == 1);
+    try std.testing.expect(output.nodes.items[0] == .boolean_literal);
     const bool_lit = output.nodes.items[0].boolean_literal;
-    try testing.expect(bool_lit.value == true);
+    try std.testing.expect(bool_lit.value == true);
 }
 
 test "parse name expression" {
@@ -176,14 +175,14 @@ test "parse name expression" {
         allocator.destroy(template);
     }
 
-    try testing.expect(template.body.items.len == 1);
+    try std.testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
-    try testing.expect(stmt.tag == .output);
+    try std.testing.expect(stmt.tag == .output);
     const output: *nodes.Output = @ptrCast(@alignCast(stmt));
-    try testing.expect(output.nodes.items.len == 1);
-    try testing.expect(output.nodes.items[0] == .name);
+    try std.testing.expect(output.nodes.items.len == 1);
+    try std.testing.expect(output.nodes.items[0] == .name);
     const name_expr = output.nodes.items[0].name;
-    try testing.expectEqualStrings("name", name_expr.name);
+    try std.testing.expectEqualStrings("name", name_expr.name);
 }
 
 test "parse binary addition expression" {
@@ -206,14 +205,14 @@ test "parse binary addition expression" {
         allocator.destroy(template);
     }
 
-    try testing.expect(template.body.items.len == 1);
+    try std.testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
-    try testing.expect(stmt.tag == .output);
+    try std.testing.expect(stmt.tag == .output);
     const output: *nodes.Output = @ptrCast(@alignCast(stmt));
-    try testing.expect(output.nodes.items.len == 1);
-    try testing.expect(output.nodes.items[0] == .bin_expr);
+    try std.testing.expect(output.nodes.items.len == 1);
+    try std.testing.expect(output.nodes.items[0] == .bin_expr);
     const bin_expr = output.nodes.items[0].bin_expr;
-    try testing.expect(bin_expr.op == .ADD);
+    try std.testing.expect(bin_expr.op == .ADD);
 }
 
 test "parse filter expression" {
@@ -236,14 +235,14 @@ test "parse filter expression" {
         allocator.destroy(template);
     }
 
-    try testing.expect(template.body.items.len == 1);
+    try std.testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
-    try testing.expect(stmt.tag == .output);
+    try std.testing.expect(stmt.tag == .output);
     const output: *nodes.Output = @ptrCast(@alignCast(stmt));
-    try testing.expect(output.nodes.items.len == 1);
-    try testing.expect(output.nodes.items[0] == .filter);
+    try std.testing.expect(output.nodes.items.len == 1);
+    try std.testing.expect(output.nodes.items[0] == .filter);
     const filter_expr = output.nodes.items[0].filter;
-    try testing.expectEqualStrings("upper", filter_expr.name);
+    try std.testing.expectEqualStrings("upper", filter_expr.name);
 }
 
 test "parse comment" {
@@ -267,7 +266,7 @@ test "parse comment" {
     }
 
     // Comments don't produce output statements
-    try testing.expect(template.body.items.len == 0);
+    try std.testing.expect(template.body.items.len == 0);
 }
 
 test "parse autoescape block" {
@@ -291,19 +290,19 @@ test "parse autoescape block" {
     }
 
     // Should have one autoescape statement
-    try testing.expect(template.body.items.len == 1);
+    try std.testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
-    try testing.expect(stmt.tag == .autoescape);
+    try std.testing.expect(stmt.tag == .autoescape);
 
     // Cast to Autoescape to check internals
     const autoescape_stmt: *nodes.Autoescape = @ptrCast(@alignCast(stmt));
 
     // Check that the enabled expression is a boolean literal (true)
-    try testing.expect(autoescape_stmt.enabled == .boolean_literal);
-    try testing.expect(autoescape_stmt.enabled.boolean_literal.value == true);
+    try std.testing.expect(autoescape_stmt.enabled == .boolean_literal);
+    try std.testing.expect(autoescape_stmt.enabled.boolean_literal.value == true);
 
     // Check that body has one item (the "Hello" text)
-    try testing.expect(autoescape_stmt.body.items.len == 1);
+    try std.testing.expect(autoescape_stmt.body.items.len == 1);
 }
 
 test "parse survives adversarially deep expression nesting via depth budget" {
@@ -331,7 +330,7 @@ test "parse survives adversarially deep expression nesting via depth budget" {
     defer allocator.free(stream.tokens);
 
     var p = parser.Parser.init(&env, stream, "test", allocator);
-    try testing.expectError(error.SyntaxError, p.parse());
+    try std.testing.expectError(error.SyntaxError, p.parse());
 }
 
 test "a newline inside a tag is whitespace, not the end of the template" {

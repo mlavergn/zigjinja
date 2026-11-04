@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const value = zigjinja.value;
 
@@ -14,7 +13,7 @@ test "value toString for string" {
     const str = try val.toString(allocator);
     defer allocator.free(str);
 
-    try testing.expectEqualStrings("hello", str);
+    try std.testing.expectEqualStrings("hello", str);
 }
 
 test "value toString for integer" {
@@ -26,7 +25,7 @@ test "value toString for integer" {
     const str = try val.toString(allocator);
     defer allocator.free(str);
 
-    try testing.expectEqualStrings("42", str);
+    try std.testing.expectEqualStrings("42", str);
 }
 
 test "value toString for float" {
@@ -38,7 +37,7 @@ test "value toString for float" {
     const str = try val.toString(allocator);
     defer allocator.free(str);
 
-    try testing.expect(std.mem.find(u8, str, "3") != null);
+    try std.testing.expect(std.mem.find(u8, str, "3") != null);
 }
 
 test "value toString for boolean" {
@@ -49,28 +48,28 @@ test "value toString for boolean" {
     const val_true = value.Value{ .boolean = true };
     const str_true = try val_true.toString(allocator);
     defer allocator.free(str_true);
-    try testing.expectEqualStrings("true", str_true);
+    try std.testing.expectEqualStrings("true", str_true);
 
     const val_false = value.Value{ .boolean = false };
     const str_false = try val_false.toString(allocator);
     defer allocator.free(str_false);
-    try testing.expectEqualStrings("false", str_false);
+    try std.testing.expectEqualStrings("false", str_false);
 }
 
 test "value toString rejects a cyclic list" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     const list = try allocator.create(value.List);
     list.* = value.List.init(allocator);
     try list.append(.{ .list = list });
 
-    try testing.expectError(error.Overflow, (value.Value{ .list = list }).toString(allocator));
+    try std.testing.expectError(error.Overflow, (value.Value{ .list = list }).toString(allocator));
 
     list.items.items[0] = .{ .null = {} };
     list.deinit(allocator);
 }
 
 test "value toString rejects excessive container depth" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     const depth = 65;
     var lists: [depth]*value.List = undefined;
     for (&lists) |*slot| {
@@ -82,7 +81,7 @@ test "value toString rejects excessive container depth" {
     }
     try lists[depth - 1].append(.{ .integer = 1 });
 
-    try testing.expectError(error.Overflow, (value.Value{ .list = lists[0] }).toString(allocator));
+    try std.testing.expectError(error.Overflow, (value.Value{ .list = lists[0] }).toString(allocator));
 
     // Break ownership links from the deepest container upward so every list
     // can be deinitialized exactly once.
@@ -96,66 +95,66 @@ test "value toString rejects excessive container depth" {
 
 test "value toInteger" {
     const val_int = value.Value{ .integer = 42 };
-    try testing.expect(val_int.toInteger() == 42);
+    try std.testing.expect(val_int.toInteger() == 42);
 
     const val_float = value.Value{ .float = 3.14 };
-    try testing.expect(val_float.toInteger() == 3);
+    try std.testing.expect(val_float.toInteger() == 3);
 
     const val_string = value.Value{ .string = "123" };
-    try testing.expect(val_string.toInteger() == 123);
+    try std.testing.expect(val_string.toInteger() == 123);
 
     const val_bool = value.Value{ .boolean = true };
-    try testing.expect(val_bool.toInteger() == 1);
+    try std.testing.expect(val_bool.toInteger() == 1);
 }
 
 test "value toFloat" {
     const val_float = value.Value{ .float = 3.14 };
-    try testing.expect(val_float.toFloat() == 3.14);
+    try std.testing.expect(val_float.toFloat() == 3.14);
 
     const val_int = value.Value{ .integer = 42 };
-    try testing.expect(val_int.toFloat() == 42.0);
+    try std.testing.expect(val_int.toFloat() == 42.0);
 
     const val_string = value.Value{ .string = "3.14" };
-    try testing.expect(val_string.toFloat() == 3.14);
+    try std.testing.expect(val_string.toFloat() == 3.14);
 }
 
 test "value toBoolean" {
     const val_true = value.Value{ .boolean = true };
-    try testing.expect(try val_true.toBoolean() == true);
+    try std.testing.expect(try val_true.toBoolean() == true);
     const val_false = value.Value{ .boolean = false };
-    try testing.expect(try val_false.toBoolean() == false);
+    try std.testing.expect(try val_false.toBoolean() == false);
     const val_int1 = value.Value{ .integer = 1 };
-    try testing.expect(try val_int1.toBoolean() == true);
+    try std.testing.expect(try val_int1.toBoolean() == true);
     const val_int0 = value.Value{ .integer = 0 };
-    try testing.expect(try val_int0.toBoolean() == false);
+    try std.testing.expect(try val_int0.toBoolean() == false);
     const val_str_hello = value.Value{ .string = "hello" };
-    try testing.expect(try val_str_hello.toBoolean() == true);
+    try std.testing.expect(try val_str_hello.toBoolean() == true);
     const val_str_empty = value.Value{ .string = "" };
-    try testing.expect(try val_str_empty.toBoolean() == false);
+    try std.testing.expect(try val_str_empty.toBoolean() == false);
 }
 
 test "value isTruthy" {
     const val_true = value.Value{ .boolean = true };
-    try testing.expect(try val_true.isTruthy() == true);
+    try std.testing.expect(try val_true.isTruthy() == true);
     const val_false = value.Value{ .boolean = false };
-    try testing.expect(try val_false.isTruthy() == false);
+    try std.testing.expect(try val_false.isTruthy() == false);
     const val_int1 = value.Value{ .integer = 1 };
-    try testing.expect(try val_int1.isTruthy() == true);
+    try std.testing.expect(try val_int1.isTruthy() == true);
     const val_int0 = value.Value{ .integer = 0 };
-    try testing.expect(try val_int0.isTruthy() == false);
+    try std.testing.expect(try val_int0.isTruthy() == false);
     const val_str_hello = value.Value{ .string = "hello" };
-    try testing.expect(try val_str_hello.isTruthy() == true);
+    try std.testing.expect(try val_str_hello.isTruthy() == true);
     const val_str_empty = value.Value{ .string = "" };
-    try testing.expect(try val_str_empty.isTruthy() == false);
+    try std.testing.expect(try val_str_empty.isTruthy() == false);
 }
 
 test "value length" {
     const val_str = value.Value{ .string = "hello" };
-    try testing.expect(val_str.length() == 5);
+    try std.testing.expect(val_str.length() == 5);
     const val_empty = value.Value{ .string = "" };
-    try testing.expect(val_empty.length() == 0);
+    try std.testing.expect(val_empty.length() == 0);
     const val_int = value.Value{ .integer = 42 };
-    try testing.expect(val_int.length() == 0);
+    try std.testing.expect(val_int.length() == 0);
 }
 
 // ============================================================================
@@ -246,9 +245,9 @@ test "custom object - basic creation and type check" {
     var val = value.Value{ .custom = custom };
     defer val.deinit(allocator);
 
-    try testing.expect(val.isCustom());
-    try testing.expect(val.getCustom() != null);
-    try testing.expect(val.getCustom().? == custom);
+    try std.testing.expect(val.isCustom());
+    try std.testing.expect(val.getCustom() != null);
+    try std.testing.expect(val.getCustom().? == custom);
 }
 
 test "custom object - field access" {
@@ -264,27 +263,27 @@ test "custom object - field access" {
 
     // Test field access through CustomObject
     const name_result = try custom.getField("name", allocator);
-    try testing.expect(name_result != null);
+    try std.testing.expect(name_result != null);
     var name_val = name_result.?;
     defer name_val.deinit(allocator);
-    try testing.expect(name_val == .string);
-    try testing.expectEqualStrings("Bob", name_val.string);
+    try std.testing.expect(name_val == .string);
+    try std.testing.expectEqualStrings("Bob", name_val.string);
 
     const age_result = try custom.getField("age", allocator);
-    try testing.expect(age_result != null);
+    try std.testing.expect(age_result != null);
     const age_val = age_result.?;
-    try testing.expect(age_val == .integer);
-    try testing.expect(age_val.integer == 25);
+    try std.testing.expect(age_val == .integer);
+    try std.testing.expect(age_val.integer == 25);
 
     const active_result = try custom.getField("active", allocator);
-    try testing.expect(active_result != null);
+    try std.testing.expect(active_result != null);
     const active_val = active_result.?;
-    try testing.expect(active_val == .boolean);
-    try testing.expect(active_val.boolean == false);
+    try std.testing.expect(active_val == .boolean);
+    try std.testing.expect(active_val.boolean == false);
 
     // Test non-existent field
     const unknown_result = try custom.getField("unknown", allocator);
-    try testing.expect(unknown_result == null);
+    try std.testing.expect(unknown_result == null);
 }
 
 test "custom object - method access" {
@@ -300,7 +299,7 @@ test "custom object - method access" {
 
     // Test method access
     const greet_result = try custom.getMethod("greet", allocator);
-    try testing.expect(greet_result != null);
+    try std.testing.expect(greet_result != null);
 
     // Call the method
     var args = [_]value.Value{value.Value{ .string = "Hi there" }};
@@ -309,12 +308,12 @@ test "custom object - method access" {
         var result_copy = method_result;
         result_copy.deinit(allocator);
     }
-    try testing.expect(method_result == .string);
-    try testing.expectEqualStrings("Hi there!", method_result.string);
+    try std.testing.expect(method_result == .string);
+    try std.testing.expectEqualStrings("Hi there!", method_result.string);
 
     // Test non-existent method
     const unknown_method = try custom.getMethod("unknown", allocator);
-    try testing.expect(unknown_method == null);
+    try std.testing.expect(unknown_method == null);
 }
 
 test "custom object - toString" {
@@ -331,7 +330,7 @@ test "custom object - toString" {
     const str = try val.toString(allocator);
     defer allocator.free(str);
 
-    try testing.expectEqualStrings("User(Diana, 40)", str);
+    try std.testing.expectEqualStrings("User(Diana, 40)", str);
 }
 
 test "custom object - toBoolean" {
@@ -344,14 +343,14 @@ test "custom object - toBoolean" {
     const active_custom = try value.CustomObject.init(allocator, @ptrCast(&active_user), &TestUser.vtable, false);
     var active_val = value.Value{ .custom = active_custom };
     defer active_val.deinit(allocator);
-    try testing.expect(try active_val.toBoolean() == true);
+    try std.testing.expect(try active_val.toBoolean() == true);
 
     // Inactive user should be falsy
     var inactive_user = TestUser{ .name = "Inactive", .age = 20, .active = false };
     const inactive_custom = try value.CustomObject.init(allocator, @ptrCast(&inactive_user), &TestUser.vtable, false);
     var inactive_val = value.Value{ .custom = inactive_custom };
     defer inactive_val.deinit(allocator);
-    try testing.expect(try inactive_val.toBoolean() == false);
+    try std.testing.expect(try inactive_val.toBoolean() == false);
 }
 
 test "custom object - length" {
@@ -369,7 +368,7 @@ test "custom object - length" {
     }
 
     // Length should return name length based on our implementation
-    try testing.expect(val.length() == 6); // "Edward".len
+    try std.testing.expect(val.length() == 6); // "Edward".len
 }
 
 test "custom object - equality" {
@@ -387,7 +386,7 @@ test "custom object - equality" {
     var val2 = value.Value{ .custom = custom2 };
     defer val2.deinit(allocator);
 
-    try testing.expect(try val1.isEqual(val2));
+    try std.testing.expect(try val1.isEqual(val2));
 
     // Different object pointer should not be equal
     var user2 = TestUser{ .name = "Frank", .age = 50, .active = true };
@@ -395,7 +394,7 @@ test "custom object - equality" {
     var val3 = value.Value{ .custom = custom3 };
     defer val3.deinit(allocator);
 
-    try testing.expect(!(try val1.isEqual(val3)));
+    try std.testing.expect(!(try val1.isEqual(val3)));
 }
 
 test "custom object - deepCopy" {
@@ -413,10 +412,10 @@ test "custom object - deepCopy" {
     var copy = try val.deepCopy(allocator);
     defer copy.deinit(allocator);
 
-    try testing.expect(copy.isCustom());
-    try testing.expect(copy.getCustom().?.ptr == custom.ptr);
-    try testing.expect(copy.getCustom().?.vtable == custom.vtable);
-    try testing.expect(copy.getCustom().?.owns_data == false);
+    try std.testing.expect(copy.isCustom());
+    try std.testing.expect(copy.getCustom().?.ptr == custom.ptr);
+    try std.testing.expect(copy.getCustom().?.vtable == custom.vtable);
+    try std.testing.expect(copy.getCustom().?.owns_data == false);
 }
 
 test "custom object - typeName" {
@@ -430,5 +429,5 @@ test "custom object - typeName" {
     var val = value.Value{ .custom = custom };
     defer val.deinit(allocator);
 
-    try testing.expectEqualStrings("TestUser", custom.typeName());
+    try std.testing.expectEqualStrings("TestUser", custom.typeName());
 }

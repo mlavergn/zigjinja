@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const extensions = zigjinja.extensions;
 const filters = zigjinja.filters;
@@ -7,16 +6,16 @@ const value = zigjinja.value;
 const environment = zigjinja.environment;
 
 test "extension registry init" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var registry = extensions.ExtensionRegistry.init(allocator);
     defer registry.deinit();
 
-    try testing.expect(registry.extensions.items.len == 0);
+    try std.testing.expect(registry.extensions.items.len == 0);
 }
 
 test "extension registry register extension" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var registry = extensions.ExtensionRegistry.init(allocator);
     defer registry.deinit();
@@ -27,11 +26,11 @@ test "extension registry register extension" {
 
     try registry.register(ext);
 
-    try testing.expect(registry.extensions.items.len == 1);
+    try std.testing.expect(registry.extensions.items.len == 1);
 }
 
 test "extension registry get extension by name" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var registry = extensions.ExtensionRegistry.init(allocator);
     defer registry.deinit();
@@ -44,16 +43,16 @@ test "extension registry get extension by name" {
 
     // Get by name
     const found = registry.get("my_extension");
-    try testing.expect(found != null);
-    try testing.expectEqualStrings("my_extension", found.?.name);
+    try std.testing.expect(found != null);
+    try std.testing.expectEqualStrings("my_extension", found.?.name);
 
     // Not found
     const not_found = registry.get("nonexistent");
-    try testing.expect(not_found == null);
+    try std.testing.expect(not_found == null);
 }
 
 test "extension registry priority sorting" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var registry = extensions.ExtensionRegistry.init(allocator);
     defer registry.deinit();
@@ -77,25 +76,25 @@ test "extension registry priority sorting" {
 
     // Should be sorted by priority (lower = higher priority)
     const exts = registry.iterExtensions();
-    try testing.expect(exts.len == 3);
-    try testing.expectEqualStrings("high_priority", exts[0].name);
-    try testing.expectEqualStrings("default_priority", exts[1].name);
-    try testing.expectEqualStrings("low_priority", exts[2].name);
+    try std.testing.expect(exts.len == 3);
+    try std.testing.expectEqualStrings("high_priority", exts[0].name);
+    try std.testing.expectEqualStrings("default_priority", exts[1].name);
+    try std.testing.expectEqualStrings("low_priority", exts[2].name);
 }
 
 test "extension init" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var ext = try extensions.Extension.init(allocator, "test_extension");
     defer ext.deinit();
 
-    try testing.expectEqualStrings("test_extension", ext.name);
-    try testing.expect(ext.priority == 100);
-    try testing.expect(ext.environment == null);
+    try std.testing.expectEqualStrings("test_extension", ext.name);
+    try std.testing.expect(ext.priority == 100);
+    try std.testing.expect(ext.environment == null);
 }
 
 test "extension add tag" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var ext = try extensions.Extension.init(allocator, "test_extension");
     defer ext.deinit();
@@ -103,13 +102,13 @@ test "extension add tag" {
     try ext.addTag("mytag");
     try ext.addTag("anothertag");
 
-    try testing.expect(ext.tags.items.len == 2);
-    try testing.expectEqualStrings("mytag", ext.tags.items[0]);
-    try testing.expectEqualStrings("anothertag", ext.tags.items[1]);
+    try std.testing.expect(ext.tags.items.len == 2);
+    try std.testing.expectEqualStrings("mytag", ext.tags.items[0]);
+    try std.testing.expectEqualStrings("anothertag", ext.tags.items[1]);
 }
 
 test "extension registry handles tag" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var registry = extensions.ExtensionRegistry.init(allocator);
     defer registry.deinit();
@@ -122,13 +121,13 @@ test "extension registry handles tag" {
 
     try registry.register(ext);
 
-    try testing.expect(registry.handlesTag("debug"));
-    try testing.expect(registry.handlesTag("cache"));
-    try testing.expect(!registry.handlesTag("unknown"));
+    try std.testing.expect(registry.handlesTag("debug"));
+    try std.testing.expect(registry.handlesTag("cache"));
+    try std.testing.expect(!registry.handlesTag("unknown"));
 }
 
 test "extension add filter" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var ext = try extensions.Extension.init(allocator, "filter_extension");
     defer ext.deinit();
@@ -146,12 +145,12 @@ test "extension add filter" {
 
     try ext.addFilter("myfilter", filterFn);
 
-    try testing.expect(ext.filters.count() == 1);
-    try testing.expect(ext.filters.contains("myfilter"));
+    try std.testing.expect(ext.filters.count() == 1);
+    try std.testing.expect(ext.filters.contains("myfilter"));
 }
 
 test "extension add test" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var ext = try extensions.Extension.init(allocator, "test_extension");
     defer ext.deinit();
@@ -168,12 +167,12 @@ test "extension add test" {
 
     try ext.addTest("mytest", testFn);
 
-    try testing.expect(ext.tests.count() == 1);
-    try testing.expect(ext.tests.contains("mytest"));
+    try std.testing.expect(ext.tests.count() == 1);
+    try std.testing.expect(ext.tests.contains("mytest"));
 }
 
 test "extension preprocess default" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var ext = try extensions.Extension.init(allocator, "test_extension");
     defer ext.deinit();
@@ -182,11 +181,11 @@ test "extension preprocess default" {
     const processed = try ext.preprocess(source, null, null);
     defer allocator.free(processed);
 
-    try testing.expectEqualStrings(source, processed);
+    try std.testing.expectEqualStrings(source, processed);
 }
 
 test "extension bind to environment" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var ext = try extensions.Extension.init(allocator, "test_extension");
     defer ext.deinit();
@@ -201,10 +200,10 @@ test "extension bind to environment" {
     var bound = try ext.bind(&env);
     defer bound.deinit();
 
-    try testing.expectEqualStrings("test_extension", bound.name);
-    try testing.expect(bound.environment == @as(*anyopaque, @ptrCast(&env)));
-    try testing.expect(bound.tags.items.len == 1);
-    try testing.expectEqualStrings("mytag", bound.tags.items[0]);
+    try std.testing.expectEqualStrings("test_extension", bound.name);
+    try std.testing.expect(bound.environment == @as(*anyopaque, @ptrCast(&env)));
+    try std.testing.expect(bound.tags.items.len == 1);
+    try std.testing.expectEqualStrings("mytag", bound.tags.items[0]);
 }
 
 // ============================================================================
@@ -212,35 +211,35 @@ test "extension bind to environment" {
 // ============================================================================
 
 test "do extension init" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var do_ext = try extensions.DoExtension.init(allocator);
     defer do_ext.deinit();
 
-    try testing.expectEqualStrings("jinja2.ext.do", do_ext.extension.name);
-    try testing.expect(do_ext.extension.tags.items.len == 1);
-    try testing.expectEqualStrings("do", do_ext.extension.tags.items[0]);
+    try std.testing.expectEqualStrings("jinja2.ext.do", do_ext.extension.name);
+    try std.testing.expect(do_ext.extension.tags.items.len == 1);
+    try std.testing.expectEqualStrings("do", do_ext.extension.tags.items[0]);
 }
 
 test "debug extension init" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var debug_ext = try extensions.DebugExtension.init(allocator);
     defer debug_ext.deinit();
 
-    try testing.expectEqualStrings("jinja2.ext.debug", debug_ext.extension.name);
-    try testing.expect(debug_ext.extension.tags.items.len == 1);
-    try testing.expectEqualStrings("debug", debug_ext.extension.tags.items[0]);
+    try std.testing.expectEqualStrings("jinja2.ext.debug", debug_ext.extension.name);
+    try std.testing.expect(debug_ext.extension.tags.items.len == 1);
+    try std.testing.expectEqualStrings("debug", debug_ext.extension.tags.items[0]);
 }
 
 test "loop control extension init" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var lc_ext = try extensions.LoopControlExtension.init(allocator);
     defer lc_ext.deinit();
 
-    try testing.expectEqualStrings("jinja2.ext.loopcontrols", lc_ext.extension.name);
-    try testing.expect(lc_ext.extension.tags.items.len == 2);
-    try testing.expectEqualStrings("break", lc_ext.extension.tags.items[0]);
-    try testing.expectEqualStrings("continue", lc_ext.extension.tags.items[1]);
+    try std.testing.expectEqualStrings("jinja2.ext.loopcontrols", lc_ext.extension.name);
+    try std.testing.expect(lc_ext.extension.tags.items.len == 2);
+    try std.testing.expectEqualStrings("break", lc_ext.extension.tags.items[0]);
+    try std.testing.expectEqualStrings("continue", lc_ext.extension.tags.items[1]);
 }

@@ -15,14 +15,18 @@ const std = @import("std");
 const value_mod = @import("value.zig");
 const Value = value_mod.Value;
 
-/// Pool of commonly-used values to avoid allocations
+/// Pool of commonly-used values to avoid allocations.
+///
+/// Every value it hands out is borrowed: none owns heap memory, so none may be
+/// passed to `Value.deinit` expecting a free, and none needs one.
 pub const ValuePool = struct {
-    // Small integer cache (-128 to 127, like Python/Java)
+    /// Small integer cache (-128 to 127, like Python/Java), indexed by `n + 128`.
     small_ints: [256]Value,
 
-    // Interned strings (optional, for frequently used strings)
+    /// Interned strings, keyed and valued by the same owned copy.
     string_cache: std.StringHashMap([]const u8),
 
+    /// Allocator interned strings and the cache table are drawn from.
     allocator: std.mem.Allocator,
 
     const Self = @This();
@@ -46,13 +50,17 @@ pub const ValuePool = struct {
     /// One integer singleton
     pub const ONE = Value{ .integer = 1 };
 
-    /// Empty string singleton (doesn't own memory)
+    /// Empty string singleton (doesn't own memory).
     pub const EMPTY_STRING = Value{ .string = "" };
 
     // ============================================================
     // Pool instance methods
     // ============================================================
 
+    /// Creates a pool with the small-integer cache filled in.
+    ///
+    /// - `allocator`: Allocator interned strings are drawn from.
+    /// - Returns: The pool; release it with `deinit`.
     pub fn init(allocator: std.mem.Allocator) Self {
         var pool = Self{
             .small_ints = undefined,
@@ -69,6 +77,7 @@ pub const ValuePool = struct {
         return pool;
     }
 
+    /// Frees every interned string and the cache, invalidating slices `internString` returned.
     pub fn deinit(self: *Self) void {
         // Free interned strings
         var iter = self.string_cache.iterator();
@@ -78,7 +87,10 @@ pub const ValuePool = struct {
         self.string_cache.deinit();
     }
 
-    /// Get integer value, using cache for small integers
+    /// Returns an integer value, from the cache when `n` is in -128..127.
+    ///
+    /// - `n`: Integer to wrap.
+    /// - Returns: An `.integer` value; never allocates.
     pub fn getInt(self: *const Self, n: i64) Value {
         if (n >= -128 and n <= 127) {
             const index: usize = @intCast(n + 128);
@@ -87,17 +99,26 @@ pub const ValuePool = struct {
         return Value{ .integer = n };
     }
 
-    /// Get boolean value (always uses singleton)
+    /// Returns the boolean singleton for `b`.
+    ///
+    /// - `b`: Truth value to wrap.
+    /// - Returns: `TRUE` or `FALSE`.
     pub fn getBool(_: *const Self, b: bool) Value {
         return if (b) TRUE else FALSE;
     }
 
-    /// Get null value (always uses singleton)
+    /// Returns the null singleton.
+    ///
+    /// - Returns: `NULL`.
     pub fn getNull(_: *const Self) Value {
         return NULL;
     }
 
-    /// Intern a string (cache for reuse)
+    /// Interns `s` so repeated content shares one copy.
+    ///
+    /// - `s`: Content to intern; borrowed.
+    /// - Returns: The pooled copy, borrowed from the pool until `deinit` (a static `""`
+    ///   for empty input); fails only on allocation.
     pub fn internString(self: *Self, s: []const u8) ![]const u8 {
         if (s.len == 0) return "";
 
@@ -114,12 +135,18 @@ pub const ValuePool = struct {
     // Static helper functions (no pool instance needed)
     // ============================================================
 
-    /// Get boolean without pool instance
+    /// Returns the boolean singleton for `b` without a pool instance.
+    ///
+    /// - `b`: Truth value to wrap.
+    /// - Returns: `TRUE` or `FALSE`.
     pub fn getBoolStatic(b: bool) Value {
         return if (b) TRUE else FALSE;
     }
 
-    /// Get small integer without pool instance (returns null if out of range)
+    /// Wraps `n` without a pool instance when it is in the small-integer range.
+    ///
+    /// - `n`: Integer to wrap.
+    /// - Returns: An `.integer` value, or null when `n` is outside -128..127.
     pub fn getSmallIntStatic(n: i64) ?Value {
         if (n >= -128 and n <= 127) {
             return Value{ .integer = n };
@@ -127,7 +154,13 @@ pub const ValuePool = struct {
         return null;
     }
 
-    /// Check if a value is a pool singleton (doesn't need deallocation)
+    /// Reports whether `val` is one of the values this pool hands out.
+    ///
+    /// Such a value needs no deallocation. The test is by tag and content, not
+    /// identity, so an equal value built elsewhere also answers true.
+    ///
+    /// - `val`: Value to classify.
+    /// - Returns: True for booleans, null, integers in -128..127 and the empty string.
     pub fn isSingleton(val: Value) bool {
         return switch (val) {
             .boolean => true, // All booleans are effectively singletons
@@ -143,42 +176,59 @@ pub const ValuePool = struct {
 // Global convenience functions
 // ============================================================
 
-/// Get boolean value (no pool needed)
+/// Returns the boolean singleton for `b` (no pool needed).
+///
+/// - `b`: Truth value to wrap.
+/// - Returns: `ValuePool.TRUE` or `ValuePool.FALSE`.
 pub inline fn getBool(b: bool) Value {
     return ValuePool.getBoolStatic(b);
 }
 
-/// Get null value (no pool needed)
+/// Returns the null singleton (no pool needed).
+///
+/// - Returns: `ValuePool.NULL`.
 pub inline fn getNull() Value {
     return ValuePool.NULL;
 }
 
-/// Get true value
+/// Returns the `true` singleton.
+///
+/// - Returns: `ValuePool.TRUE`.
 pub inline fn getTrue() Value {
     return ValuePool.TRUE;
 }
 
-/// Get false value
+/// Returns the `false` singleton.
+///
+/// - Returns: `ValuePool.FALSE`.
 pub inline fn getFalse() Value {
     return ValuePool.FALSE;
 }
 
-/// Get zero
+/// Returns the integer zero singleton.
+///
+/// - Returns: `ValuePool.ZERO`.
 pub inline fn getZero() Value {
     return ValuePool.ZERO;
 }
 
-/// Get one
+/// Returns the integer one singleton.
+///
+/// - Returns: `ValuePool.ONE`.
 pub inline fn getOne() Value {
     return ValuePool.ONE;
 }
 
-/// Get empty string
+/// Returns the empty string singleton, which owns no memory.
+///
+/// - Returns: `ValuePool.EMPTY_STRING`.
 pub inline fn getEmptyString() Value {
     return ValuePool.EMPTY_STRING;
 }
 
-// Tests
+// -----------------------------------------------------------------------------
+// Unit Tests
+
 test "ValuePool singleton values" {
     try std.testing.expectEqual(true, ValuePool.TRUE.boolean);
     try std.testing.expectEqual(false, ValuePool.FALSE.boolean);

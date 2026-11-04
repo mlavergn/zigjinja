@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -51,9 +50,9 @@ test "tojson compact output (no indent)" {
     defer allocator.free(result);
 
     // Compact JSON should have "name" key
-    try testing.expect(std.mem.find(u8, result, "\"name\"") != null);
+    try std.testing.expect(std.mem.find(u8, result, "\"name\"") != null);
     // Compact JSON should NOT have newlines
-    try testing.expect(std.mem.find(u8, result, "\n") == null);
+    try std.testing.expect(std.mem.find(u8, result, "\n") == null);
 }
 
 test "tojson with positional indent argument" {
@@ -91,9 +90,9 @@ test "tojson with positional indent argument" {
     defer allocator.free(result);
 
     // Indented JSON should have newlines
-    try testing.expect(std.mem.find(u8, result, "\n") != null);
+    try std.testing.expect(std.mem.find(u8, result, "\n") != null);
     // Indented JSON should have 2-space indent
-    try testing.expect(std.mem.find(u8, result, "  \"name\"") != null);
+    try std.testing.expect(std.mem.find(u8, result, "  \"name\"") != null);
 }
 
 test "tojson with keyword argument indent=4" {
@@ -132,9 +131,9 @@ test "tojson with keyword argument indent=4" {
     defer allocator.free(result);
 
     // Indented JSON should have newlines
-    try testing.expect(std.mem.find(u8, result, "\n") != null);
+    try std.testing.expect(std.mem.find(u8, result, "\n") != null);
     // Indented JSON should have 4-space indent
-    try testing.expect(std.mem.find(u8, result, "    \"key\"") != null);
+    try std.testing.expect(std.mem.find(u8, result, "    \"key\"") != null);
 }
 
 test "tojson with indent=2 kwarg" {
@@ -172,7 +171,7 @@ test "tojson with indent=2 kwarg" {
     defer allocator.free(result);
 
     // Should have 2-space indent
-    try testing.expect(std.mem.find(u8, result, "  \"name\"") != null);
+    try std.testing.expect(std.mem.find(u8, result, "  \"name\"") != null);
 }
 
 test "tojson with nested data structure" {
@@ -214,9 +213,9 @@ test "tojson with nested data structure" {
     defer allocator.free(result);
 
     // Should have nested structure
-    try testing.expect(std.mem.find(u8, result, "\"outer\"") != null);
-    try testing.expect(std.mem.find(u8, result, "\"inner\"") != null);
-    try testing.expect(std.mem.find(u8, result, "123") != null);
+    try std.testing.expect(std.mem.find(u8, result, "\"outer\"") != null);
+    try std.testing.expect(std.mem.find(u8, result, "\"inner\"") != null);
+    try std.testing.expect(std.mem.find(u8, result, "123") != null);
 }
 
 test "tojson with list" {
@@ -256,11 +255,11 @@ test "tojson with list" {
     defer allocator.free(result);
 
     // Should be a JSON array
-    try testing.expect(std.mem.find(u8, result, "[") != null);
-    try testing.expect(std.mem.find(u8, result, "1") != null);
-    try testing.expect(std.mem.find(u8, result, "2") != null);
-    try testing.expect(std.mem.find(u8, result, "3") != null);
-    try testing.expect(std.mem.find(u8, result, "]") != null);
+    try std.testing.expect(std.mem.find(u8, result, "[") != null);
+    try std.testing.expect(std.mem.find(u8, result, "1") != null);
+    try std.testing.expect(std.mem.find(u8, result, "2") != null);
+    try std.testing.expect(std.mem.find(u8, result, "3") != null);
+    try std.testing.expect(std.mem.find(u8, result, "]") != null);
 }
 
 // ----------------------------------------------------------------------------
@@ -298,7 +297,7 @@ test "truncate with positional arguments" {
     defer allocator.free(result);
 
     // Should be "Joel..." (4 chars + "...")
-    try testing.expectEqualStrings("Joel...", result);
+    try std.testing.expectEqualStrings("Joel...", result);
 }
 
 test "truncate with default behavior" {
@@ -332,9 +331,9 @@ test "truncate with default behavior" {
     defer allocator.free(result);
 
     // Should end with "..."
-    try testing.expect(std.mem.endsWith(u8, result, "..."));
+    try std.testing.expect(std.mem.endsWith(u8, result, "..."));
     // Total length should be <= 20
-    try testing.expect(result.len <= 20);
+    try std.testing.expect(result.len <= 20);
 }
 
 test "truncate preserves short strings" {
@@ -367,7 +366,7 @@ test "truncate preserves short strings" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("short", result);
+    try std.testing.expectEqualStrings("short", result);
 }
 
 // ----------------------------------------------------------------------------
@@ -412,7 +411,7 @@ test "batch with size argument" {
     defer allocator.free(result);
 
     // Should produce [1,2][3,4][5,6]
-    try testing.expectEqualStrings("[1,2][3,4][5,6]", result);
+    try std.testing.expectEqualStrings("[1,2][3,4][5,6]", result);
 }
 
 test "batch creates correct number of batches" {
@@ -453,7 +452,7 @@ test "batch creates correct number of batches" {
     defer allocator.free(result);
 
     // Should produce 2 batches: [1,2,3] and [4,5]
-    try testing.expectEqualStrings("2", result);
+    try std.testing.expectEqualStrings("2", result);
 }
 
 // ----------------------------------------------------------------------------
@@ -490,7 +489,7 @@ test "filter with multiple positional arguments" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("hello zig", result);
+    try std.testing.expectEqualStrings("hello zig", result);
 }
 
 test "filter chain with arguments" {
@@ -523,7 +522,7 @@ test "filter chain with arguments" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("HELLO ZIG", result);
+    try std.testing.expectEqualStrings("HELLO ZIG", result);
 }
 
 // ----------------------------------------------------------------------------
@@ -549,7 +548,7 @@ test "default filter with boolean argument" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("fallback", result);
+    try std.testing.expectEqualStrings("fallback", result);
 }
 
 test "default filter with empty string" {
@@ -582,7 +581,7 @@ test "default filter with empty string" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("N/A", result);
+    try std.testing.expectEqualStrings("N/A", result);
 }
 
 // ----------------------------------------------------------------------------
@@ -618,7 +617,7 @@ test "round filter with precision argument" {
     defer allocator.free(result);
 
     // Should be "3.14"
-    try testing.expect(std.mem.startsWith(u8, result, "3.14"));
+    try std.testing.expect(std.mem.startsWith(u8, result, "3.14"));
 }
 
 test "round filter default (0 precision)" {
@@ -650,7 +649,7 @@ test "round filter default (0 precision)" {
     defer allocator.free(result);
 
     // Should be "4"
-    try testing.expectEqualStrings("4", result);
+    try std.testing.expectEqualStrings("4", result);
 }
 
 // ----------------------------------------------------------------------------
@@ -689,9 +688,9 @@ test "indent filter with width argument" {
 
     // Result should contain some kind of indentation - check for spaces in output
     // Note: Jinja2 indent behavior may vary (first line is often not indented)
-    try testing.expect(result.len > 0);
-    try testing.expect(std.mem.find(u8, result, "line1") != null);
-    try testing.expect(std.mem.find(u8, result, "line2") != null);
+    try std.testing.expect(result.len > 0);
+    try std.testing.expect(std.mem.find(u8, result, "line1") != null);
+    try std.testing.expect(std.mem.find(u8, result, "line2") != null);
 }
 
 // ----------------------------------------------------------------------------
@@ -729,7 +728,7 @@ test "center filter with width argument" {
     defer allocator.free(result);
 
     // Should be "   foo   "
-    try testing.expectEqualStrings("   foo   ", result);
+    try std.testing.expectEqualStrings("   foo   ", result);
 }
 
 // ----------------------------------------------------------------------------
@@ -767,7 +766,7 @@ test "wordwrap filter with width argument" {
     defer allocator.free(result);
 
     // Should contain newlines
-    try testing.expect(std.mem.find(u8, result, "\n") != null);
+    try std.testing.expect(std.mem.find(u8, result, "\n") != null);
 }
 
 // ----------------------------------------------------------------------------
@@ -810,7 +809,7 @@ test "join filter with separator argument" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("a | b | c", result);
+    try std.testing.expectEqualStrings("a | b | c", result);
 }
 
 // ----------------------------------------------------------------------------
@@ -836,7 +835,7 @@ test "format filter with multiple arguments" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("Hello World, you have 5 messages", result);
+    try std.testing.expectEqualStrings("Hello World, you have 5 messages", result);
 }
 
 // ----------------------------------------------------------------------------
@@ -881,5 +880,5 @@ test "slice filter with count argument" {
     defer allocator.free(result);
 
     // Should produce groups of length ~3-4 each (10/3 = 3,3,4 or similar distribution)
-    try testing.expect(result.len > 0);
+    try std.testing.expect(result.len > 0);
 }

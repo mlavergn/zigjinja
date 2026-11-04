@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const cache_mod = zigjinja.cache;
 const nodes = zigjinja.nodes;
@@ -37,8 +36,8 @@ test "LRU cache basic operations" {
     try lru.put("template1", entry1);
 
     const retrieved = lru.get("template1");
-    try testing.expect(retrieved != null);
-    try testing.expect(retrieved.?.template == template1);
+    try std.testing.expect(retrieved != null);
+    try std.testing.expect(retrieved.?.template == template1);
 }
 
 test "LRU cache eviction" {
@@ -93,9 +92,9 @@ test "LRU cache eviction" {
     // Add template3 - should evict template2 (least recently used)
     try lru.put("template3", entry3);
 
-    try testing.expect(lru.get("template1") != null);
-    try testing.expect(lru.get("template3") != null);
-    try testing.expect(lru.get("template2") == null);
+    try std.testing.expect(lru.get("template1") != null);
+    try std.testing.expect(lru.get("template3") != null);
+    try std.testing.expect(lru.get("template2") == null);
 }
 
 test "LRU cache statistics" {
@@ -123,39 +122,39 @@ test "LRU cache statistics" {
     _ = lru.get("template2"); // miss
 
     const stats = lru.getStats();
-    try testing.expectEqual(@as(usize, 1), stats.size);
-    try testing.expectEqual(@as(usize, 1), stats.hits);
-    try testing.expectEqual(@as(usize, 1), stats.misses);
-    try testing.expect(stats.hit_rate > 0.0);
+    try std.testing.expectEqual(@as(usize, 1), stats.size);
+    try std.testing.expectEqual(@as(usize, 1), stats.hits);
+    try std.testing.expectEqual(@as(usize, 1), stats.misses);
+    try std.testing.expect(stats.hit_rate > 0.0);
 }
 
 test "LRU cache compatibility aliases use the environment implementation" {
-    var env = zigjinja.Environment.init(testing.allocator);
+    var env = zigjinja.Environment.init(std.testing.allocator);
     defer env.deinit();
     const canonical: *zigjinja.template_cache.LRUCache = env.template_cache.?;
     const compatibility: *cache_mod.LRUCache = canonical;
-    try testing.expectEqual(canonical, compatibility);
+    try std.testing.expectEqual(canonical, compatibility);
 }
 
 test "LRU cache handles zero capacity, replacement, removal, and clear" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var disabled = cache_mod.LRUCache.init(allocator, 0);
     defer disabled.deinit();
     try disabled.put("discarded", try makeEntry(allocator, "discarded"));
-    try testing.expectEqual(@as(usize, 0), disabled.count());
+    try std.testing.expectEqual(@as(usize, 0), disabled.count());
 
     var cache = cache_mod.LRUCache.init(allocator, 2);
     defer cache.deinit();
     try cache.put("one", try makeEntry(allocator, "one"));
     try cache.put("one", try makeEntry(allocator, "replacement"));
-    try testing.expectEqual(@as(usize, 1), cache.count());
-    try testing.expect(cache.remove("one"));
-    try testing.expect(!cache.remove("missing"));
+    try std.testing.expectEqual(@as(usize, 1), cache.count());
+    try std.testing.expect(cache.remove("one"));
+    try std.testing.expect(!cache.remove("missing"));
     try cache.put("two", try makeEntry(allocator, "two"));
     try cache.put("three", try makeEntry(allocator, "three"));
     cache.clear();
-    try testing.expectEqual(@as(usize, 0), cache.count());
+    try std.testing.expectEqual(@as(usize, 0), cache.count());
 }
 
 // ============================================================================
@@ -164,10 +163,10 @@ test "LRU cache handles zero capacity, replacement, removal, and clear" {
 
 test "bytecode cache magic header" {
     // Verify magic header format
-    try testing.expectEqual(@as(u8, 'v'), cache_mod.bc_magic[0]);
-    try testing.expectEqual(@as(u8, 'j'), cache_mod.bc_magic[1]);
-    try testing.expectEqual(@as(u8, '2'), cache_mod.bc_magic[2]);
-    try testing.expectEqual(cache_mod.bc_version, cache_mod.bc_magic[3]);
+    try std.testing.expectEqual(@as(u8, 'v'), cache_mod.bc_magic[0]);
+    try std.testing.expectEqual(@as(u8, 'j'), cache_mod.bc_magic[1]);
+    try std.testing.expectEqual(@as(u8, '2'), cache_mod.bc_magic[2]);
+    try std.testing.expectEqual(cache_mod.bc_version, cache_mod.bc_magic[3]);
 }
 
 test "bytecode cache getCacheKey generates consistent keys" {
@@ -175,15 +174,15 @@ test "bytecode cache getCacheKey generates consistent keys" {
     const key2 = cache_mod.BytecodeCache.getCacheKey("template.html", null);
 
     // Same inputs should produce same key
-    try testing.expectEqualSlices(u8, &key1, &key2);
+    try std.testing.expectEqualSlices(u8, &key1, &key2);
 
     // Different inputs should produce different keys
     const key3 = cache_mod.BytecodeCache.getCacheKey("other.html", null);
-    try testing.expect(!std.mem.eql(u8, &key1, &key3));
+    try std.testing.expect(!std.mem.eql(u8, &key1, &key3));
 
     // Filename affects key
     const key4 = cache_mod.BytecodeCache.getCacheKey("template.html", "/path/to/file");
-    try testing.expect(!std.mem.eql(u8, &key1, &key4));
+    try std.testing.expect(!std.mem.eql(u8, &key1, &key4));
 }
 
 test "bytecode cache getSourceChecksum generates consistent checksums" {
@@ -191,41 +190,41 @@ test "bytecode cache getSourceChecksum generates consistent checksums" {
     const checksum2 = cache_mod.BytecodeCache.getSourceChecksum("Hello {{ name }}");
 
     // Same source should produce same checksum
-    try testing.expectEqual(checksum1, checksum2);
+    try std.testing.expectEqual(checksum1, checksum2);
 
     // Different source should produce different checksum
     const checksum3 = cache_mod.BytecodeCache.getSourceChecksum("Hello {{ other }}");
-    try testing.expect(checksum1 != checksum3);
+    try std.testing.expect(checksum1 != checksum3);
 }
 
 test "bucket initialization and cleanup" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var bucket = try cache_mod.Bucket.init(allocator, "test_key", 12345);
     defer bucket.deinit();
 
-    try testing.expectEqualStrings("test_key", bucket.key);
-    try testing.expectEqual(@as(u64, 12345), bucket.checksum);
-    try testing.expect(bucket.bytecode == null);
+    try std.testing.expectEqualStrings("test_key", bucket.key);
+    try std.testing.expectEqual(@as(u64, 12345), bucket.checksum);
+    try std.testing.expect(bucket.bytecode == null);
 }
 
 test "bucket reset clears bytecode" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var bucket = try cache_mod.Bucket.init(allocator, "test_key", 12345);
     defer bucket.deinit();
 
     // Manually set some bytecode
     bucket.bytecode = bytecode_mod.Bytecode.init(allocator);
-    try testing.expect(bucket.bytecode != null);
+    try std.testing.expect(bucket.bytecode != null);
 
     // Reset should clear it
     bucket.reset();
-    try testing.expect(bucket.bytecode == null);
+    try std.testing.expect(bucket.bytecode == null);
 }
 
 test "filesystem bytecode cache initialization" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     // Use a test-specific directory
     var fs_cache = try cache_mod.FileSystemBytecodeCache.init(
@@ -235,12 +234,12 @@ test "filesystem bytecode cache initialization" {
     );
     defer fs_cache.deinit();
 
-    try testing.expectEqualStrings("/tmp/zigjinja_test_cache", fs_cache.directory);
-    try testing.expectEqualStrings(cache_mod.FileSystemBytecodeCache.DEFAULT_PATTERN, fs_cache.pattern);
+    try std.testing.expectEqualStrings("/tmp/zigjinja_test_cache", fs_cache.directory);
+    try std.testing.expectEqualStrings(cache_mod.FileSystemBytecodeCache.DEFAULT_PATTERN, fs_cache.pattern);
 }
 
 test "filesystem bytecode cache custom pattern" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var fs_cache = try cache_mod.FileSystemBytecodeCache.init(
         allocator,
@@ -249,11 +248,11 @@ test "filesystem bytecode cache custom pattern" {
     );
     defer fs_cache.deinit();
 
-    try testing.expectEqualStrings("custom_%s.bc", fs_cache.pattern);
+    try std.testing.expectEqualStrings("custom_%s.bc", fs_cache.pattern);
 }
 
 test "filesystem bytecode cache write and read" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var fs_cache = try cache_mod.FileSystemBytecodeCache.init(
         allocator,
@@ -290,15 +289,15 @@ test "filesystem bytecode cache write and read" {
     cache.loadBytecode(&bucket2);
 
     // Verify bytecode was loaded
-    try testing.expect(bucket2.bytecode != null);
-    try testing.expectEqual(@as(usize, 3), bucket2.bytecode.?.instructions.items.len);
+    try std.testing.expect(bucket2.bytecode != null);
+    try std.testing.expectEqual(@as(usize, 3), bucket2.bytecode.?.instructions.items.len);
 
     // Clean up test files
     cache.clear();
 }
 
 test "filesystem bytecode cache checksum mismatch" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var fs_cache = try cache_mod.FileSystemBytecodeCache.init(
         allocator,
@@ -331,14 +330,14 @@ test "filesystem bytecode cache checksum mismatch" {
     cache.loadBytecode(&bucket2);
 
     // Bytecode should NOT be loaded due to checksum mismatch
-    try testing.expect(bucket2.bytecode == null);
+    try std.testing.expect(bucket2.bytecode == null);
 
     // Clean up
     cache.clear();
 }
 
 test "bytecode serialization roundtrip" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     // Create bytecode with various instructions
     var bc = bytecode_mod.Bytecode.init(allocator);
@@ -368,12 +367,12 @@ test "bytecode serialization roundtrip" {
     try bucket2.bytecodeFromString(serialized);
 
     // Verify
-    try testing.expect(bucket2.bytecode != null);
+    try std.testing.expect(bucket2.bytecode != null);
     const bc2 = bucket2.bytecode.?;
 
-    try testing.expectEqual(@as(usize, 6), bc2.instructions.items.len);
-    try testing.expectEqual(@as(usize, 1), bc2.strings.items.len);
-    try testing.expectEqualStrings("test string", bc2.strings.items[0]);
-    try testing.expectEqual(@as(usize, 1), bc2.names.items.len);
-    try testing.expectEqualStrings("variable", bc2.names.items[0]);
+    try std.testing.expectEqual(@as(usize, 6), bc2.instructions.items.len);
+    try std.testing.expectEqual(@as(usize, 1), bc2.strings.items.len);
+    try std.testing.expectEqualStrings("test string", bc2.strings.items[0]);
+    try std.testing.expectEqual(@as(usize, 1), bc2.names.items.len);
+    try std.testing.expectEqualStrings("variable", bc2.names.items[0]);
 }

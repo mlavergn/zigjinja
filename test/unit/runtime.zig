@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const runtime = zigjinja.runtime;
 const environment = zigjinja.environment;
@@ -22,10 +21,10 @@ test "runtime context initialization and local resolution" {
     defer ctx.deinit();
     const resolved = ctx.resolve("test");
 
-    try testing.expect(ctx.environment == &env);
-    try testing.expectEqualStrings("test", ctx.name.?);
-    try testing.expect(resolved == .string);
-    try testing.expectEqualStrings("hello", resolved.string);
+    try std.testing.expect(ctx.environment == &env);
+    try std.testing.expectEqualStrings("test", ctx.name.?);
+    try std.testing.expect(resolved == .string);
+    try std.testing.expectEqualStrings("hello", resolved.string);
 }
 
 test "runtime context set, get, default, and multiple variables" {
@@ -43,10 +42,10 @@ test "runtime context set, get, default, and multiple variables" {
     try ctx.set("b", .{ .integer = 2 });
     try ctx.set("c", .{ .integer = 3 });
 
-    try testing.expectEqual(@as(i64, 1), ctx.resolve("a").integer);
-    try testing.expectEqual(@as(i64, 2), ctx.resolve("b").integer);
-    try testing.expectEqual(@as(i64, 3), ctx.get("c", null).integer);
-    try testing.expectEqual(@as(i64, 9), ctx.get("missing", .{ .integer = 9 }).integer);
+    try std.testing.expectEqual(@as(i64, 1), ctx.resolve("a").integer);
+    try std.testing.expectEqual(@as(i64, 2), ctx.resolve("b").integer);
+    try std.testing.expectEqual(@as(i64, 3), ctx.get("c", null).integer);
+    try std.testing.expectEqual(@as(i64, 9), ctx.get("missing", .{ .integer = 9 }).integer);
 }
 
 test "runtime context parent resolution and shadowing" {
@@ -67,10 +66,10 @@ test "runtime context parent resolution and shadowing" {
     var child = try context.Context.initWithParent(&env, child_vars, "child", &parent, allocator);
     defer child.deinit();
 
-    try testing.expectEqualStrings("parent", child.resolve("x").string);
+    try std.testing.expectEqualStrings("parent", child.resolve("x").string);
     try child.set("x", .{ .string = try allocator.dupe(u8, "child") });
-    try testing.expectEqualStrings("child", child.resolve("x").string);
-    try testing.expectEqualStrings("parent", parent.resolve("x").string);
+    try std.testing.expectEqualStrings("child", child.resolve("x").string);
+    try std.testing.expectEqualStrings("parent", parent.resolve("x").string);
 }
 
 test "runtime undefined behavior and environment globals" {
@@ -87,9 +86,9 @@ test "runtime undefined behavior and environment globals" {
     defer ctx.deinit();
 
     const missing = ctx.resolve("missing_var");
-    try testing.expect(missing == .undefined);
-    try testing.expectEqual(value.UndefinedBehavior.debug, missing.undefined.behavior);
-    try testing.expectEqual(@as(i64, 42), ctx.resolve("global_var").integer);
+    try std.testing.expect(missing == .undefined);
+    try std.testing.expectEqual(value.UndefinedBehavior.debug, missing.undefined.behavior);
+    try std.testing.expectEqual(@as(i64, 42), ctx.resolve("global_var").integer);
 }
 
 test "runtime template reference initialization" {
@@ -110,9 +109,9 @@ test "runtime template reference initialization" {
 
     var template_ref = runtime.TemplateReference.init(allocator, &template, &ctx, &compiler_instance);
     defer template_ref.deinit();
-    try testing.expect(template_ref.ctx == &ctx);
-    try testing.expect(template_ref.template == &template);
-    try testing.expectEqualStrings("test_template", template_ref.name.?);
+    try std.testing.expect(template_ref.ctx == &ctx);
+    try std.testing.expect(template_ref.template == &template);
+    try std.testing.expectEqualStrings("test_template", template_ref.name.?);
 }
 
 test "runtime list allocation lifecycle" {
@@ -125,7 +124,7 @@ test "runtime list allocation lifecycle" {
     try list.append(.{ .integer = 10 });
     try list.append(.{ .integer = 20 });
     try list.append(.{ .integer = 30 });
-    try testing.expectEqual(@as(usize, 3), list.items.items.len);
+    try std.testing.expectEqual(@as(usize, 3), list.items.items.len);
 }
 
 test "runtime resolves through a deep context chain without stack recursion" {
@@ -165,6 +164,6 @@ test "runtime resolves through a deep context chain without stack recursion" {
         );
     }
 
-    try testing.expectEqual(@as(i64, 42), contexts[depth - 1].resolve("root_value").integer);
-    try testing.expect(contexts[depth - 1].resolve("missing") == .undefined);
+    try std.testing.expectEqual(@as(i64, 42), contexts[depth - 1].resolve("root_value").integer);
+    try std.testing.expect(contexts[depth - 1].resolve("missing") == .undefined);
 }

@@ -264,8 +264,9 @@ Formatting and linting run through `make`, and both fail on findings:
 ```sh
 make format        # zig fmt build.zig, src, cli, web, test
 make format-check  # report what format would change, without writing
-make lint          # zlintpre + zlint
+make lint          # zlint against ../styleguide
 make validate      # clean -> format -> lint -> build -> test -> bench -> demos
+make doc           # API documentation into zig-out/docs
 ```
 
 See [test/README.md](test/README.md) for the complete test-step list, benchmark methodology, and reference setup.

@@ -1,6 +1,8 @@
+//! Entry point of the web playground: serves the template demo on a loopback port.
 const std = @import("std");
 const mod = @import("module.zig");
 
+/// Logging configuration: debug output in debug builds, warnings and above otherwise.
 pub const std_options: std.Options = .{
     .log_level = if (mod.is_debug) .debug else .warn,
 };
@@ -16,6 +18,8 @@ pub const std_options: std.Options = .{
 /// is exactly the kind of value that is already taken on someone else's machine.
 ///
 /// - `init`: Runtime-supplied process state.
+/// - Returns: Nothing; the server runs until the process is stopped, and fails only
+///   when it cannot bind or write its banner.
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
     const io = init.io;

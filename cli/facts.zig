@@ -1,3 +1,5 @@
+//! Live process facts — user, working directory, UTC clock, directory listing — and
+//! their conversion to the owned variable map and JSON context both demos render from.
 const std = @import("std");
 const log = std.log.scoped(.zigjinja_demo_facts);
 const mod = @import("module.zig");
@@ -49,6 +51,7 @@ pub const Facts = struct {
     /// Reported when the environment names no user at all.
     pub const unknown_user: []const u8 = "unknown";
 
+    /// Allocator every field is drawn from and released to.
     allocator: std.mem.Allocator,
     /// Login name of whoever is running the demo.
     user: []const u8,
@@ -224,11 +227,17 @@ pub const Facts = struct {
     /// silently claims local time while printing UTC is worse than one that says
     /// which it is. Every rendered timestamp is spelled with a `Z` or "(UTC)".
     pub const Clock = struct {
+        /// Calendar year.
         year: u16,
+        /// Month of the year, 1–12.
         month: u4,
+        /// Day of the month, 1–31.
         day: u5,
+        /// Hour of the day, 0–23.
         hour: u5,
+        /// Minute of the hour, 0–59.
         minute: u6,
+        /// Second of the minute, 0–59.
         second: u6,
         /// Days since the epoch, kept for the weekday calculation.
         epoch_day: u47,
@@ -307,11 +316,15 @@ pub const Facts = struct {
         }
 
         /// Reports the month's English name.
+        ///
+        /// - Returns: The name, a static string.
         pub fn monthName(self: Self.Clock) []const u8 {
             return Self.Clock.month_names[self.month - 1];
         }
 
         /// Reports the weekday's English name.
+        ///
+        /// - Returns: The name, a static string.
         pub fn weekdayName(self: Self.Clock) []const u8 {
             return Self.Clock.weekday_names[self.epoch_day % 7];
         }

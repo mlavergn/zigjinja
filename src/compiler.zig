@@ -1,3 +1,7 @@
+//! The AST interpreter and the compile step that picks a render backend.
+//!
+//! `compile` emits bytecode unless the template uses a feature the VM lacks;
+//! `CompiledTemplate.render` runs the VM when bytecode exists, else walks the AST.
 const std = @import("std");
 const provenance = @import("provenance.zig");
 const stats = @import("stats.zig");
@@ -36,18 +40,31 @@ fn normalizeIndex(idx: i64, len: i64) i64 {
 
 /// Loop context for tracking loop state (for loops)
 pub const LoopContext = struct {
+    /// One-based iteration number.
     index: usize,
+    /// Zero-based iteration number.
     index0: usize,
+    /// Iterations remaining, counting the current one.
     revindex: usize,
+    /// Iterations remaining after the current one.
     revindex0: usize,
+    /// Whether this is the first iteration.
     first: bool,
+    /// Whether this is the last iteration.
     last: bool,
+    /// Number of items in the loop.
     length: usize,
+    /// Previous item; never set by this type.
     previtem: ?Value,
+    /// Next item; never set by this type.
     nextitem: ?Value,
 
     const Self = @This();
 
+    /// Creates the state for the first iteration over `length` items.
+    ///
+    /// - `length`: Number of items in the loop.
+    /// - Returns: The state at index 0.
     pub fn init(length: usize) Self {
         return Self{
             .index = 1,
@@ -62,6 +79,9 @@ pub const LoopContext = struct {
         };
     }
 
+    /// Moves the state to another iteration.
+    ///
+    /// - `current_index`: Zero-based index of the iteration now running.
     pub fn update(self: *Self, current_index: usize) void {
         self.index = current_index + 1;
         self.index0 = current_index;
@@ -74,9 +94,13 @@ pub const LoopContext = struct {
 
 /// Frame structure for tracking scope and variables during compilation
 pub const Frame = struct {
+    /// Label for the scope kind ("root", "macro", "for_loop", ...), borrowed.
     name: []const u8,
+    /// Enclosing scope that lookups fall back to; null at the root.
     parent: ?*Frame,
+    /// Variables bound in this scope; keys and values owned.
     variables: std.StringHashMap(Value),
+    /// Legacy loop state, owned; destroyed by `deinit`.
     loop: ?*LoopContext,
     /// Optimized loop context (Phase 1 optimization - zero-allocation loops)
     opt_loop: ?*OptimizedLoopContext = null,
@@ -84,10 +108,17 @@ pub const Frame = struct {
     current_block: ?*nodes.Block,
     /// Autoescape setting for this frame (inherits from parent if null)
     autoescape: ?bool,
+    /// Allocator the variable keys and values are drawn from.
     allocator: std.mem.Allocator,
 
     const Self = @This();
 
+    /// Creates an empty scope.
+    ///
+    /// - `name`: Scope label, borrowed.
+    /// - `parent`: Enclosing scope, borrowed; it must outlive this frame.
+    /// - `allocator`: Allocator the frame's variables are drawn from.
+    /// - Returns: The frame; release with `deinit`.
     pub fn init(name: []const u8, parent: ?*Frame, allocator: std.mem.Allocator) Self {
         return Self{
             .name = name,
@@ -101,8 +132,15 @@ pub const Frame = struct {
         };
     }
 
-    /// Get autoescape setting, checking parent frames (iterative walk — the
-    /// chain depth is template-driven, so no recursion here)
+    /// Reports whether output in this scope is autoescaped.
+    ///
+    /// The nearest frame with an explicit setting wins; with none, the
+    /// environment decides. Checks parent frames by iterative walk — the chain
+    /// depth is template-driven, so no recursion here.
+    ///
+    /// - `env`: Environment consulted when no frame sets autoescape.
+    /// - `template_name`: Template name passed to `env.shouldAutoescape`.
+    /// - Returns: Whether to escape.
     pub fn getAutoescape(self: *Self, env: *environment.Environment, template_name: ?[]const u8) bool {
         var frame: ?*Self = self;
         while (frame) |f| : (frame = f.parent) {
@@ -113,6 +151,7 @@ pub const Frame = struct {
         return env.shouldAutoescape(template_name);
     }
 
+    /// Frees every variable name and value, and the legacy loop state.
     pub fn deinit(self: *Self) void {
         // Free variable keys AND values (both are owned by the frame)
         var iter = self.variables.iterator();
@@ -128,8 +167,11 @@ pub const Frame = struct {
         }
     }
 
-    /// Resolve a variable, checking parent frames (iterative walk)
-    /// Returns null if not found (caller should check context/environment)
+    /// Resolves a variable in this frame or its parents (iterative walk).
+    ///
+    /// - `name`: Variable name.
+    /// - Returns: The bound value, borrowed from the frame that holds it; null
+    ///   if not found (caller should check context/environment).
     pub fn resolve(self: *Self, name: []const u8) ?Value {
         var frame: ?*Self = self;
         while (frame) |f| : (frame = f.parent) {
@@ -140,9 +182,12 @@ pub const Frame = struct {
         return null;
     }
 
-    /// Resolve a loop attribute (e.g., loop.index) using the optimized loop
-    /// context from this frame or the nearest parent (iterative walk)
-    /// Returns null if not in a loop or attribute not found
+    /// Resolves a loop attribute (e.g., `loop.index`) using the optimized loop
+    /// context from this frame or the nearest parent (iterative walk).
+    ///
+    /// - `attr`: Attribute name after `loop.`.
+    /// - Returns: The attribute; `previtem`/`nextitem` are borrowed from the
+    ///   loop's items. Null if not in a loop or attribute not found.
     pub fn resolveLoopAttr(self: *Self, attr: []const u8) ?Value {
         var frame: ?*Self = self;
         while (frame) |f| : (frame = f.parent) {
@@ -153,8 +198,10 @@ pub const Frame = struct {
         return null;
     }
 
-    /// Get the optimized loop context from this frame or the nearest parent
-    /// (iterative walk)
+    /// Finds the optimized loop context of this frame or the nearest parent
+    /// (iterative walk).
+    ///
+    /// - Returns: The innermost enclosing loop, borrowed; null outside a loop.
     pub fn getOptLoop(self: *Self) ?*OptimizedLoopContext {
         var frame: ?*Self = self;
         while (frame) |f| : (frame = f.parent) {
@@ -165,8 +212,14 @@ pub const Frame = struct {
         return null;
     }
 
-    /// Set a variable in this frame
-    /// Optimized to avoid unnecessary string duplication if key already exists
+    /// Binds a variable in this frame, replacing and freeing any previous value.
+    ///
+    /// Optimized to avoid unnecessary string duplication if key already exists.
+    ///
+    /// - `name`: Variable name, copied on first binding.
+    /// - `value`: Value to bind; ownership passes to the frame. On failure it is
+    ///   freed, except when copying `name` is what failed.
+    /// - Returns: Nothing; fails only on allocation.
     pub inline fn set(self: *Self, name: []const u8, value: Value) !void {
         // Check if key already exists to avoid unnecessary duplication
         if (self.variables.getEntry(name)) |entry| {
@@ -183,19 +236,33 @@ pub const Frame = struct {
     }
 };
 
-/// Compiled template - result of compilation
-/// For now, we'll use direct AST execution rather than code generation
-/// since Zig doesn't have eval capabilities
+/// A template ready to render, with bytecode when the VM can run it.
+///
+/// With `bytecode` null, rendering walks the AST.
 pub const CompiledTemplate = struct {
+    /// Template AST, borrowed; owned by the environment's cache or the caller.
     template: *nodes.Template,
+    /// Environment the template renders under, borrowed.
     environment: *environment.Environment,
-    bytecode: ?bytecode_mod.Bytecode, // Optional bytecode for faster execution
+    /// Program for the VM, owned; null when the template renders on the AST path.
+    bytecode: ?bytecode_mod.Bytecode,
+    /// Allocator the bytecode was drawn from.
     allocator: std.mem.Allocator,
 
     const Self = @This();
 
-    /// Render the template with given context
-    /// Uses arena allocation for all intermediate memory, only final result uses caller's allocator
+    /// Renders the template against a context.
+    ///
+    /// Runs the VM when bytecode exists and no provenance or statistics record
+    /// is active, else walks the AST. Uses the thread-local render arena for all
+    /// intermediate memory; only the final result uses the caller's allocator.
+    /// Limits in `ctx.render_options` left by an earlier `renderWithOptions`
+    /// still apply in part; see that function.
+    ///
+    /// - `ctx`: Variables and template state.
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - Returns: The rendered text, owned by the caller; fails with the
+    ///   template's runtime error or on allocation.
     pub fn render(self: *Self, ctx: *context.Context, allocator: std.mem.Allocator) ![]const u8 {
         // Reuse the thread-local arena across renders: steady-state renders
         // touch the backing allocator only for the returned result string.
@@ -224,25 +291,19 @@ pub const CompiledTemplate = struct {
         return try allocator.dupe(u8, result);
     }
 
-    /// Render the template asynchronously with given context
+    /// Renders the template with async filters and tests enabled.
     ///
-    /// Executes the compiled template asynchronously, allowing async filters and tests.
-    /// Requires `enable_async` to be set to `true` on the environment.
+    /// Requires `enable_async` to be set to `true` on the environment. Always
+    /// walks the AST, even when bytecode exists.
     ///
     /// **Note:** In Zig, async functions return async frames that must be awaited.
     /// This method properly handles async filters and tests when `enable_async` is true.
     ///
-    /// # Arguments
-    /// - `ctx`: Context containing variables and template state
-    /// - `allocator`: Memory allocator for rendering
-    ///
-    /// # Returns
-    /// Rendered template output as a string. The caller is responsible for freeing the memory.
-    ///
-    /// # Errors
-    /// - `error.AsyncNotEnabled` - Async mode is not enabled
-    /// - Template rendering errors
-    /// - `error.OutOfMemory` - Memory allocation failed
+    /// - `ctx`: Context containing variables and template state.
+    /// - `allocator`: Memory allocator for rendering; the result is drawn from it.
+    /// - Returns: Rendered template output; the caller is responsible for freeing
+    ///   it. Fails with `error.AsyncNotEnabled` when async mode is not enabled,
+    ///   with template rendering errors, or with `error.OutOfMemory`.
     pub fn renderAsync(self: *Self, ctx: *context.Context, allocator: std.mem.Allocator) ![]const u8 {
         if (!self.environment.enable_async) {
             return error.AsyncNotEnabled;
@@ -270,7 +331,7 @@ pub const CompiledTemplate = struct {
         return try allocator.dupe(u8, result);
     }
 
-    /// Render the template with options (timeout and debug tracing support)
+    /// Renders the template under render limits, with optional debug tracing.
     ///
     /// This method provides enhanced rendering with:
     /// - **Timeout enforcement**: Fails fast with TimeoutError if rendering exceeds timeout_ms
@@ -280,27 +341,25 @@ pub const CompiledTemplate = struct {
     /// Use this for debugging hangs and performance issues, and for rendering
     /// a template whose author is not trusted to keep it small.
     ///
-    /// # Arguments
-    /// - `ctx`: Context containing variables and template state
-    /// - `allocator`: Memory allocator for rendering
-    /// - `options`: RenderOptions with the limits and debug_trace settings
+    /// The options are copied into `ctx.render_options` and stay there after
+    /// the render returns.
     ///
-    /// # Returns
-    /// Rendered template output as a string. The caller is responsible for freeing the memory.
-    ///
-    /// # Errors
-    /// - `error.TimeoutError` - Rendering exceeded timeout_ms
-    /// - `error.LimitExceeded` - Macro calls nested past max_depth, or the render allocated past max_bytes
-    /// - Template rendering errors
-    /// - `error.OutOfMemory` - Memory allocation failed
-    ///
-    /// # Example
+    /// Example:
     /// ```zig
     /// const result = try compiled.renderWithOptions(ctx, allocator, .{
     ///     .timeout_ms = 5000,  // 5 second timeout
     ///     .debug_trace = true, // Enable filter tracing
     /// });
     /// ```
+    ///
+    /// - `ctx`: Context containing variables and template state.
+    /// - `allocator`: Memory allocator for rendering; the result is drawn from it.
+    /// - `options`: RenderOptions with the limits and debug_trace settings.
+    /// - Returns: Rendered template output; the caller is responsible for freeing
+    ///   it. Fails with `error.TimeoutError` when rendering exceeded `timeout_ms`,
+    ///   `error.LimitExceeded` when macro calls nested past `max_depth` or the
+    ///   render allocated past `max_bytes`, template rendering errors, or
+    ///   `error.OutOfMemory`.
     pub fn renderWithOptions(self: *Self, ctx: *context.Context, allocator: std.mem.Allocator, options: environment.RenderOptions) ![]const u8 {
         // Record start time for timeout checking
         const render_timer = time.Timer.start();
@@ -389,7 +448,7 @@ pub const CompiledTemplate = struct {
         return err;
     }
 
-    /// Deinitialize the compiled template
+    /// Frees the bytecode; the template AST is left to its owner.
     pub fn deinit(self: *Self) void {
         if (self.bytecode) |*bc| {
             bc.deinit();
@@ -430,24 +489,37 @@ pub const CompiledTemplate = struct {
 /// methods for rendering templates. It handles variable scoping, block inheritance,
 /// filter and test application, and async execution.
 pub const Compiler = struct {
+    /// Environment supplying filters, tests, globals, the loader, and policy.
     environment: *environment.Environment,
+    /// Name of the template being rendered, borrowed; null for a string template.
     filename: ?[]const u8,
+    /// Allocator every intermediate value and rendered fragment is drawn from.
     allocator: std.mem.Allocator,
 
     // Frame stack for tracking scopes
+    /// Frames pushed with `pushFrame`; the frames themselves are the caller's.
     frames: std.ArrayList(*Frame),
+    /// Most recently pushed frame; null when none.
     current_frame: ?*Frame,
 
     // Debug/timeout fields (set by renderWithOptions)
+    /// Started by `renderWithOptions` for the AST timeout check.
     render_timer: ?time.Timer = null,
+    /// Timeout the AST path enforces, from `RenderOptions.timeout_ms`.
     render_timeout_ms: ?u64 = null,
+    /// Whether filters and tests log entry, exit, and timing to stderr.
     debug_trace: bool = false,
     /// Macro calls in progress, checked against `RenderOptions.max_depth`
     macro_depth: usize = 0,
 
     const Self = @This();
 
-    /// Initialize a new compiler
+    /// Creates a compiler with no frames and no limits set.
+    ///
+    /// - `env`: Environment to compile and render under, borrowed.
+    /// - `filename`: Template name, borrowed; null for a string template.
+    /// - `allocator`: Allocator for bytecode and intermediate values.
+    /// - Returns: The compiler; release with `deinit`.
     pub fn init(env: *environment.Environment, filename: ?[]const u8, allocator: std.mem.Allocator) Self {
         return Self{
             .environment = env,
@@ -461,13 +533,22 @@ pub const Compiler = struct {
         };
     }
 
-    /// Deinitialize the compiler
+    /// Frees the frame stack; the frames themselves belong to the caller.
     pub fn deinit(self: *Self) void {
         // Frames are managed by caller
         self.frames.deinit(self.allocator);
     }
 
-    /// Compile a template AST
+    /// Wraps a template AST as a `CompiledTemplate`, generating bytecode on request.
+    ///
+    /// When the generator reports an expression the VM cannot run, the bytecode
+    /// is dropped and the template renders on the AST path. No other fallback
+    /// check runs here; the free function `compile` is what consults the
+    /// unsupported-statement list and `llama_cpp_semantics`.
+    ///
+    /// - `template`: Template AST, borrowed; it must outlive the result.
+    /// - `use_bytecode`: Whether to try generating bytecode.
+    /// - Returns: The compiled template, owning any bytecode; fails only on allocation.
     pub fn compile(self: *Self, template: *nodes.Template, use_bytecode: bool) !CompiledTemplate {
         var bytecode: ?bytecode_mod.Bytecode = null;
 
@@ -493,7 +574,18 @@ pub const Compiler = struct {
         };
     }
 
-    /// Visit Template node
+    /// Renders a whole template on the AST path.
+    ///
+    /// Installs a template reference in `ctx`, resolves `extends` and registers
+    /// blocks, then renders the root ancestor's body when the template extends
+    /// and its own body otherwise.
+    ///
+    /// - `node`: Template to render.
+    /// - `frame`: Root scope.
+    /// - `ctx`: Render context; gains the template reference and the blocks.
+    /// - Returns: The rendered text, owned by the caller and drawn from the
+    ///   compiler's allocator; fails with `error.RuntimeError` on a second
+    ///   top-level `extends`, or with whatever a statement raises.
     pub fn visitTemplate(self: *Self, node: *nodes.Template, frame: *Frame, ctx: *context.Context) ![]const u8 {
         // Create template reference (self) and add to context
         // Use context's allocator since context owns and frees the template_ref
@@ -582,8 +674,14 @@ pub const Compiler = struct {
     /// Error set for visitor methods
     pub const VisitError = std.mem.Allocator.Error || exceptions.TemplateError || value_mod.CallError || error{ Overflow, InvalidCharacter, UndefinedError };
 
-    /// Visit Statement node
-    /// Uses type-safe dispatch based on statement tag
+    /// Renders one statement by dispatching on its tag.
+    ///
+    /// - `stmt`: Statement to render.
+    /// - `frame`: Scope it runs in.
+    /// - `ctx`: Render context.
+    /// - Returns: The rendered text, owned by the caller and drawn from the
+    ///   compiler's allocator; empty for statements that emit nothing.
+    ///   `break`/`continue` surface as `error.BreakError`/`error.ContinueError`.
     pub fn visitStatement(self: *Self, stmt: *nodes.Stmt, frame: *Frame, ctx: *context.Context) VisitError![]const u8 {
         // Use switch statement for type-safe dispatch
         return switch (stmt.tag) {
@@ -670,7 +768,17 @@ pub const Compiler = struct {
         };
     }
 
-    /// Visit Output node
+    /// Renders text and `{{ }}` expressions.
+    ///
+    /// Each value passes through the environment's finalize callback, then is
+    /// escaped when the scope autoescapes and the value is not already safe. With
+    /// provenance active, an unescaped string is written between input sentinels.
+    ///
+    /// - `node`: Output node.
+    /// - `frame`: Scope it runs in.
+    /// - `ctx`: Render context.
+    /// - Returns: The rendered text, owned by the caller; fails with whatever an
+    ///   expression raises.
     pub fn visitOutput(self: *Self, node: *nodes.Output, frame: *Frame, ctx: *context.Context) ![]const u8 {
         var output = std.ArrayList(u8).empty;
         defer output.deinit(self.allocator);
@@ -728,8 +836,13 @@ pub const Compiler = struct {
         return .{ .string = decoded };
     }
 
-    /// Visit Expression node
-    /// Returns Value type
+    /// Evaluates an expression by dispatching on its kind.
+    ///
+    /// - `expr`: Expression to evaluate.
+    /// - `frame`: Scope it evaluates in.
+    /// - `ctx`: Render context.
+    /// - Returns: The value, owned by the caller and drawn from the compiler's
+    ///   allocator.
     pub fn visitExpression(self: *Self, expr: *nodes.Expression, frame: *Frame, ctx: *context.Context) (exceptions.TemplateError || std.mem.Allocator.Error || value_mod.CallError || error{ Overflow, InvalidCharacter })!value_mod.Value {
         return switch (expr.*) {
             .string_literal => |lit| try self.visitStringLiteral(lit, frame, ctx),
@@ -917,9 +1030,18 @@ pub const Compiler = struct {
         try stats.Stats.activeUsed(result);
     }
 
-    /// Visit Filter node - apply filter to expression
-    /// Optimized hot path for filter execution
-    /// Includes debug tracing and timeout checking when enabled via renderWithOptions
+    /// Applies a filter to an expression (`x | name(args)`).
+    ///
+    /// Optimized hot path for filter execution. Includes debug tracing and
+    /// timeout checking when enabled via `renderWithOptions`. Under `default`,
+    /// an unbound name reaches the filter as undefined even in lenient mode.
+    ///
+    /// - `node`: Filter expression.
+    /// - `frame`: Scope it evaluates in.
+    /// - `ctx`: Render context.
+    /// - Returns: The filtered value, owned by the caller; fails with
+    ///   `error.RuntimeError` for an unknown filter, `error.TimeoutError` past
+    ///   the AST timeout, or whatever the filter raises.
     pub fn visitFilter(self: *Self, node: *nodes.FilterExpr, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         // Check timeout before filter execution
         try self.checkTimeout();
@@ -1072,9 +1194,17 @@ pub const Compiler = struct {
         return result;
     }
 
-    /// Visit Name node - resolve variable from context
-    /// Returns a DEEP COPY of the value - caller owns the returned value
-    /// Optimized hot path for variable resolution
+    /// Resolves a variable: frames first, then the context.
+    ///
+    /// Optimized hot path for variable resolution. An unbound name follows its
+    /// undefined behavior: strict fails, lenient yields "", debug yields a
+    /// marker string, chainable yields the undefined.
+    ///
+    /// - `node`: Name expression.
+    /// - `frame`: Scope to search first.
+    /// - `ctx`: Render context searched next.
+    /// - Returns: A DEEP COPY of the value - caller owns the returned value;
+    ///   fails with `error.UndefinedError` for an unbound name under strict.
     pub inline fn visitName(self: *Self, node: *nodes.Name, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         // Resolve variable from frame first
         if (frame.resolve(node.name)) |val| {
@@ -1155,7 +1285,18 @@ pub const Compiler = struct {
         };
     }
 
-    /// Visit Getattr node - access object attribute (obj.attr)
+    /// Reads an attribute (`obj.attr`).
+    ///
+    /// `loop.*` is answered from the enclosing loop. Dicts answer by key, custom
+    /// objects by field then method; any other value yields undefined.
+    ///
+    /// - `node`: Attribute expression.
+    /// - `frame`: Scope it evaluates in.
+    /// - `ctx`: Render context.
+    /// - Returns: The attribute, owned by the caller; fails with
+    ///   `error.SecurityError` when the sandbox forbids the attribute,
+    ///   `error.UndefinedError` on a strict undefined object, and
+    ///   `error.AttributeError` on a callable or async result.
     pub fn visitGetattr(self: *Self, node: *nodes.Getattr, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         if (node.node == .name and std.mem.eql(u8, node.node.name.name, "loop")) {
             // `loop.previtem` and `loop.nextitem` are the loop's own items,
@@ -1178,7 +1319,14 @@ pub const Compiler = struct {
         }
         return result;
     }
-    /// Visit Getitem node - access list/dict item (obj[index]) or slice (obj[start:stop:step])
+    /// Subscripts or slices a value (`obj[index]`, `obj[start:stop:step]`).
+    ///
+    /// - `node`: Subscript expression.
+    /// - `frame`: Scope it evaluates in.
+    /// - `ctx`: Render context.
+    /// - Returns: The item or slice, owned by the caller; undefined for a missing
+    ///   item; fails as `semantics.getItem` does, or with `error.RuntimeError`
+    ///   on a zero slice step.
     pub fn visitGetitem(self: *Self, node: *nodes.Getitem, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         // Evaluate the object expression
         var obj_val = try self.visitExpression(&node.node, frame, ctx);
@@ -1344,7 +1492,16 @@ pub const Compiler = struct {
         return value_mod.Value{ .string = try result.toOwnedSlice(self.allocator) };
     }
 
-    /// Visit BinExpr node - evaluate binary expression
+    /// Evaluates a binary expression.
+    ///
+    /// `and` and `or` short-circuit and return an operand, as in Python; every
+    /// other operator goes through `semantics.evalBinary`.
+    ///
+    /// - `node`: Binary expression.
+    /// - `frame`: Scope it evaluates in.
+    /// - `ctx`: Render context.
+    /// - Returns: The result, owned by the caller; "" for an operator
+    ///   `semantics` does not know; fails as `semantics.evalBinary` does.
     pub fn visitBinExpr(self: *Self, node: *nodes.BinExpr, frame: *Frame, ctx: *context.Context) (exceptions.TemplateError || std.mem.Allocator.Error || value_mod.CallError || error{ Overflow, InvalidCharacter })!value_mod.Value {
         var left_val = try self.visitExpression(&node.left, frame, ctx);
 
@@ -1413,8 +1570,16 @@ pub const Compiler = struct {
         return resolved.deepCopy(self.allocator);
     }
 
-    /// Visit TestExpr node - evaluate test expression (value is test)
-    /// Includes debug tracing when enabled via renderWithOptions
+    /// Evaluates a test expression (`value is name(args)`).
+    ///
+    /// Includes debug tracing when enabled via `renderWithOptions`. `defined`
+    /// and `undefined` see an unbound name as undefined even under strict.
+    ///
+    /// - `node`: Test expression.
+    /// - `frame`: Scope it evaluates in.
+    /// - `ctx`: Render context.
+    /// - Returns: A boolean; fails with `error.RuntimeError` for an unknown test
+    ///   or `error.TimeoutError` past the AST timeout.
     pub fn visitTest(self: *Self, node: *nodes.TestExpr, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         // Check timeout before test execution
         try self.checkTimeout();
@@ -1495,7 +1660,13 @@ pub const Compiler = struct {
         return value_pool.getBool(result);
     }
 
-    /// Visit CondExpr node - evaluate conditional expression (x if y else z)
+    /// Evaluates a conditional expression (`x if y else z`); only the chosen
+    /// branch runs.
+    ///
+    /// - `node`: Conditional expression.
+    /// - `frame`: Scope it evaluates in.
+    /// - `ctx`: Render context.
+    /// - Returns: The chosen branch's value, owned by the caller.
     pub fn visitCondExpr(self: *Self, node: *nodes.CondExpr, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         // Evaluate condition
         var condition_val = try self.visitExpression(&node.condition, frame, ctx);
@@ -1509,7 +1680,13 @@ pub const Compiler = struct {
         }
     }
 
-    /// Visit ContinueStmt node - continue loop iteration
+    /// Signals `{% continue %}` to the enclosing loop.
+    ///
+    /// - `node`: Unused.
+    /// - `frame`: Scope checked for an enclosing loop.
+    /// - `ctx`: Unused.
+    /// - Returns: Never succeeds: `error.ContinueError` inside a loop, which the
+    ///   loop catches, else `error.RuntimeError`.
     pub fn visitContinue(_: *Self, node: *nodes.ContinueStmt, frame: *Frame, ctx: *context.Context) ![]const u8 {
         _ = node;
         _ = ctx;
@@ -1523,7 +1700,13 @@ pub const Compiler = struct {
         return exceptions.TemplateError.ContinueError;
     }
 
-    /// Visit BreakStmt node - break out of loop
+    /// Signals `{% break %}` to the enclosing loop.
+    ///
+    /// - `node`: Unused.
+    /// - `frame`: Scope checked for an enclosing loop.
+    /// - `ctx`: Unused.
+    /// - Returns: Never succeeds: `error.BreakError` inside a loop, which the
+    ///   loop catches, else `error.RuntimeError`.
     pub fn visitBreak(_: *Self, node: *nodes.BreakStmt, frame: *Frame, ctx: *context.Context) ![]const u8 {
         _ = node;
         _ = ctx;
@@ -1537,7 +1720,15 @@ pub const Compiler = struct {
         return exceptions.TemplateError.BreakError;
     }
 
-    /// Visit UnaryExpr node - evaluate unary expression
+    /// Evaluates a unary expression: `+`, `-`, `~` (bitwise not), or `not`.
+    ///
+    /// `-` on a non-number tries a float conversion before failing.
+    ///
+    /// - `node`: Unary expression.
+    /// - `frame`: Scope it evaluates in.
+    /// - `ctx`: Render context.
+    /// - Returns: The result, owned by the caller; fails with `error.TypeError`
+    ///   on an operand the operator cannot take.
     pub fn visitUnaryExpr(self: *Self, node: *nodes.UnaryExpr, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         // Create a mutable copy to avoid const issues
         var node_expr = node.node;
@@ -1565,34 +1756,54 @@ pub const Compiler = struct {
         };
     }
 
-    /// Visit StringLiteral node
+    /// Evaluates a string literal.
+    ///
+    /// - `node`: Literal node.
+    /// - Returns: A copy of the string, owned by the caller.
     pub fn visitStringLiteral(self: *Self, node: *nodes.StringLiteral, _: *Frame, _: *context.Context) !value_mod.Value {
         return value_mod.Value{ .string = try self.allocator.dupe(u8, node.value) };
     }
 
-    /// Visit IntegerLiteral node
+    /// Evaluates an integer literal.
+    ///
+    /// - `node`: Literal node.
+    /// - Returns: The integer; never fails.
     pub fn visitIntegerLiteral(_: *Self, node: *nodes.IntegerLiteral, _: *Frame, _: *context.Context) !value_mod.Value {
         return value_mod.Value{ .integer = node.value };
     }
 
-    /// Visit FloatLiteral node
+    /// Evaluates a float literal.
+    ///
+    /// - `node`: Literal node.
+    /// - Returns: The float; never fails.
     pub fn visitFloatLiteral(_: *Self, node: *nodes.FloatLiteral, _: *Frame, _: *context.Context) !value_mod.Value {
         return value_mod.Value{ .float = node.value };
     }
 
-    /// Visit BooleanLiteral node
+    /// Evaluates a boolean literal.
+    ///
+    /// - `node`: Literal node.
+    /// - Returns: The pooled boolean; never fails.
     pub fn visitBooleanLiteral(_: *Self, node: *nodes.BooleanLiteral, _: *Frame, _: *context.Context) !value_mod.Value {
         return value_pool.getBool(node.value);
     }
 
-    /// Visit NullLiteral node
+    /// Evaluates `none`.
+    ///
+    /// - Returns: Null; never fails.
     pub fn visitNullLiteral(_: *Self, _: *nodes.NullLiteral, _: *Frame, _: *context.Context) !value_mod.Value {
         return value_mod.Value{ .null = {} };
     }
 
-    /// Visit DictLiteral node
+    /// Evaluates a dict literal; keys are converted to strings.
+    ///
     /// Builds a dict in source order; a repeated key keeps its first
     /// position and its last value, as a Python dict does.
+    ///
+    /// - `node`: Literal node.
+    /// - `frame`: Scope the entries evaluate in.
+    /// - `ctx`: Render context.
+    /// - Returns: The dict, owned by the caller.
     pub fn visitDictLiteral(self: *Self, node: *nodes.DictLiteral, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         const dict_ptr = try self.allocator.create(value_mod.Dict);
         dict_ptr.* = value_mod.Dict.init(self.allocator);
@@ -1612,7 +1823,12 @@ pub const Compiler = struct {
         return value_mod.Value{ .dict = dict_ptr };
     }
 
-    /// Visit ListLiteral node
+    /// Evaluates a list literal.
+    ///
+    /// - `node`: Literal node.
+    /// - `frame`: Scope the elements evaluate in.
+    /// - `ctx`: Render context.
+    /// - Returns: The list, owned by the caller.
     pub fn visitListLiteral(self: *Self, node: *nodes.ListLiteral, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         const list_ptr = try self.allocator.create(value_mod.List);
         list_ptr.* = value_mod.List.init(self.allocator);
@@ -1627,13 +1843,16 @@ pub const Compiler = struct {
         return value_mod.Value{ .list = list_ptr };
     }
 
-    /// Push a new frame onto the stack
+    /// Pushes a frame onto the stack and makes it current.
+    ///
+    /// - `frame`: Frame to push, borrowed; it must outlive its time on the stack.
+    /// - Returns: Nothing; fails only on allocation.
     pub fn pushFrame(self: *Self, frame: *Frame) !void {
         try self.frames.append(self.allocator, frame);
         self.current_frame = frame;
     }
 
-    /// Pop a frame from the stack
+    /// Pops the current frame and makes the one beneath it current.
     pub fn popFrame(self: *Self) void {
         _ = self.frames.popOrNull();
         self.current_frame = if (self.frames.items.len > 0) self.frames.items[self.frames.items.len - 1] else null;
@@ -1699,11 +1918,22 @@ pub const Compiler = struct {
         }
     }
 
-    /// Visit For node - execute for loop
-    /// OPTIMIZED: Phase 1 - Zero-allocation per iteration
-    /// - Uses OptimizedLoopContext instead of Dict per iteration
-    /// - References items directly instead of deep copying per iteration
-    /// - No derived context creation
+    /// Renders a `for` loop, or its `else` body when there is nothing to iterate.
+    ///
+    /// A `for ... if` filter runs first, over every item. The AST timeout is
+    /// checked once per iteration.
+    ///
+    /// OPTIMIZED: Phase 1 - zero-allocation per iteration. Uses
+    /// OptimizedLoopContext instead of a Dict per iteration, references items
+    /// directly instead of deep copying per iteration, and creates no derived
+    /// context.
+    ///
+    /// - `node`: Loop statement.
+    /// - `frame`: Enclosing scope.
+    /// - `ctx`: Render context.
+    /// - Returns: The rendered text, owned by the caller; fails with
+    ///   `error.RuntimeError` when a destructuring target does not match an item,
+    ///   or `error.TimeoutError` past the AST timeout.
     pub fn visitFor(self: *Self, node: *nodes.For, frame: *Frame, ctx: *context.Context) ![]const u8 {
         // Evaluate iterable expression
         var iter_val = try self.visitExpression(&node.iter, frame, ctx);
@@ -1832,7 +2062,13 @@ pub const Compiler = struct {
         return try output.toOwnedSlice(self.allocator);
     }
 
-    /// Visit If node - execute conditional statement
+    /// Renders the first `if`/`elif` branch whose condition is truthy, else the
+    /// `else` body.
+    ///
+    /// - `node`: Conditional statement.
+    /// - `frame`: Scope it runs in.
+    /// - `ctx`: Render context.
+    /// - Returns: The rendered text, owned by the caller.
     pub fn visitIf(self: *Self, node: *nodes.If, frame: *Frame, ctx: *context.Context) ![]const u8 {
         // Evaluate condition
         var condition_val = try self.visitExpression(&node.condition, frame, ctx);
@@ -2106,7 +2342,19 @@ pub const Compiler = struct {
         };
     }
 
-    /// Visit CallExpr node - evaluate function call expression
+    /// Evaluates a call expression.
+    ///
+    /// Tries, in order: `loop.cycle`/`loop.changed`, a macro of an imported
+    /// module, a method of the receiver, a filter called as a method, then
+    /// `super`, `caller` or a macro by name, a filter called as a function, and
+    /// finally a global.
+    ///
+    /// - `node`: Call expression.
+    /// - `frame`: Scope it evaluates in.
+    /// - `ctx`: Render context.
+    /// - Returns: The call's result, owned by the caller; fails with
+    ///   `error.RuntimeError` when nothing callable answers to the name and
+    ///   `error.SecurityError` when the sandbox forbids the callee.
     pub fn visitCallExpr(self: *Self, node: *nodes.CallExpr, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         if (try self.callAttributeSpecial(node, frame, ctx)) |result| return result;
         // Macro names live in the context macro table rather than as ordinary
@@ -2195,7 +2443,11 @@ pub const Compiler = struct {
         return value_mod.Value{ .boolean = changed };
     }
 
-    /// Visit Macro node - register macro in context
+    /// Registers a macro definition in the context.
+    ///
+    /// - `node`: Macro definition, borrowed by the context.
+    /// - `ctx`: Context the macro is registered in.
+    /// - Returns: An empty string, owned by the caller.
     pub fn visitMacro(self: *Self, node: *nodes.Macro, _: *Frame, ctx: *context.Context) ![]const u8 {
         // Register macro in context for later use
         try ctx.setMacro(node.name, node);
@@ -2203,7 +2455,15 @@ pub const Compiler = struct {
         return try self.allocator.dupe(u8, "");
     }
 
-    /// Visit Call node - call a macro
+    /// Renders a macro call statement.
+    ///
+    /// - `node`: Call statement; a non-name callee is evaluated and its string
+    ///   form is the macro name.
+    /// - `frame`: Scope arguments evaluate in.
+    /// - `ctx`: Render context holding the macros.
+    /// - Returns: The macro's output, owned by the caller; fails with
+    ///   `error.RuntimeError` for an unknown macro and `error.LimitExceeded`
+    ///   past `RenderOptions.max_depth`.
     pub fn visitCall(self: *Self, node: *nodes.Call, frame: *Frame, ctx: *context.Context) ![]const u8 {
         // Extract macro name from expression (should be a name)
         const macro_name = switch (node.macro_expr) {
@@ -2232,7 +2492,13 @@ pub const Compiler = struct {
         return try self.callMacro(macro, node.args.items, node.kwargs, frame, ctx, null);
     }
 
-    /// Visit NSRef node - namespace reference (namespace.attr)
+    /// Reads a namespace attribute (`namespace.attr`) from a context variable.
+    ///
+    /// - `node`: Namespace reference.
+    /// - `ctx`: Context the namespace is resolved in; frames are not searched.
+    /// - Returns: A copy of the attribute, owned by the caller; undefined when
+    ///   the namespace lacks it; fails with `error.UndefinedError` when the
+    ///   namespace is unbound.
     pub fn visitNSRef(self: *Self, node: *nodes.NSRef, _: *Frame, ctx: *context.Context) !value_mod.Value {
         // Resolve namespace from context
         const namespace_val = ctx.resolve(node.name);
@@ -2257,16 +2523,24 @@ pub const Compiler = struct {
         } };
     }
 
-    /// Visit Slice node - slicing syntax [start:end:step]
-    /// Note: Slices are handled in visitGetitem through evaluateSlice.
-    /// This function is called when a slice appears standalone, which is invalid.
+    /// Rejects a slice outside a subscript.
+    ///
+    /// Slices are handled in `visitGetitem` through `evaluateSlice`. This
+    /// function is called when a slice appears standalone, which is invalid.
+    ///
+    /// - Returns: Never succeeds; always `error.RuntimeError`.
     pub fn visitSlice(_: *Self, _: *nodes.Slice, _: *Frame, _: *context.Context) !value_mod.Value {
         // Slice expressions should only appear as part of Getitem (obj[start:stop])
         // A standalone slice expression is not valid in Jinja2
         return exceptions.TemplateError.RuntimeError;
     }
 
-    /// Visit Concat node - concatenate expressions as strings
+    /// Joins the operands of `~` as strings.
+    ///
+    /// - `node`: Concatenation expression.
+    /// - `frame`: Scope the operands evaluate in.
+    /// - `ctx`: Render context.
+    /// - Returns: The joined string, owned by the caller.
     pub fn visitConcat(self: *Self, node: *nodes.Concat, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         var result = std.ArrayList(u8).empty;
         defer result.deinit(self.allocator);
@@ -2316,7 +2590,10 @@ pub const Compiler = struct {
         return value_mod.Value{ .string = result_str };
     }
 
-    /// Visit EnvironmentAttribute node - get attribute from environment
+    /// Evaluates an environment attribute reference; not implemented.
+    ///
+    /// - `node`: Reference node.
+    /// - Returns: A lenient undefined named after the attribute, owned by the caller.
     pub fn visitEnvironmentAttribute(self: *Self, node: *nodes.EnvironmentAttribute, _: *Frame, _: *context.Context) !value_mod.Value {
 
         // Get attribute from environment
@@ -2329,7 +2606,10 @@ pub const Compiler = struct {
         } };
     }
 
-    /// Visit ExtensionAttribute node - get attribute from extension
+    /// Evaluates an extension attribute reference; not implemented.
+    ///
+    /// - `node`: Reference node.
+    /// - Returns: A lenient undefined named after the attribute, owned by the caller.
     pub fn visitExtensionAttribute(self: *Self, node: *nodes.ExtensionAttribute, _: *Frame, _: *context.Context) !value_mod.Value {
 
         // Get attribute from extension bound to environment
@@ -2341,7 +2621,12 @@ pub const Compiler = struct {
         } };
     }
 
-    /// Visit ImportedName node - get imported name value
+    /// Resolves an imported name in the context.
+    ///
+    /// - `node`: Imported name.
+    /// - `ctx`: Context it is resolved in.
+    /// - Returns: A copy of the value, owned by the caller; fails with
+    ///   `error.UndefinedError` when unbound.
     pub fn visitImportedName(self: *Self, node: *nodes.ImportedName, _: *Frame, ctx: *context.Context) !value_mod.Value {
 
         // Imported names are resolved from context (from import statements)
@@ -2354,7 +2639,10 @@ pub const Compiler = struct {
         return try val.deepCopy(self.allocator);
     }
 
-    /// Visit InternalName node - get internal compiler name
+    /// Evaluates a compiler-internal name, which templates cannot read.
+    ///
+    /// - `node`: Internal name.
+    /// - Returns: A strict undefined named after it, owned by the caller.
     pub fn visitInternalName(self: *Self, node: *nodes.InternalName, _: *Frame, _: *context.Context) !value_mod.Value {
 
         // Internal names are compiler-generated and not accessible from templates
@@ -2367,12 +2655,21 @@ pub const Compiler = struct {
         } };
     }
 
-    /// Visit ContextReference node - get current template context
+    /// Evaluates a reference to the current template context.
+    ///
+    /// - `ctx`: Context to expose.
+    /// - Returns: The context as a dict (see `semantics.contextToValue`), owned
+    ///   by the caller.
     pub fn visitContextReference(self: *Self, _: *nodes.ContextReference, _: *Frame, ctx: *context.Context) !value_mod.Value {
         return semantics.contextToValue(self.allocator, ctx);
     }
 
-    /// Visit DerivedContextReference node - get current context including locals
+    /// Evaluates a reference to the current context including locals.
+    ///
+    /// - `node`: Unused.
+    /// - `frame`: Scope whose own variables (not its parents') are added.
+    /// - `ctx`: Context to expose.
+    /// - Returns: The context plus the frame's variables as a dict, owned by the caller.
     pub fn visitDerivedContextReference(self: *Self, node: *nodes.DerivedContextReference, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         _ = node;
         var result = try semantics.contextToValue(self.allocator, ctx);
@@ -2384,7 +2681,15 @@ pub const Compiler = struct {
         return result;
     }
 
-    /// Visit CallBlock node - call macro with body
+    /// Renders `{% call %}`: the body becomes `caller` for the named macro.
+    ///
+    /// The body is rendered once, before the call, so `caller()` yields fixed text.
+    ///
+    /// - `node`: Call block.
+    /// - `frame`: Scope the body and the arguments evaluate in.
+    /// - `ctx`: Render context holding the macros.
+    /// - Returns: The macro's output, owned by the caller; fails with
+    ///   `error.RuntimeError` for an unknown macro or a non-name callee.
     pub fn visitCallBlock(self: *Self, node: *nodes.CallBlock, frame: *Frame, ctx: *context.Context) ![]const u8 {
         // Extract macro name and arguments from call expression
         const macro_name = switch (node.call_expr) {
@@ -2544,8 +2849,17 @@ pub const Compiler = struct {
         return self.renderStatements(macro.body.items, &macro_frame, ctx);
     }
 
-    /// Visit Set node - assign variable
-    /// Supports both simple assignment and namespace attribute assignment ({% set ns.attr = val %})
+    /// Assigns a variable in `frame`, or a namespace attribute.
+    ///
+    /// Supports both simple assignment and namespace attribute assignment
+    /// (`{% set ns.attr = val %}`), and a block body as the value.
+    ///
+    /// - `node`: Set statement.
+    /// - `frame`: Scope the variable is bound in.
+    /// - `ctx`: Render context, searched for a namespace no frame holds.
+    /// - Returns: An empty string, owned by the caller; fails with
+    ///   `error.UndefinedError` when the namespace is unbound and
+    ///   `error.RuntimeError` when it is not a dict.
     pub fn visitSet(self: *Self, node: *nodes.Set, frame: *Frame, ctx: *context.Context) ![]const u8 {
         var value: value_mod.Value = undefined;
 
@@ -2617,7 +2931,15 @@ pub const Compiler = struct {
         return try self.allocator.dupe(u8, "");
     }
 
-    /// Visit With node - create scoped variables
+    /// Renders a `with` body in a child scope holding its assignments.
+    ///
+    /// Every value evaluates in the enclosing scope, so one assignment cannot
+    /// see another.
+    ///
+    /// - `node`: With statement.
+    /// - `frame`: Enclosing scope.
+    /// - `ctx`: Render context.
+    /// - Returns: The rendered text, owned by the caller.
     pub fn visitWith(self: *Self, node: *nodes.With, frame: *Frame, ctx: *context.Context) ![]const u8 {
         // Create new frame for with block
         var with_frame = Frame.init("with", frame, self.allocator);
@@ -2647,7 +2969,13 @@ pub const Compiler = struct {
         return try output.toOwnedSlice(self.allocator);
     }
 
-    /// Visit FilterBlock node - apply filter to block
+    /// Renders a `{% filter %}` body, then applies the filter to the text.
+    ///
+    /// - `node`: Filter block.
+    /// - `frame`: Scope the body and the filter arguments evaluate in.
+    /// - `ctx`: Render context.
+    /// - Returns: The filtered text, owned by the caller; fails with
+    ///   `error.RuntimeError` for an unknown filter.
     pub fn visitFilterBlock(self: *Self, node: *nodes.FilterBlock, frame: *Frame, ctx: *context.Context) ![]const u8 {
         // Render block body first
         var body_output = std.ArrayList(u8).empty;
@@ -2745,7 +3073,12 @@ pub const Compiler = struct {
         return try self.allocator.dupe(u8, filtered_str);
     }
 
-    /// Visit Autoescape node - set autoescape in block scope
+    /// Renders an `{% autoescape %}` body with autoescaping forced on or off.
+    ///
+    /// - `node`: Autoescape statement.
+    /// - `frame`: Enclosing scope.
+    /// - `ctx`: Render context.
+    /// - Returns: The rendered text, owned by the caller.
     pub fn visitAutoescape(self: *Self, node: *nodes.Autoescape, frame: *Frame, ctx: *context.Context) ![]const u8 {
         // Evaluate enabled expression
         const enabled_val = try self.visitExpression(&node.enabled, frame, ctx);
@@ -2771,7 +3104,14 @@ pub const Compiler = struct {
         return try output.toOwnedSlice(self.allocator);
     }
 
-    /// Visit Extends node - load parent template and merge blocks
+    /// Loads the parent template and registers every ancestor's blocks.
+    ///
+    /// - `node`: Extends statement.
+    /// - `frame`: Scope the parent name evaluates in.
+    /// - `ctx`: Render context the blocks are registered in.
+    /// - `current_template`: Template whose `parent` is set to the loaded one.
+    /// - Returns: Nothing; fails when the parent cannot be loaded, the load
+    ///   cycles, or the chain is too deep.
     pub fn visitExtends(self: *Self, node: *nodes.Extends, frame: *Frame, ctx: *context.Context, current_template: *nodes.Template) !void {
         // Evaluate template name expression
         const template_expr_val = try self.visitExpression(&node.template, frame, ctx);
@@ -2836,8 +3176,15 @@ pub const Compiler = struct {
         }
     }
 
-    /// Visit Block node - execute block content
-    /// Blocks can be executed directly or referenced via super()
+    /// Renders a block, choosing the most-derived registered override.
+    ///
+    /// Blocks can be executed directly or referenced via `super()`.
+    ///
+    /// - `node`: Block as it appears in the template being rendered.
+    /// - `frame`: Scope it runs in.
+    /// - `ctx`: Render context holding the block stacks.
+    /// - Returns: The rendered text, owned by the caller; fails with
+    ///   `error.SyntaxError` when a required block with content is not overridden.
     pub fn visitBlock(self: *Self, node: *nodes.Block, frame: *Frame, ctx: *context.Context) ![]const u8 {
         // Check if block is required but not overridden
         if (node.required) {
@@ -2918,8 +3265,14 @@ pub const Compiler = struct {
         return false;
     }
 
-    /// Render a block by name (used for super() calls)
-    /// Returns the rendered content of the next block in the stack
+    /// Renders the block `current_block` overrides, for `super()`.
+    ///
+    /// - `block_name`: Name of the block.
+    /// - `current_block`: Override whose parent block to render.
+    /// - `frame`: Scope it runs in.
+    /// - `ctx`: Render context holding the block stacks.
+    /// - Returns: The rendered content of the next block in the stack, owned by
+    ///   the caller; empty when there is none.
     pub fn renderBlock(self: *Self, block_name: []const u8, current_block: *nodes.Block, frame: *Frame, ctx: *context.Context) ![]const u8 {
         // Get the super block (parent block in stack)
         if (ctx.getSuperBlock(block_name, current_block)) |super_block_handle| {
@@ -2934,7 +3287,18 @@ pub const Compiler = struct {
         return try self.allocator.dupe(u8, "");
     }
 
-    /// Visit Include node - include another template
+    /// Renders another template in place.
+    ///
+    /// With context, the included template sees the includer's context as its
+    /// parent; without, it gets an empty context. Its frame's parent is
+    /// `frame` either way.
+    ///
+    /// - `node`: Include statement.
+    /// - `frame`: Scope the name evaluates in.
+    /// - `ctx`: Render context.
+    /// - Returns: The included output, owned by the caller; empty for a missing
+    ///   template under `ignore missing`; fails otherwise when the template
+    ///   cannot be loaded or the load cycles.
     pub fn visitInclude(self: *Self, node: *nodes.Include, frame: *Frame, ctx: *context.Context) ![]const u8 {
         // Evaluate template name expression
         const template_expr_val = try self.visitExpression(&node.template, frame, ctx);
@@ -2993,7 +3357,16 @@ pub const Compiler = struct {
         return try runtime_types.TemplateModule.initFromRenderedBody(owner_allocator, template, ctx, owned_body);
     }
 
-    /// Visit Import node - import a template as a module
+    /// Imports a template as a module bound to a name.
+    ///
+    /// The module is drawn from the context's allocator and lives until the
+    /// context is deinitialized.
+    ///
+    /// - `node`: Import statement.
+    /// - `frame`: Scope the name evaluates in.
+    /// - `ctx`: Render context the module is stored in.
+    /// - Returns: An empty string, owned by the caller; fails when the template
+    ///   cannot be loaded or the load cycles.
     pub fn visitImport(self: *Self, node: *nodes.Import, frame: *Frame, ctx: *context.Context) ![]const u8 {
         // Evaluate template name expression
         const template_expr_val = try self.visitExpression(&node.template, frame, ctx);
@@ -3035,7 +3408,15 @@ pub const Compiler = struct {
         return try self.allocator.dupe(u8, "");
     }
 
-    /// Visit FromImport node - import specific names from a template
+    /// Imports named macros and variables from a template into the context.
+    ///
+    /// A name the module lacks is bound as undefined rather than failing.
+    ///
+    /// - `node`: From-import statement.
+    /// - `frame`: Scope the name evaluates in.
+    /// - `ctx`: Render context the names are bound in.
+    /// - Returns: An empty string, owned by the caller; fails when the template
+    ///   cannot be loaded or the load cycles.
     pub fn visitFromImport(self: *Self, node: *nodes.FromImport, frame: *Frame, ctx: *context.Context) ![]const u8 {
         // Evaluate template name expression
         const template_expr_val = try self.visitExpression(&node.template, frame, ctx);
@@ -3109,9 +3490,15 @@ pub const Compiler = struct {
         return try val.deepCopy(allocator);
     }
 
-    /// Visit ExprStmt node - evaluate expression without producing output
-    /// This is used by the `do` extension: {% do expr %}
-    /// The expression is evaluated for its side effects (e.g., calling functions)
+    /// Evaluates an expression without producing output.
+    ///
+    /// This is used by the `do` extension: `{% do expr %}`. The expression is
+    /// evaluated for its side effects (e.g., calling functions).
+    ///
+    /// - `node`: Expression statement.
+    /// - `frame`: Scope it evaluates in.
+    /// - `ctx`: Render context.
+    /// - Returns: An empty string, owned by the caller.
     pub fn visitExprStmt(self: *Self, node: *nodes.ExprStmt, frame: *Frame, ctx: *context.Context) ![]const u8 {
         // Evaluate the expression for its side effects
         var value = try self.visitExpression(@constCast(&node.node), frame, ctx);
@@ -3121,8 +3508,15 @@ pub const Compiler = struct {
         return try self.allocator.dupe(u8, "");
     }
 
-    /// Visit DebugStmt node - output debug information about context, filters, and tests
-    /// This is used by the `debug` extension: {% debug %}
+    /// Writes the context variables and the registered filter and test names.
+    ///
+    /// This is used by the `debug` extension: `{% debug %}`. Only the
+    /// innermost context's own variables are listed.
+    ///
+    /// - `node`: Unused.
+    /// - `frame`: Unused.
+    /// - `ctx`: Context whose variables are listed.
+    /// - Returns: A Python-dict-like dump, owned by the caller.
     pub fn visitDebugStmt(self: *Self, node: *nodes.DebugStmt, frame: *Frame, ctx: *context.Context) ![]const u8 {
         _ = node;
         _ = frame;
@@ -3190,8 +3584,18 @@ pub const Compiler = struct {
     }
 };
 
-/// Convenience function to compile a template
-/// Note: Bytecode now supports macros and call blocks (Phase 5)
+/// Compiles a template, choosing the render backend.
+///
+/// Bytecode is generated unless `llama_cpp_semantics` is set or the template
+/// uses a statement the VM lacks: `import`, `from import`, `include`,
+/// `extends`, `filter`, a non-name or filtered `for`, a block-bodied or
+/// attribute `set`.
+///
+/// - `env`: Environment to compile under.
+/// - `template`: Template AST, borrowed; it must outlive the result.
+/// - `filename`: Template name; null for a string template.
+/// - `allocator`: Allocator the bytecode is drawn from.
+/// - Returns: The compiled template; fails only on allocation.
 pub fn compile(env: *environment.Environment, template: *nodes.Template, filename: ?[]const u8, allocator: std.mem.Allocator) !CompiledTemplate {
     var compiler = Compiler.init(env, filename, allocator);
     defer compiler.deinit();
@@ -3255,7 +3659,17 @@ fn stmtHasUnsupportedFeatures(stmt: *nodes.Stmt, depth: usize) bool {
     };
 }
 
-/// Compile a template with bytecode generation
+/// Compiles a template with bytecode, skipping the unsupported-statement and
+/// `llama_cpp_semantics` checks.
+///
+/// Bytecode is still dropped when the generator meets an expression it cannot
+/// lower.
+///
+/// - `env`: Environment to compile under.
+/// - `template`: Template AST, borrowed; it must outlive the result.
+/// - `filename`: Template name; null for a string template.
+/// - `allocator`: Allocator the bytecode is drawn from.
+/// - Returns: The compiled template; fails only on allocation.
 pub fn compileWithBytecode(env: *environment.Environment, template: *nodes.Template, filename: ?[]const u8, allocator: std.mem.Allocator) !CompiledTemplate {
     var compiler = Compiler.init(env, filename, allocator);
     defer compiler.deinit();

@@ -70,9 +70,10 @@
 //!     allocator: std.mem.Allocator,
 //!     val: jinja.Value,
 //!     args: []jinja.Value,
-//!     ctx: ?*jinja.context.Context,
-//!     env: ?*jinja.Environment,
-//! ) !jinja.Value {
+//!     kwargs: *const std.StringHashMap(jinja.Value),
+//!     ctx: ?*anyopaque,
+//!     env: ?*anyopaque,
+//! ) jinja.filters.FilterError!jinja.Value {
 //!     // Transform value
 //!     return jinja.Value{ .string = try allocator.dupe(u8, "result") };
 //! }
@@ -119,7 +120,8 @@ fn attributeMatches(item: Value, args: []const Value, ctx: ?*anyopaque, env: ?*a
     return test_fn(attr, args[2..], ctx, env);
 }
 
-/// Filter function signature
+/// Filter function signature.
+///
 /// Takes value, args, kwargs, optional context, optional environment, and returns filtered value
 ///
 /// Error set includes:
@@ -160,9 +162,11 @@ pub const FilterFn = *const fn (allocator: std.mem.Allocator, val: Value, args: 
 /// For true async support, use the callback utilities in `async_utils.zig`.
 pub const AsyncFilterFn = FilterFn;
 
-/// Filter definition
+/// A registered filter: its name, implementation, and calling convention.
 pub const Filter = struct {
+    /// Name the filter is invoked by after `|`.
     name: []const u8,
+    /// Synchronous implementation.
     func: FilterFn,
     /// Optional async filter function (used when enable_async is true)
     async_func: ?AsyncFilterFn = null,
@@ -175,6 +179,11 @@ pub const Filter = struct {
 
     const Self = @This();
 
+    /// Creates a synchronous filter with no pass argument.
+    ///
+    /// - `name`: Name the filter is invoked by; borrowed, not copied.
+    /// - `func`: Implementation.
+    /// - Returns: The definition.
     pub fn init(name: []const u8, func: FilterFn) Self {
         return Self{
             .name = name,
@@ -186,7 +195,12 @@ pub const Filter = struct {
         };
     }
 
-    /// Create an async filter
+    /// Create an async filter, used when async rendering is enabled.
+    ///
+    /// - `name`: Name the filter is invoked by; borrowed, not copied.
+    /// - `func`: Synchronous implementation.
+    /// - `async_func`: Implementation used under async rendering.
+    /// - Returns: The definition, with `is_async` set.
     pub fn initAsync(name: []const u8, func: FilterFn, async_func: AsyncFilterFn) Self {
         return Self{
             .name = name,
@@ -198,7 +212,12 @@ pub const Filter = struct {
         };
     }
 
-    /// Create a filter with pass argument decorator
+    /// Create a filter with pass argument decorator.
+    ///
+    /// - `name`: Name the filter is invoked by; borrowed, not copied.
+    /// - `func`: Implementation.
+    /// - `pass_arg`: What the caller passes it (context, eval_context, environment).
+    /// - Returns: The definition.
     pub fn withPassArg(name: []const u8, func: FilterFn, pass_arg: PassArg) Self {
         return Self{
             .name = name,
@@ -210,7 +229,12 @@ pub const Filter = struct {
         };
     }
 
-    /// Create a filter marked as internal
+    /// Create a filter with an explicit internal flag.
+    ///
+    /// - `name`: Name the filter is invoked by; borrowed, not copied.
+    /// - `func`: Implementation.
+    /// - `is_internal`: Whether the filter is hidden from tracebacks.
+    /// - Returns: The definition.
     pub fn withInternal(name: []const u8, func: FilterFn, is_internal: bool) Self {
         return Self{
             .name = name,
@@ -223,8 +247,9 @@ pub const Filter = struct {
     }
 };
 
-/// Compile-time interned map for O(1) builtin filter lookup
-/// This is a performance optimization for the most frequently used filters
+/// Compile-time interned map for O(1) builtin filter lookup.
+///
+/// This is a performance optimization for the most frequently used filters.
 pub const BuiltinFilterMap = std.StaticStringMap(FilterFn).initComptime(.{
     .{ "abs", BuiltinFilters.abs },
     .{ "capitalize", BuiltinFilters.capitalize },
@@ -289,15 +314,26 @@ pub const BuiltinFilterMap = std.StaticStringMap(FilterFn).initComptime(.{
     .{ "mark_unsafe", BuiltinFilters.markUnsafe },
 });
 
-/// Fast path for looking up builtin filters
-/// Returns null if the filter is not a builtin (requires dynamic lookup)
+/// Fast path for looking up builtin filters in the comptime map.
+///
+/// - `name`: Filter name as written after `|`.
+/// - Returns: The builtin implementation, or null if the filter is not a builtin
+///   (requires dynamic lookup).
 pub inline fn getBuiltinFilter(name: []const u8) ?FilterFn {
     return BuiltinFilterMap.get(name);
 }
 
-/// Built-in filters
+/// Built-in filters, each a `FilterFn`.
 pub const BuiltinFilters = struct {
-    /// Return the absolute value of a number
+    /// Return the absolute value of a number.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: Number, or a value convertible to one.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A float for a float or float-like string, else an integer; a non-number comes back as a deep copy, owned by the caller.
     pub fn abs(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -332,7 +368,15 @@ pub const BuiltinFilters = struct {
         return Value{ .integer = abs_val };
     }
 
-    /// Capitalize the first character of a string
+    /// Capitalize the first character of a string and lowercase the rest (ASCII).
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller.
     pub fn capitalize(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -357,7 +401,20 @@ pub const BuiltinFilters = struct {
         return Value{ .string = result };
     }
 
-    /// Return default value if value is empty/undefined
+    /// Return a default value if the value is missing.
+    ///
+    /// `default(value, default_value='', boolean=false)`: only an undefined
+    /// value is replaced -- or, with `boolean`, any falsy one. None counts as
+    /// missing, as in llama.cpp's engine (`default_value`, value.cpp); Jinja2
+    /// keeps it. `false`, `0` and `''` are values and stay.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input.
+    /// - `args`: `default_value`, then `boolean`.
+    /// - `kwargs`: `boolean`, which takes precedence over the positional one.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A deep copy of the default (`''` when none is given) or of `val`, owned by the caller.
     pub fn default(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = ctx;
         _ = env;
@@ -385,7 +442,17 @@ pub const BuiltinFilters = struct {
         return try val.deepCopy(allocator);
     }
 
-    /// Convert string to lowercase - Phase 4 optimized
+    /// Convert string to lowercase (ASCII).
+    ///
+    /// Phase 4 optimized: input already lowercase skips the second allocation.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller; the stringified input itself when nothing needed changing.
     pub fn lower(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -418,7 +485,17 @@ pub const BuiltinFilters = struct {
         return Value{ .string = result };
     }
 
-    /// Convert string to uppercase - Phase 4 optimized
+    /// Convert string to uppercase (ASCII).
+    ///
+    /// Phase 4 optimized: input already uppercase skips the second allocation.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller; the stringified input itself when nothing needed changing.
     pub fn upper(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -451,7 +528,14 @@ pub const BuiltinFilters = struct {
         return Value{ .string = result };
     }
 
-    /// Return length of string or list
+    /// Return length of a string, list, dict, or custom object.
+    ///
+    /// - `val`: The filter's input.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: The length as an integer; zero for any other type.
     pub fn length(_: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -462,7 +546,15 @@ pub const BuiltinFilters = struct {
         return Value{ .integer = @intCast(len) };
     }
 
-    /// Reverse a string
+    /// Reverse a string, byte by byte.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified; a list is stringified too, not reversed.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller.
     pub fn reverse(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -482,7 +574,17 @@ pub const BuiltinFilters = struct {
         return Value{ .string = result };
     }
 
-    /// Replace occurrences of old with new
+    /// Replace every occurrence of old with new.
+    ///
+    /// An empty `old` inserts `new` at every boundary, as Python/Jinja does.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: `old`, then `new`, both stringified.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller; a deep copy of `val` when fewer than two arguments are given.
     pub fn replace(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -569,10 +671,18 @@ pub const BuiltinFilters = struct {
         return .{ .list = result_list };
     }
 
-    /// Split a string into a list, following Python str.split semantics:
-    /// with a separator, split on every occurrence and keep empty segments;
+    /// Split a string into a list, following Python str.split semantics.
+    ///
+    /// With a separator, split on every occurrence and keep empty segments;
     /// with no separator (or none), split on whitespace runs and drop empties.
-    /// Optional second argument is maxsplit (negative means unlimited).
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: `sep`, stringified, then `maxsplit` (negative means unlimited).
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A list of owned strings, owned by the caller; fails with `error.TypeError` on an empty separator.
     pub fn split(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -628,6 +738,14 @@ pub const BuiltinFilters = struct {
     }
 
     /// Python-style string prefix predicate, including optional start/end bounds.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: `prefix`, stringified, then optional `start` and `end`; negatives count from the end.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether the bounded window starts with the prefix; fails with `error.TypeError` on no prefix, more than three arguments, or a non-integer bound.
     pub fn startswith(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -636,6 +754,14 @@ pub const BuiltinFilters = struct {
     }
 
     /// Python-style string suffix predicate, including optional start/end bounds.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: `suffix`, stringified, then optional `start` and `end`; negatives count from the end.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether the bounded window ends with the suffix; fails with `error.TypeError` on no suffix, more than three arguments, or a non-integer bound.
     pub fn endswith(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -643,7 +769,15 @@ pub const BuiltinFilters = struct {
         return stringHasAffix(allocator, val, args, true);
     }
 
-    /// Strip whitespace from both ends
+    /// Strip spaces, tabs, and line breaks from both ends.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller.
     pub fn trim(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -657,7 +791,15 @@ pub const BuiltinFilters = struct {
         return Value{ .string = try allocator.dupe(u8, trimmed) };
     }
 
-    /// Strip whitespace from left
+    /// Strip spaces, tabs, and line breaks from the left.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller.
     pub fn lstrip(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -671,7 +813,15 @@ pub const BuiltinFilters = struct {
         return Value{ .string = try allocator.dupe(u8, trimmed) };
     }
 
-    /// Strip whitespace from right
+    /// Strip spaces, tabs, and line breaks from the right.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller.
     pub fn rstrip(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -689,7 +839,15 @@ pub const BuiltinFilters = struct {
     // String Filters (Additional)
     // ============================================================================
 
-    /// Get attribute from object (for dicts)
+    /// Get an attribute from an object (for dicts).
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: Dict to read from.
+    /// - `args`: Attribute name, stringified.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: The attribute's value borrowed from `val`, not copied; none when `val` is not a dict or lacks the key; a deep copy of `val` when no name is given.
     pub fn attr(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -713,7 +871,15 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Center string with padding
+    /// Center a string in a field of the given width.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: `width`, clamped to `max_filter_width` (default the input's length), then a fill string whose first byte pads.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller; the input unchanged when already as wide.
     pub fn center(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -755,7 +921,15 @@ pub const BuiltinFilters = struct {
         return Value{ .string = result };
     }
 
-    /// HTML escape - Phase 4 optimized with fast path
+    /// HTML escape, with a fast path that skips the copy when nothing needs escaping.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A plain string, owned by the caller; not marked safe.
     pub fn escape(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -777,12 +951,28 @@ pub const BuiltinFilters = struct {
         return Value{ .string = try html_escape.escapeOwned(allocator, str, false) };
     }
 
-    /// Force HTML escape (same as escape for now)
+    /// Force HTML escape (same as escape for now).
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: Passed to `escape`.
+    /// - `kwargs`: Passed to `escape`.
+    /// - `ctx`: Passed to `escape`.
+    /// - `env`: Passed to `escape`.
+    /// - Returns: As `escape`.
     pub fn forceescape(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         return escape(allocator, val, args, kwargs, ctx, env);
     }
 
-    /// String formatting (simple version - supports {} placeholders)
+    /// String formatting (simple version - supports `{}` placeholders).
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: Format string, stringified.
+    /// - `args`: Values for the placeholders in order, each stringified.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller; a placeholder past the last argument expands to nothing.
     pub fn format(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -816,7 +1006,15 @@ pub const BuiltinFilters = struct {
         return Value{ .string = try result.toOwnedSlice(allocator) };
     }
 
-    /// Indent lines with prefix
+    /// Indent every line after the first with a prefix.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: Prefix, stringified (default four spaces); under llama.cpp semantics `width`, `first`, `blank`.
+    /// - `kwargs`: Used only under llama.cpp semantics: `width`, `first`, `blank`.
+    /// - `ctx`: Unused.
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's behaviour.
+    /// - Returns: A new string, owned by the caller.
     pub fn indent(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         if (llamaMode(env)) return indentLlama(allocator, val, args, kwargs);
         _ = ctx;
@@ -856,7 +1054,15 @@ pub const BuiltinFilters = struct {
         return Value{ .string = try result.toOwnedSlice(allocator) };
     }
 
-    /// Join list items with separator
+    /// Join list items with a separator.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: List whose items are stringified.
+    /// - `args`: Separator, stringified (default empty).
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller; a non-list comes back stringified.
     pub fn join(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -890,7 +1096,15 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Strip HTML tags
+    /// Strip HTML tags: everything from `<` through the next `>`.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller.
     pub fn striptags(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -921,7 +1135,15 @@ pub const BuiltinFilters = struct {
         return Value{ .string = try result.toOwnedSlice(allocator) };
     }
 
-    /// Title case string
+    /// Title case: uppercase each letter after whitespace, lowercase the rest (ASCII).
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller.
     pub fn title(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -954,7 +1176,17 @@ pub const BuiltinFilters = struct {
         return Value{ .string = result };
     }
 
-    /// Truncate string to length
+    /// Truncate a string to a length, ending in a suffix.
+    ///
+    /// Without `killwords` the cut moves back to the last space before the limit.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: `length` (default the input's length, clamped between the suffix length and `max_filter_width`), `killwords`, then the suffix (default `...`).
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller; the input unchanged when it already fits.
     pub fn truncate(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -1004,7 +1236,15 @@ pub const BuiltinFilters = struct {
         return Value{ .string = result };
     }
 
-    /// URL encode
+    /// URL encode: percent-encode every byte but ASCII letters, digits, and `-_.~`.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller.
     pub fn urlencode(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1029,7 +1269,17 @@ pub const BuiltinFilters = struct {
         return Value{ .string = try result.toOwnedSlice(allocator) };
     }
 
-    /// Convert URLs to links (simplified)
+    /// Convert URLs to links (simplified).
+    ///
+    /// Wraps each `http://` or `https://` run up to whitespace in an `<a>` tag; nothing is escaped.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller.
     pub fn urlize(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1076,7 +1326,15 @@ pub const BuiltinFilters = struct {
         return Value{ .string = try result.toOwnedSlice(allocator) };
     }
 
-    /// Count words in string
+    /// Count words: runs of non-whitespace.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: The count as an integer.
     pub fn wordcount(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1116,7 +1374,17 @@ pub const BuiltinFilters = struct {
         line_length.* += word.len;
     }
 
-    /// Word wrap text
+    /// Word wrap text at a width.
+    ///
+    /// Existing newlines are kept; a word longer than the width is never broken.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input, stringified.
+    /// - `args`: `width`, clamped to 1..`max_filter_width` (default 79), then `break_long_words`, read and ignored.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller; whitespace runs collapse to single spaces or line breaks.
     pub fn wordwrap(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -1160,7 +1428,15 @@ pub const BuiltinFilters = struct {
         return Value{ .string = try result.toOwnedSlice(allocator) };
     }
 
-    /// Format as XML attributes
+    /// Format a dict as XML attributes: `key="value"` pairs separated by spaces.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: Dict of attributes; values are stringified.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller; empty for a non-dict. Values are escaped, keys are not.
     pub fn xmlattr(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1216,7 +1492,17 @@ pub const BuiltinFilters = struct {
     // List/Sequence Filters
     // ============================================================================
 
-    /// Batch items into groups
+    /// Batch items into lists of a given size.
+    ///
+    /// The last batch is always padded to full size, with none when no `fill_with` is given.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: List to batch.
+    /// - `args`: `linecount`, clamped to 1..`max_filter_width` (default 1), then `fill_with` (default none).
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A list of lists, owned by the caller; a non-list comes back as a one-item list.
     pub fn batch(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -1262,7 +1548,15 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Get first item
+    /// Get the first item of a list or string.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A list's item borrowed from `val`, not copied; a string's first byte as a new owned string; none when empty or another type.
     pub fn first(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1288,7 +1582,15 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Get last item
+    /// Get the last item of a list or string.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A list's item borrowed from `val`, not copied; a string's last byte as a new owned string; none when empty or another type.
     pub fn last(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1314,7 +1616,15 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Convert to list
+    /// Convert to a list.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A deep copy of a list, a string's bytes as one-byte strings, or a one-item list of anything else; owned by the caller.
     pub fn list(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1344,7 +1654,15 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Map function over items (simplified - just converts to string for now)
+    /// Map over items: take an attribute of each, or stringify each (simplified).
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: List to map.
+    /// - `args`: Attribute name, stringified; a non-dict item passes through, a missing key gives none. Under llama.cpp semantics `attribute`.
+    /// - `kwargs`: Used only under llama.cpp semantics: `attribute`, `default`.
+    /// - `ctx`: Unused.
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's behaviour.
+    /// - Returns: A new list, owned by the caller; empty for none or undefined, a one-item list of any other non-list.
     pub fn map(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         if (llamaMode(env)) return mapLlama(allocator, val, args, kwargs);
         _ = ctx;
@@ -1382,7 +1700,15 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Reject items matching condition
+    /// Reject truthy items, keeping the falsy ones.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: List to filter.
+    /// - `args`: Unused; a test name is not supported.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new list, owned by the caller; empty for none or undefined, a deep copy of any other non-list.
     pub fn reject(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1407,7 +1733,15 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Reject items by attribute
+    /// Reject items by attribute: keep those whose attribute fails the check.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: List to filter.
+    /// - `args`: Attribute name, then an optional builtin test name and its arguments.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Passed to the test.
+    /// - `env`: Passed to the test.
+    /// - Returns: A new list, owned by the caller; empty for none or undefined, a deep copy of any other non-list; fails with `error.TypeError` on a non-string name and `error.RuntimeError` on an unknown test.
     pub fn rejectattr(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
 
@@ -1428,7 +1762,15 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Select items matching condition
+    /// Select truthy items.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: List to filter.
+    /// - `args`: Unused; a test name is not supported.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new list, owned by the caller; empty for none or undefined, a deep copy of any other non-list.
     pub fn select(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1453,7 +1795,15 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Select items by attribute
+    /// Select items by attribute: keep those whose attribute passes the check.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: List to filter.
+    /// - `args`: Attribute name, then an optional builtin test name and its arguments.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Passed to the test.
+    /// - `env`: Passed to the test.
+    /// - Returns: A new list, owned by the caller; empty for none or undefined, a deep copy of any other non-list; fails with `error.TypeError` on a non-string name and `error.RuntimeError` on an unknown test.
     pub fn selectattr(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
 
@@ -1474,7 +1824,18 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Slice list
+    /// Slice a list or string into chunks of a given size.
+    ///
+    /// List chunks are padded to full size with `fill_with`; string chunks are not. Unlike Jinja2's
+    /// `slice`, the argument is the size of each chunk, not the number of chunks.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: List or string to slice.
+    /// - `args`: Chunk size, clamped to 1..`max_filter_width` (default 1), then `fill_with` (default none).
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new list of chunks, owned by the caller; a one-item list of any other type.
     pub fn slice(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -1538,7 +1899,8 @@ pub const BuiltinFilters = struct {
     /// gigabyte-scale padding or batch capacity; generous for any real template.
     const max_filter_width: i64 = 1_000_000;
 
-    /// Sort list
+    /// Follows a dotted attribute path (dict keys, list indices) to a sort key;
+    /// none where the path breaks off, the item itself without a path.
     fn sortAttributeValue(item: Value, attribute: ?[]const u8) Value {
         const path = attribute orelse return item;
         var current = item;
@@ -1835,7 +2197,17 @@ pub const BuiltinFilters = struct {
         return Value{ .list = result };
     }
 
-    /// Sum values
+    /// Sum the numeric items of a list.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: List to sum; items that convert to neither number are skipped.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: An integer, or a float once any item converts only to a float (a
+    ///   float string); a float item converts to an integer first and so is truncated.
+    ///   A non-list comes back as a deep copy, owned by the caller.
     pub fn sum(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1875,7 +2247,15 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Get unique items
+    /// Get unique items, keeping first occurrences in order.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: List to deduplicate, compared by equality.
+    /// - `args`: `case_sensitive`, read and ignored.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new list, owned by the caller; a deep copy of a non-list.
     pub fn unique(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -1915,7 +2295,14 @@ pub const BuiltinFilters = struct {
     // Number Filters
     // ============================================================================
 
-    /// Convert to float
+    /// Convert to float.
+    ///
+    /// - `val`: The filter's input.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: The float, or 0.0 when `val` converts to no number.
     pub fn float(_: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1931,7 +2318,14 @@ pub const BuiltinFilters = struct {
         return Value{ .float = 0.0 };
     }
 
-    /// Convert to integer
+    /// Convert to integer, truncating a float.
+    ///
+    /// - `val`: The filter's input.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: The integer, or 0 when `val` converts to no number.
     pub fn int(_: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1947,7 +2341,14 @@ pub const BuiltinFilters = struct {
         return Value{ .integer = 0 };
     }
 
-    /// Round number
+    /// Round a number to a precision.
+    ///
+    /// - `val`: The filter's input.
+    /// - `args`: `precision` in decimal places (default 0).
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: An integer at precision 0, else a float; an integer input comes back unchanged, a non-number as 0.0.
     pub fn round(_: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -1972,7 +2373,7 @@ pub const BuiltinFilters = struct {
         }
     }
 
-    /// Minimum value
+    /// The numerically smallest or largest list item, borrowed.
     fn extreme(val: Value, find_minimum: bool) Value {
         if (val != .list or val.list.items.items.len == 0) return if (val == .list) .{ .null = {} } else val;
         var selected = val.list.items.items[0];
@@ -1986,7 +2387,14 @@ pub const BuiltinFilters = struct {
         return selected;
     }
 
-    /// Minimum value
+    /// Minimum value of a list, compared numerically.
+    ///
+    /// - `val`: List to search; items that convert to no number are skipped.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: The item borrowed from `val`, not copied; none for an empty list; a non-list `val` itself.
     pub fn min(_: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1995,7 +2403,14 @@ pub const BuiltinFilters = struct {
         return extreme(val, true);
     }
 
-    /// Maximum value
+    /// Maximum value of a list, compared numerically.
+    ///
+    /// - `val`: List to search; items that convert to no number are skipped.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: The item borrowed from `val`, not copied; none for an empty list; a non-list `val` itself.
     pub fn max(_: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -2008,8 +2423,17 @@ pub const BuiltinFilters = struct {
     // Dict Filters
     // ============================================================================
 
-    /// Sort dictionary
-    /// Stable dictionary sort supporting key/value and case modes.
+    /// Sort a dictionary into `(key, value)` pairs.
+    ///
+    /// Stable dictionary sort supporting key/value and case modes; sort keys are stringified.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: Dict to sort.
+    /// - `args`: `case_sensitive` (default false), then `by`: `key` or `value` (default `key`).
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A list of two-item lists, owned by the caller; a deep copy of a non-dict; fails with `error.TypeError` when `by` is neither `key` nor `value`.
     pub fn dictsort(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -2073,7 +2497,15 @@ pub const BuiltinFilters = struct {
         return .{ .list = result };
     }
 
-    /// Get items as list of key-value pairs
+    /// Get items as a list of key-value pairs.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: Dict to list.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` none and undefined give an empty list.
+    /// - Returns: A list of two-item lists, owned by the caller; a one-item list of any other type.
     pub fn items(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -2110,7 +2542,14 @@ pub const BuiltinFilters = struct {
     // Other Filters
     // ============================================================================
 
-    /// Count items
+    /// Count items: a list's or dict's entries, a string's bytes.
+    ///
+    /// - `val`: The filter's input.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: The count as an integer; 1 for any other type.
     pub fn count(_: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -2125,7 +2564,15 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Format file size
+    /// Format a byte count as a human-readable file size in binary units (B, KB, MB, GB, TB).
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: Byte count; anything not numeric counts as 0.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller.
     pub fn filesizeformat(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -2156,7 +2603,18 @@ pub const BuiltinFilters = struct {
         }
     }
 
-    /// Group by attribute (simplified)
+    /// Group list items by attribute (simplified).
+    ///
+    /// Groups are keyed by the stringified attribute and come out in hash-map order, without
+    /// the grouper Jinja2 pairs each group with.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: List to group; a non-dict item, or one missing the attribute, groups under none.
+    /// - `args`: Attribute name, stringified.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A list of groups, each a list of deep copies, owned by the caller; a deep copy of a non-list.
     pub fn groupby(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -2206,7 +2664,15 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Pretty print with indentation and width support
+    /// Pretty print with indentation.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input.
+    /// - `args`: Second argument is the indent width (default 2); the first is ignored.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller.
     pub fn pprint(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         _ = ctx;
@@ -2218,7 +2684,15 @@ pub const BuiltinFilters = struct {
         return .{ .string = try value_format.pretty(allocator, val, indent_size) };
     }
 
-    /// Random item
+    /// Pick an item from a list, indexed by the current second.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: List to pick from.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: The item borrowed from `val`, not copied; none for an empty list; a deep copy of a non-list, owned by the caller.
     pub fn random(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -2238,7 +2712,15 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Mark as safe (no-op for now, just returns value)
+    /// Mark as safe: wrap the stringified value in markup.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` returns llama.cpp's string forms instead.
+    /// - Returns: Markup owned by the caller; already-escaped input comes back as a deep copy. Under llama.cpp semantics a string, as llama.cpp has no markup.
     pub fn safe(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -2271,16 +2753,34 @@ pub const BuiltinFilters = struct {
         return Value{ .markup = markup };
     }
 
-    /// Mark value as safe (alias for safe) - matches Jinja2's do_mark_safe
-    /// Usage: {{ "<b>bold</b>"|mark_safe }}
+    /// Mark value as safe (alias for safe) - matches Jinja2's do_mark_safe.
+    ///
+    /// Usage: `{{ "<b>bold</b>"|mark_safe }}`
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input.
+    /// - `args`: Passed to `safe`.
+    /// - `kwargs`: Passed to `safe`.
+    /// - `ctx`: Passed to `safe`.
+    /// - `env`: Passed to `safe`.
+    /// - Returns: As `safe`.
     pub fn markSafe(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         // Simply delegate to safe filter
         return BuiltinFilters.safe(allocator, val, args, kwargs, ctx, env);
     }
 
-    /// Mark value as unsafe (remove safe marking) - matches Jinja2's do_mark_unsafe
-    /// Converts Markup back to plain string, removing safe marking
-    /// Usage: {{ markup_value|mark_unsafe }}
+    /// Mark value as unsafe (remove safe marking) - matches Jinja2's do_mark_unsafe.
+    ///
+    /// Converts Markup back to plain string, removing safe marking.
+    /// Usage: `{{ markup_value|mark_unsafe }}`
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: A new string, owned by the caller.
     pub fn markUnsafe(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -2299,7 +2799,15 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Convert to string
+    /// Convert to string.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The filter's input.
+    /// - `args`: Unused.
+    /// - `kwargs`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` containers, none, booleans and floats are written as llama.cpp writes them.
+    /// - Returns: A new string, owned by the caller.
     pub fn string(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;

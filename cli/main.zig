@@ -1,3 +1,4 @@
+//! Entry point of the command-line demo: renders the markdown report from live process facts.
 const std = @import("std");
 const mod = @import("module.zig");
 
@@ -29,7 +30,9 @@ pub const Options = struct {
     /// silent default: `--out` with nothing after it is a mistake worth naming.
     ///
     /// - `arguments`: The arguments after the executable name.
-    /// - Returns: The parsed options, or an error naming what was wrong.
+    /// - Returns: The parsed options, borrowing `arguments`; fails with
+    ///   `error.MissingTemplatePath` or `error.MissingOutputPath` for a flag missing its
+    ///   value and `error.UnknownArgument` for anything unrecognised.
     pub fn parse(arguments: []const []const u8) !Self {
         var options: Self = .{};
 
@@ -81,6 +84,7 @@ const usage =
     \\
 ;
 
+/// Logging configuration: debug output in debug builds, warnings and above otherwise.
 pub const std_options: std.Options = .{
     .log_level = if (mod.is_debug) .debug else .warn,
 };
@@ -92,6 +96,8 @@ pub const std_options: std.Options = .{
 /// reader still sees which backend ran.
 ///
 /// - `init`: Runtime-supplied process state.
+/// - Returns: Nothing on success; fails with the parse error after printing usage, with
+///   the render error after naming it on standard error, or with any I/O error.
 pub fn main(init: std.process.Init) !void {
     const allocator = init.gpa;
     const io = init.io;

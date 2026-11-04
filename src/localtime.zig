@@ -175,11 +175,12 @@ pub const LocalTime = struct {
 
     /// Seconds east of UTC in the local zone at `timestamp`.
     ///
-    /// Parameters:
-    /// - `allocator`: scratch for the TZif file; nothing is kept.
-    /// - `timestamp`: seconds since the Unix epoch.
+    /// Resolves the zone as the module doc describes: Windows' own settings, else
+    /// `TZ` as a TZif path, a zoneinfo name or a POSIX rule, else `/etc/localtime`.
     ///
-    /// Return: the offset; 0 (UTC) when the zone cannot be determined.
+    /// - `allocator`: Scratch for the TZif file; nothing is kept.
+    /// - `timestamp`: Seconds since the Unix epoch.
+    /// - Returns: The offset; 0 (UTC) when the zone cannot be determined.
     pub fn utcOffset(allocator: std.mem.Allocator, timestamp: i64) i64 {
         if (builtin.os.tag == .windows) return Self.windowsOffset();
 
@@ -192,9 +193,15 @@ pub const LocalTime = struct {
         return Self.tzifFileOffset(allocator, "/etc/localtime", timestamp) orelse 0;
     }
 
-    /// The offset a TZif file gives `timestamp`.
+    /// Seconds east of UTC that a TZif file gives `timestamp`.
     ///
-    /// Return: null when the file does not parse.
+    /// Past the last transition, or with none, the footer's POSIX rule governs
+    /// (RFC 8536, 3.3); before the first, time type 0 applies (3.2).
+    ///
+    /// - `allocator`: Scratch for the parse; nothing is kept.
+    /// - `bytes`: The TZif file's contents, borrowed for the call.
+    /// - `timestamp`: Seconds since the Unix epoch.
+    /// - Returns: The offset; null when the file does not parse.
     pub fn tzifOffset(allocator: std.mem.Allocator, bytes: []const u8, timestamp: i64) ?i64 {
         var reader: std.Io.Reader = .fixed(bytes);
         var tz = std.Tz.parse(allocator, &reader) catch return null;
@@ -218,9 +225,11 @@ pub const LocalTime = struct {
         return transitions[low].timetype.offset;
     }
 
-    /// The offset a POSIX TZ rule gives `timestamp`.
+    /// Seconds east of UTC that a POSIX TZ rule gives `timestamp`.
     ///
-    /// Return: null when `spec` does not parse.
+    /// - `spec`: The rule, such as `EST5EDT,M3.2.0,M11.1.0`; no leading `:`.
+    /// - `timestamp`: Seconds since the Unix epoch.
+    /// - Returns: The offset; null when `spec` does not parse.
     pub fn posixOffset(spec: []const u8, timestamp: i64) ?i64 {
         var parser: RuleParser = .{ .s = spec };
         const rule = parser.rule() orelse return null;

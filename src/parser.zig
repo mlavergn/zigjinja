@@ -1,3 +1,8 @@
+//! Recursive-descent parser: turns a `TokenStream` into a `nodes.Template` AST.
+//!
+//! Syntax errors are recovered from so the whole template is scanned, then the
+//! first one is raised when parsing finishes.
+
 const std = @import("std");
 const Token = @import("lexer.zig").Token;
 const TokenKind = @import("lexer.zig").TokenKind;
@@ -5,34 +10,57 @@ const TokenStream = @import("lexer.zig").TokenStream;
 const exceptions = @import("exceptions.zig");
 const nodes = @import("nodes.zig");
 
+/// Errors a parse can fail with: template errors and allocation failure.
 pub const ParseError = exceptions.TemplateError || std.mem.Allocator.Error;
 
+/// Type-erased view of an environment's extension registry, so the parser can
+/// dispatch custom tags without importing the environment.
 pub const ExtensionRegistryHandle = struct {
+    /// The registry, passed back to both callbacks; borrowed.
     ptr: *anyopaque,
+    /// Answers whether the registry has an extension for a tag name.
     handlesTagFn: *const fn (*anyopaque, []const u8) bool,
+    /// Parses a tag through the registry's extensions.
     parseTagFn: *const fn (*anyopaque, *Parser, []const u8) ParseError!?*nodes.Stmt,
 
+    /// Whether some registered extension handles `tag`.
+    ///
+    /// - `tag`: Tag name, the first word inside `{% %}`.
+    /// - Returns: True when an extension claims the tag.
     pub fn handlesTag(self: ExtensionRegistryHandle, tag: []const u8) bool {
         return self.handlesTagFn(self.ptr, tag);
     }
 
+    /// Parses the tag `tag` through the registry's extensions, consuming its tokens
+    /// from `pars`.
+    ///
+    /// - `pars`: Parser positioned on the tag.
+    /// - `tag`: Tag name, the first word inside `{% %}`.
+    /// - Returns: The statement, owned by the caller (it joins the AST), or null when
+    ///   no extension produced one.
     pub fn parseTag(self: ExtensionRegistryHandle, pars: *Parser, tag: []const u8) ParseError!?*nodes.Stmt {
         return try self.parseTagFn(self.ptr, pars, tag);
     }
 };
 
-/// Parser for Jinja templates
-/// Converts tokens into an AST (Abstract Syntax Tree)
 /// Maximum expression nesting depth accepted by the recursive-descent parser.
 /// Bounds every downstream AST recursion; adversarially nested templates fail
 /// with SyntaxError instead of exhausting the native stack.
 const max_expr_depth: usize = 256;
 
+/// Parser for Jinja templates.
+///
+/// Converts tokens into an AST (Abstract Syntax Tree).
 pub const Parser = struct {
+    /// The environment the parser was created from, type-erased; borrowed.
     environment: *anyopaque,
+    /// The environment's extension registry, or null when it has none.
     extension_registry: ?ExtensionRegistryHandle,
+    /// Tokens being parsed; the parser advances its cursor.
     stream: TokenStream,
+    /// Name stamped on every node for error reporting, or null.
     filename: ?[]const u8,
+    /// Allocator every AST node is drawn from.
     allocator: std.mem.Allocator,
     /// Current expression nesting depth (bounded by `max_expr_depth`).
     expr_depth: usize = 0,
@@ -57,7 +85,15 @@ pub const Parser = struct {
 
     const Self = @This();
 
-    /// Initialize parser with environment and token stream
+    /// Creates a parser over `stream`, reading the extension registry and
+    /// `llama_cpp_semantics` from `env` when it declares them.
+    ///
+    /// - `env`: Pointer to the environment; retained type-erased, so it must outlive
+    ///   the parser.
+    /// - `stream`: Tokens to parse; the token slice is borrowed.
+    /// - `filename`: Name stamped on every node, or null.
+    /// - `allocator`: Allocator every AST node is drawn from.
+    /// - Returns: The parser, positioned at the stream's cursor.
     pub fn init(env: anytype, stream: TokenStream, filename: ?[]const u8, allocator: std.mem.Allocator) Self {
         const Env = @typeInfo(@TypeOf(env)).pointer.child;
         return Self{
@@ -73,8 +109,15 @@ pub const Parser = struct {
         };
     }
 
-    /// Parse the template and return the AST root node
-    /// Includes error recovery - skips to next statement boundary on error
+    /// Parses the whole stream into a template.
+    ///
+    /// Includes error recovery - skips to next statement boundary on error. Parsing
+    /// continues past a syntax error so the whole template is scanned, and the first
+    /// one is then raised rather than returning a partial template.
+    ///
+    /// - Returns: The root node, owned by the caller: `deinit` it, then `destroy` it,
+    ///   with this parser's allocator. Fails with `error.SyntaxError` on any syntax
+    ///   error, or with another template error or `error.OutOfMemory` as raised.
     pub fn parse(self: *Self) !*nodes.Template {
         const template = try self.allocator.create(nodes.Template);
         template.* = nodes.Template.init(self.allocator, 1, self.filename);
@@ -3597,7 +3640,13 @@ fn exprContainsNameReference(expr: *const nodes.Expression, name: []const u8, de
     };
 }
 
-/// Convenience function to parse tokens into a Template
+/// Parses `stream` into a template in one call; see `Parser.parse`.
+///
+/// - `env`: Pointer to the environment the parser reads its settings from.
+/// - `stream`: Tokens to parse; the token slice is borrowed.
+/// - `filename`: Name stamped on every node, or null.
+/// - `allocator`: Allocator every AST node is drawn from.
+/// - Returns: The root node, owned by the caller; fails as `Parser.parse` does.
 pub fn parse(env: anytype, stream: TokenStream, filename: ?[]const u8, allocator: std.mem.Allocator) !*nodes.Template {
     var parser = Parser.init(env, stream, filename, allocator);
     return try parser.parse();

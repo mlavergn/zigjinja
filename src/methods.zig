@@ -22,7 +22,9 @@ const exceptions = @import("exceptions.zig");
 pub const Args = struct {
     const Self = @This();
 
+    /// Positional arguments, receiver excluded; borrowed.
     pos: []const value_mod.Value,
+    /// Keyword arguments, when the call had any; borrowed.
     kw: ?*const std.StringHashMap(value_mod.Value) = null,
 
     /// llama.cpp's `get_kwarg_or_pos`: the keyword if given, else the
@@ -49,15 +51,18 @@ pub const Methods = struct {
 
     /// Calls method `name` on a string.
     ///
-    /// Parameters:
-    /// - `allocator`: allocator for the result.
-    /// - `input`: the receiver's content.
-    /// - `name`: the method; `trim` is accepted as `strip`, as llama.cpp aliases
-    ///   the filter.
-    /// - `args`: the call's arguments, receiver excluded.
+    /// A result built from marked input is marked through the active provenance
+    /// record and lives in its arena; `string` and `safe` on a marked string hand
+    /// back the receiver's own slice. `Value.deinit` leaves both alone.
     ///
-    /// Return: the result, owned by the caller, or null when `name` is not a
-    /// string method here.
+    /// - `allocator`: Allocator for the result.
+    /// - `input`: The receiver's content; borrowed.
+    /// - `name`: The method; `trim` is accepted as `strip`, as llama.cpp aliases
+    ///   the filter.
+    /// - `args`: The call's arguments, receiver excluded.
+    /// - Returns: The result, owned by the caller, or null when `name` is not a
+    ///   string method here; fails with `error.TypeError` on a wrongly typed
+    ///   argument and `error.RuntimeError` on one Python would reject by value.
     pub fn callString(allocator: std.mem.Allocator, input: []const u8, name: []const u8, args: Args) Error!?value_mod.Value {
         if (std.mem.eql(u8, name, "upper")) return try perPart(allocator, input, upperPart);
         if (std.mem.eql(u8, name, "lower")) return try perPart(allocator, input, lowerPart);
@@ -89,8 +94,16 @@ pub const Methods = struct {
 
     /// Calls method `name` on a dict: `get`, `keys`, `values`, `items`.
     ///
-    /// Return: the result, owned by the caller, or null when `name` is not a
-    /// dict method here.
+    /// `get` returns none, not undefined, for a missing key without a default,
+    /// and takes its default positionally only.
+    ///
+    /// - `allocator`: Allocator for the result.
+    /// - `dict`: The receiver; borrowed and left unchanged.
+    /// - `name`: The method.
+    /// - `args`: The call's arguments, receiver excluded.
+    /// - Returns: The result, a deep copy owned by the caller, or null when `name`
+    ///   is not a dict method here; fails with `error.TypeError` when `get` has
+    ///   no string key.
     pub fn callDict(allocator: std.mem.Allocator, dict: *const value_mod.Dict, name: []const u8, args: Args) Error!?value_mod.Value {
         if (std.mem.eql(u8, name, "get")) {
             const key = try stringArg(args.get("", 0) orelse return exceptions.TemplateError.TypeError);
@@ -129,12 +142,15 @@ pub const Methods = struct {
 
     /// Calls a mutating method on a list, in place: `append`, `pop`.
     ///
-    /// Parameters:
-    /// - `list`: the stored list itself, not a copy, so the change is seen by
+    /// - `allocator`: Allocator for the result.
+    /// - `list`: The stored list itself, not a copy, so the change is seen by
     ///   everything holding it.
-    ///
-    /// Return: the result, owned by the caller, or null when `name` is not one
-    /// of these.
+    /// - `name`: The method.
+    /// - `args`: The call's arguments, receiver excluded.
+    /// - Returns: The result (none for `append`, the removed item for `pop`),
+    ///   owned by the caller, or null when `name` is not one of these; fails with
+    ///   `error.TypeError` on a wrong argument and `error.RuntimeError` when `pop`'s
+    ///   index is out of range.
     pub fn callList(allocator: std.mem.Allocator, list: *value_mod.List, name: []const u8, args: Args) Error!?value_mod.Value {
         if (std.mem.eql(u8, name, "append")) {
             if (args.pos.len != 1) return exceptions.TemplateError.TypeError;

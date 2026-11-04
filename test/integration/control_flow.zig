@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -39,7 +38,7 @@ test "for loop with list" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("abc", result);
+    try std.testing.expectEqualStrings("abc", result);
 }
 
 test "if statement true condition" {
@@ -64,7 +63,7 @@ test "if statement true condition" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("yes", result);
+    try std.testing.expectEqualStrings("yes", result);
 }
 
 test "if statement false condition" {
@@ -89,7 +88,7 @@ test "if statement false condition" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("no", result);
+    try std.testing.expectEqualStrings("no", result);
 }
 
 test "if elif else chain" {
@@ -114,7 +113,7 @@ test "if elif else chain" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("two", result);
+    try std.testing.expectEqualStrings("two", result);
 }
 
 test "nested for loops" {
@@ -159,8 +158,8 @@ test "nested for loops" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "ab") != null);
-    try testing.expect(std.mem.find(u8, result, "cd") != null);
+    try std.testing.expect(std.mem.find(u8, result, "ab") != null);
+    try std.testing.expect(std.mem.find(u8, result, "cd") != null);
 }
 
 test "nested if statements" {
@@ -190,7 +189,7 @@ test "nested if statements" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "both") != null);
+    try std.testing.expect(std.mem.find(u8, result, "both") != null);
 }
 
 test "for loop with continue" {
@@ -223,10 +222,10 @@ test "for loop with continue" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "1") != null);
-    try testing.expect(std.mem.find(u8, result, "3") != null);
+    try std.testing.expect(std.mem.find(u8, result, "1") != null);
+    try std.testing.expect(std.mem.find(u8, result, "3") != null);
     // Should not contain 2 (skipped by continue)
-    try testing.expect(std.mem.find(u8, result, "2") == null or std.mem.find(u8, result, "13") != null);
+    try std.testing.expect(std.mem.find(u8, result, "2") == null or std.mem.find(u8, result, "13") != null);
 }
 
 test "for loop with break" {
@@ -259,9 +258,9 @@ test "for loop with break" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "1") != null);
+    try std.testing.expect(std.mem.find(u8, result, "1") != null);
     // Should not contain 2 or 3 (loop breaks at 2)
-    try testing.expect(std.mem.find(u8, result, "3") == null);
+    try std.testing.expect(std.mem.find(u8, result, "3") == null);
 }
 
 test "for loop loop variables" {
@@ -294,8 +293,8 @@ test "for loop loop variables" {
     defer allocator.free(result);
 
     // Should show index and item
-    try testing.expect(std.mem.find(u8, result, "a") != null);
-    try testing.expect(std.mem.find(u8, result, "b") != null);
+    try std.testing.expect(std.mem.find(u8, result, "a") != null);
+    try std.testing.expect(std.mem.find(u8, result, "b") != null);
 }
 
 test "if with and operator" {
@@ -325,7 +324,7 @@ test "if with and operator" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "both") != null);
+    try std.testing.expect(std.mem.find(u8, result, "both") != null);
 }
 
 test "if with or operator" {
@@ -355,7 +354,7 @@ test "if with or operator" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "either") != null);
+    try std.testing.expect(std.mem.find(u8, result, "either") != null);
 }
 
 test "nested loop depth tracking" {
@@ -406,7 +405,7 @@ test "nested loop depth tracking" {
     defer allocator.free(result);
 
     // Outer loop: depth=1, depth0=0
-    try testing.expect(std.mem.find(u8, result, "outer=1/0") != null);
+    try std.testing.expect(std.mem.find(u8, result, "outer=1/0") != null);
     // Inner loop: depth=2, depth0=1
-    try testing.expect(std.mem.find(u8, result, "inner=2/1") != null);
+    try std.testing.expect(std.mem.find(u8, result, "inner=2/1") != null);
 }

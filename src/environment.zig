@@ -1,3 +1,7 @@
+//! The `Environment`: template syntax and behaviour settings, the filter, test
+//! and global registries, the loader, and the parsed-template cache, plus the
+//! process-wide cache of spontaneous environments.
+
 const std = @import("std");
 const defaults = @import("defaults.zig");
 const owned_registry = @import("owned_registry.zig");
@@ -18,8 +22,9 @@ const time = @import("time.zig");
 /// Re-export Value type for convenience
 pub const Value = value_mod.Value;
 
-/// Render options for template execution with debugging support
-/// Used by renderWithOptions() for timeout enforcement and debug tracing
+/// Limits and tracing for one render.
+///
+/// Used by renderWithOptions() for timeout enforcement and debug tracing.
 pub const RenderOptions = struct {
     /// Execution timeout in milliseconds (null = no timeout)
     /// If set, rendering will fail with TimeoutError if it exceeds this duration
@@ -38,17 +43,22 @@ pub const RenderOptions = struct {
 
 /// Re-export cache types for convenience
 pub const TemplateCacheEntry = cache_mod.TemplateCacheEntry;
+/// LRU cache of parsed templates; see `template_cache.LRUCache`.
 pub const LRUCache = cache_mod.LRUCache;
+/// Template-cache counters; see `template_cache.CacheStats`.
 pub const CacheStats = cache_mod.CacheStats;
 
-/// Finalize callback type for processing variable expression results
+/// Callback applied to every `{{ }}` result before it is written.
+///
 /// The callback receives the value to be output and can transform it
 /// (e.g., converting null to empty string)
 pub const FinalizeFn = *const fn (allocator: std.mem.Allocator, val: Value) Value;
 
-/// Autoescape configuration type - can be a boolean or a function
+/// Whether output is HTML-escaped: fixed, or decided per template name.
 pub const AutoescapeConfig = union(enum) {
+    /// Applies to every template.
     bool: bool,
+    /// Called with the template name (null for anonymous) to decide.
     function: *const fn (name: ?[]const u8) bool,
 };
 
@@ -87,23 +97,39 @@ pub const AutoescapeConfig = union(enum) {
 /// defer allocator.destroy(template);
 /// ```
 pub const Environment = struct {
+    /// Allocator registries, cache, parsed templates and owned strings are drawn from.
     allocator: std.mem.Allocator,
 
     // Configuration
+    /// Opens a statement tag; `{%` by default.
     block_start_string: []const u8,
+    /// Closes a statement tag; `%}` by default.
     block_end_string: []const u8,
+    /// Opens an expression tag; `{{` by default.
     variable_start_string: []const u8,
+    /// Closes an expression tag; `}}` by default.
     variable_end_string: []const u8,
+    /// Opens a comment; `{#` by default.
     comment_start_string: []const u8,
+    /// Closes a comment; `#}` by default.
     comment_end_string: []const u8,
+    /// Prefix that makes a whole line a statement; null disables line statements.
     line_statement_prefix: ?[]const u8,
+    /// Prefix that makes the rest of a line a comment; null disables line comments.
     line_comment_prefix: ?[]const u8,
+    /// Whether the first newline after a block tag is removed.
     trim_blocks: bool,
+    /// Whether whitespace before a block tag on its line is stripped.
     lstrip_blocks: bool,
+    /// Newline sequence written for line breaks in output.
     newline_sequence: []const u8,
+    /// Whether a template's single trailing newline is kept.
     keep_trailing_newline: bool,
+    /// Whether `{{ }}` output is HTML-escaped.
     autoescape: AutoescapeConfig,
+    /// Whether parsed templates go through the optimizer.
     optimized: bool,
+    /// How an unbound name behaves when used.
     undefined_behavior: value_mod.UndefinedBehavior,
     /// Whether sandboxing is enabled (restricts unsafe operations)
     sandboxed: bool = false,
@@ -136,21 +162,30 @@ pub const Environment = struct {
     owned_config_strings: std.ArrayList([]const u8) = .empty,
 
     // Systems
+    /// Loader `getTemplate` reads from; owned unless `owns_loader` is false.
     loader: ?*loaders.Loader,
+    /// Filter registry; keys and filter objects are owned.
     filters_map: std.StringHashMap(*filters.Filter),
+    /// `is` test registry; keys and test objects are owned.
     tests_map: std.StringHashMap(*tests.Test),
+    /// Globals visible to every template; keys and values are owned.
     globals_map: std.StringHashMap(Value),
+    /// Bound extensions, created on the first `addExtension`; owned.
     extension_registry: ?*extensions.ExtensionRegistry,
+    /// Names of templates currently being loaded, for cycle detection; keys owned.
     active_template_loads: std.StringHashMap(usize),
 
     // Cache
+    /// Parsed-template cache; null when caching is off. Owned.
     template_cache: ?*LRUCache,
+    /// Capacity the template cache was created with.
     cache_size: usize,
+    /// Whether cached templates are checked for changes before reuse.
     auto_reload: bool,
 
     const Self = @This();
 
-    /// Initialize a new environment with default settings
+    /// Creates an environment with default settings and every builtin registered.
     ///
     /// Creates a new `Environment` with all default configuration values:
     /// - Block delimiters: `{%` and `%}`
@@ -162,17 +197,19 @@ pub const Environment = struct {
     /// - LRU cache with size 400 (if cache_size > 0)
     /// - All built-in filters and tests registered
     ///
-    /// # Arguments
-    /// - `allocator`: Memory allocator to use for the environment
-    ///
-    /// # Returns
-    /// A new `Environment` instance with default settings
+    /// It cannot fail: an allocation failure while registering builtins is logged,
+    /// and one while creating the cache yields an environment with neither cache
+    /// nor builtins.
     ///
     /// # Example
     /// ```zig
     /// var env = jinja.Environment.init(allocator);
     /// defer env.deinit();
     /// ```
+    ///
+    /// - `allocator`: Allocator everything the environment owns is drawn from.
+    /// - Returns: A new `Environment` instance with default settings, released with
+    ///   `deinit`.
     pub fn init(allocator: std.mem.Allocator) Self {
         var env = Self{
             .allocator = allocator,
@@ -550,14 +587,16 @@ pub const Environment = struct {
         try self.addGlobal("strftime_now", Value{ .callable = strftime_callable });
     }
 
-    /// Deinitialize the environment and free allocated memory
+    /// Frees everything the environment owns.
     ///
     /// Frees all allocated resources including:
     /// - All registered filters and tests
     /// - All global variables
     /// - Template cache
-    /// - Template loader
+    /// - Template loader (only when `owns_loader` is set)
     /// - Extension registry
+    ///
+    /// The environment struct itself is not freed; an overlay's caller destroys it.
     ///
     /// **Note:** Templates created from this environment should be deinitialized separately
     /// if they are not managed by the cache.
@@ -710,7 +749,7 @@ pub const Environment = struct {
         }
     }
 
-    /// Add an extension to the environment
+    /// Binds `extension` to this environment and registers its filters and tests.
     ///
     /// Extensions provide custom tags, filters, and tests. When an extension is added:
     /// - The extension is bound to this environment
@@ -718,17 +757,15 @@ pub const Environment = struct {
     /// - All tests from the extension are registered
     /// - The extension can preprocess templates and filter token streams
     ///
-    /// # Arguments
-    /// - `extension`: Pointer to the extension to add
-    ///
-    /// # Errors
-    /// - `error.OutOfMemory` - Memory allocation failed
-    ///
     /// # Example
     /// ```zig
     /// var my_ext = MyExtension.init(allocator);
     /// try env.addExtension(&my_ext);
     /// ```
+    ///
+    /// - `extension`: Extension to add; a bound copy is stored, the original stays
+    ///   the caller's.
+    /// - Returns: Nothing; fails with `error.OutOfMemory` or a binding error.
     pub fn addExtension(self: *Self, extension: *extensions.Extension) !void {
         // Bind extension to this environment
         const bound = try extension.bind(self);
@@ -757,12 +794,10 @@ pub const Environment = struct {
         }
     }
 
-    /// Get extension registry
+    /// Exposes the extension registry.
     ///
-    /// Returns the extension registry if any extensions have been added, null otherwise.
-    ///
-    /// # Returns
-    /// Pointer to the extension registry, or null if no extensions are registered
+    /// - Returns: The registry, owned by the environment; null if no extensions
+    ///   have been added.
     pub fn getExtensionRegistry(self: *Self) ?*extensions.ExtensionRegistry {
         return self.extension_registry;
     }
@@ -780,6 +815,10 @@ pub const Environment = struct {
         };
     }
 
+    /// Wraps the extension registry in the type-erased handle the parser takes.
+    ///
+    /// - Returns: A handle over the environment's registry; null if no extensions
+    ///   have been added.
     pub fn parserExtensionRegistry(self: *Self) ?parser.ExtensionRegistryHandle {
         const registry = self.extension_registry orelse return null;
         return .{
@@ -789,11 +828,16 @@ pub const Environment = struct {
         };
     }
 
+    /// Marks one template as being loaded until `deinit` releases it.
     pub const TemplateLoadGuard = struct {
+        /// Environment whose load set holds the name.
         env: *Self,
+        /// Template name; borrowed from the caller of `enterTemplateLoad`.
         name: []const u8,
+        /// Whether the name is still held; cleared by `deinit`.
         active: bool = true,
 
+        /// Removes the name from the load set; safe to call more than once.
         pub fn deinit(self: *TemplateLoadGuard) void {
             if (self.active) {
                 self.env.leaveTemplateLoad(self.name);
@@ -802,6 +846,15 @@ pub const Environment = struct {
         }
     };
 
+    /// Records that template `name` is being loaded, refusing a load cycle.
+    ///
+    /// Used around `include`, `import` and `extends` so a template that reaches
+    /// itself fails instead of recursing forever.
+    ///
+    /// - `name`: Template name; must outlive the returned guard.
+    /// - Returns: A guard whose `deinit` ends the load; fails with
+    ///   `error.RuntimeError` when `name` is already being loaded, or
+    ///   `error.OutOfMemory`.
     pub fn enterTemplateLoad(self: *Self, name: []const u8) !TemplateLoadGuard {
         if (self.active_template_loads.contains(name)) {
             return exceptions.TemplateError.RuntimeError;
@@ -846,7 +899,7 @@ pub const Environment = struct {
         try cache.put(name, entry);
     }
 
-    /// Create a template from a string
+    /// Parses `source` into a template AST, reusing a cached parse when allowed.
     ///
     /// Parses the template source code and returns a compiled template AST.
     /// The template is cached if caching is enabled.
@@ -855,16 +908,10 @@ pub const Environment = struct {
     /// or by the caller if caching is disabled. Use `template.deinit(allocator)` and
     /// `allocator.destroy(template)` to free it when done.
     ///
-    /// # Arguments
-    /// - `source`: Template source code as a string
-    /// - `name`: Optional template name (used for caching and error messages)
-    ///
-    /// # Returns
-    /// A pointer to the parsed template AST
-    ///
-    /// # Errors
-    /// - `error.OutOfMemory` - Memory allocation failed
-    /// - Template parsing errors (syntax errors, etc.)
+    /// The cache is keyed by name alone, `"<string>"` when unnamed. A cached parse
+    /// under that name is returned when its source checksum matches, or whenever
+    /// `auto_reload` is off. A failed parse records its line in
+    /// `last_syntax_error_line`.
     ///
     /// # Example
     /// ```zig
@@ -872,6 +919,11 @@ pub const Environment = struct {
     /// defer template.deinit(allocator);
     /// defer allocator.destroy(template);
     /// ```
+    ///
+    /// - `source`: Template source code as a string; borrowed.
+    /// - `name`: Optional template name (used for caching and error messages).
+    /// - Returns: A pointer to the parsed template AST, owned as described above;
+    ///   fails with `error.OutOfMemory` or a lexing or parsing error.
     pub fn fromString(self: *Self, source: []const u8, name: ?[]const u8) !*nodes.Template {
         const template_name = name orelse "<string>";
 
@@ -922,7 +974,7 @@ pub const Environment = struct {
         return template;
     }
 
-    /// Get a template by name (from loader)
+    /// Loads, parses and caches template `name` through the configured loader.
     ///
     /// Loads a template from the configured loader. The template is cached if caching
     /// is enabled. If `auto_reload` is enabled, the template will be reloaded if it has
@@ -930,16 +982,8 @@ pub const Environment = struct {
     ///
     /// **Note:** A loader must be configured using `setLoader()` before calling this method.
     ///
-    /// # Arguments
-    /// - `name`: Template name/path (format depends on the loader)
-    ///
-    /// # Returns
-    /// A pointer to the loaded template AST
-    ///
-    /// # Errors
-    /// - `exceptions.TemplateError.TemplateNotFound` - Template not found or no loader configured
-    /// - `error.OutOfMemory` - Memory allocation failed
-    /// - Template parsing errors
+    /// With `enable_async` set the source is read through the loader's async hook.
+    /// Ownership of the result follows `fromString`.
     ///
     /// # Example
     /// ```zig
@@ -949,6 +993,11 @@ pub const Environment = struct {
     /// defer template.deinit(allocator);
     /// defer allocator.destroy(template);
     /// ```
+    ///
+    /// - `name`: Template name/path (format depends on the loader).
+    /// - Returns: A pointer to the loaded template AST; fails with
+    ///   `error.TemplateNotFound` when the template is missing or no loader is
+    ///   configured, `error.OutOfMemory`, or a loader or parsing error.
     pub fn getTemplate(self: *Self, name: []const u8) !*nodes.Template {
         if (self.loader == null) {
             return exceptions.TemplateError.TemplateNotFound;
@@ -987,7 +1036,7 @@ pub const Environment = struct {
         return template;
     }
 
-    /// Get a template asynchronously by name (from loader)
+    /// Loads template `name` through the loader's async hook; see `getTemplate`.
     ///
     /// Loads a template asynchronously from the configured loader. This requires:
     /// - `enable_async` to be set to `true`
@@ -998,17 +1047,11 @@ pub const Environment = struct {
     ///
     /// **Note:** A loader must be configured using `setLoader()` before calling this method.
     ///
-    /// # Arguments
-    /// - `name`: Template name/path (format depends on the loader)
-    ///
-    /// # Returns
-    /// A pointer to the loaded template AST
-    ///
-    /// # Errors
-    /// - `error.AsyncNotEnabled` - Async mode is not enabled
-    /// - `exceptions.TemplateError.TemplateNotFound` - Template not found or no loader configured
-    /// - `error.OutOfMemory` - Memory allocation failed
-    /// - Template parsing errors
+    /// - `name`: Template name/path (format depends on the loader).
+    /// - Returns: A pointer to the loaded template AST, owned as `fromString`
+    ///   describes; fails with `error.AsyncNotEnabled` when async mode is off,
+    ///   `error.TemplateNotFound` when the template is missing or no loader is
+    ///   configured, `error.OutOfMemory`, or a loader or parsing error.
     pub fn getTemplateAsync(self: *Self, name: []const u8) !*nodes.Template {
         if (!self.enable_async) {
             return error.AsyncNotEnabled;
@@ -1047,17 +1090,11 @@ pub const Environment = struct {
         return template;
     }
 
-    /// Add a filter to the environment
+    /// Registers `filter_func` as filter `name`, replacing any filter of that name.
     ///
     /// Registers a custom filter function that can be used in templates with the `|` operator.
-    /// If a filter with the same name already exists, it will be replaced.
-    ///
-    /// # Arguments
-    /// - `name`: Filter name (used in templates as `{{ value | filtername }}`)
-    /// - `filter_func`: Filter function that takes a value and optional arguments
-    ///
-    /// # Errors
-    /// - `error.OutOfMemory` - Memory allocation failed
+    /// If a filter with the same name already exists, it will be replaced; on
+    /// allocation failure the previous filter is kept.
     ///
     /// # Example
     /// ```zig
@@ -1067,23 +1104,19 @@ pub const Environment = struct {
     /// }
     /// try env.addFilter("myfilter", myFilter);
     /// ```
+    ///
+    /// - `name`: Filter name (used in templates as `{{ value | filtername }}`); copied.
+    /// - `filter_func`: Filter function that takes a value and optional arguments.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn addFilter(self: *Self, name: []const u8, filter_func: filters.FilterFn) !void {
         try owned_registry.putNamed(filters.Filter, self.allocator, &self.filters_map, name, filters.Filter.init("", filter_func));
     }
 
-    /// Add an async filter to the environment
+    /// Registers a filter with both a sync and an async implementation.
     ///
     /// Registers a custom async filter function that can be used in templates with the `|` operator.
     /// Async filters are executed asynchronously when `enable_async` is true.
     /// If a filter with the same name already exists, it will be replaced.
-    ///
-    /// # Arguments
-    /// - `name`: Filter name (used in templates as `{{ value | filtername }}`)
-    /// - `sync_func`: Synchronous fallback filter function
-    /// - `async_func`: Async filter function (used when enable_async is true)
-    ///
-    /// # Errors
-    /// - `error.OutOfMemory` - Memory allocation failed
     ///
     /// # Example
     /// ```zig
@@ -1093,6 +1126,11 @@ pub const Environment = struct {
     /// }
     /// try env.addAsyncFilter("myfilter", mySyncFilter, myAsyncFilter);
     /// ```
+    ///
+    /// - `name`: Filter name (used in templates as `{{ value | filtername }}`); copied.
+    /// - `sync_func`: Synchronous fallback filter function.
+    /// - `async_func`: Async filter function (used when enable_async is true).
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn addAsyncFilter(self: *Self, name: []const u8, sync_func: filters.FilterFn, async_func: filters.AsyncFilterFn) !void {
         const name_copy = try self.allocator.dupe(u8, name);
         errdefer self.allocator.free(name_copy);
@@ -1111,26 +1149,28 @@ pub const Environment = struct {
         try self.filters_map.put(name_copy, filter);
     }
 
-    /// Get a filter by name
+    /// Looks up the registered filter `name`.
     ///
-    /// Returns the filter with the given name, or null if not found.
     /// This is an optimized hot path function that is inlined for performance.
-    /// Uses comptime-interned builtin filter lookup for O(1) access to common filters.
+    /// It consults the registry only; builtins are found there because `init`
+    /// registers them.
     ///
-    /// # Arguments
-    /// - `name`: Filter name to look up
-    ///
-    /// # Returns
-    /// Pointer to the filter, or null if not found
+    /// - `name`: Filter name to look up.
+    /// - Returns: Pointer to the filter, owned by the environment; null if not found.
     pub inline fn getFilter(self: *Self, name: []const u8) ?*filters.Filter {
         // Dynamic lookup in registered filters map
         // Builtin filters are registered at init, so this covers both
         return self.filters_map.get(name);
     }
 
-    /// Fast path for filter lookup that returns just the function
-    /// Uses comptime-interned builtin map for O(1) lookup of common filters
-    /// Falls back to dynamic lookup if not found in builtins
+    /// Looks up the function for filter `name`, builtins first.
+    ///
+    /// Uses comptime-interned builtin map for O(1) lookup of common filters.
+    /// Falls back to dynamic lookup if not found in builtins, so a registered
+    /// filter that shadows a builtin name is not what this returns.
+    ///
+    /// - `name`: Filter name to look up.
+    /// - Returns: The filter function; null if neither table has `name`.
     pub inline fn getFilterFn(self: *Self, name: []const u8) ?filters.FilterFn {
         // Fast path: check comptime-interned builtins first (O(1) lookup)
         if (filters.getBuiltinFilter(name)) |func| {
@@ -1143,17 +1183,11 @@ pub const Environment = struct {
         return null;
     }
 
-    /// Add a test to the environment
+    /// Registers `test_func` as `is` test `name`, replacing any test of that name.
     ///
     /// Registers a custom test function that can be used in templates with the `is` operator.
-    /// If a test with the same name already exists, it will be replaced.
-    ///
-    /// # Arguments
-    /// - `name`: Test name (used in templates as `{% if value is testname %}`)
-    /// - `test_func`: Test function that takes a value and optional arguments, returns bool
-    ///
-    /// # Errors
-    /// - `error.OutOfMemory` - Memory allocation failed
+    /// If a test with the same name already exists, it will be replaced; on
+    /// allocation failure the previous test is kept.
     ///
     /// # Example
     /// ```zig
@@ -1163,23 +1197,19 @@ pub const Environment = struct {
     /// }
     /// try env.addTest("mytest", myTest);
     /// ```
+    ///
+    /// - `name`: Test name (used in templates as `{% if value is testname %}`); copied.
+    /// - `test_func`: Test function that takes a value and optional arguments, returns bool.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn addTest(self: *Self, name: []const u8, test_func: tests.TestFn) !void {
         try owned_registry.putNamed(tests.Test, self.allocator, &self.tests_map, name, tests.Test.init("", test_func));
     }
 
-    /// Add an async test to the environment
+    /// Registers an `is` test with both a sync and an async implementation.
     ///
     /// Registers a custom async test function that can be used in templates with the `is` operator.
     /// Async tests are executed asynchronously when `enable_async` is true.
     /// If a test with the same name already exists, it will be replaced.
-    ///
-    /// # Arguments
-    /// - `name`: Test name (used in templates as `{% if value is testname %}`)
-    /// - `sync_func`: Synchronous fallback test function
-    /// - `async_func`: Async test function (used when enable_async is true)
-    ///
-    /// # Errors
-    /// - `error.OutOfMemory` - Memory allocation failed
     ///
     /// # Example
     /// ```zig
@@ -1189,6 +1219,11 @@ pub const Environment = struct {
     /// }
     /// try env.addAsyncTest("mytest", mySyncTest, myAsyncTest);
     /// ```
+    ///
+    /// - `name`: Test name (used in templates as `{% if value is testname %}`); copied.
+    /// - `sync_func`: Synchronous fallback test function.
+    /// - `async_func`: Async test function (used when enable_async is true).
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn addAsyncTest(self: *Self, name: []const u8, sync_func: tests.TestFn, async_func: tests.AsyncTestFn) !void {
         const name_copy = try self.allocator.dupe(u8, name);
         errdefer self.allocator.free(name_copy);
@@ -1207,26 +1242,28 @@ pub const Environment = struct {
         try self.tests_map.put(name_copy, test_obj);
     }
 
-    /// Get a test by name
+    /// Looks up the registered `is` test `name`.
     ///
-    /// Returns the test with the given name, or null if not found.
     /// This is an optimized hot path function that is inlined for performance.
-    /// Uses comptime-interned builtin test lookup for O(1) access to common tests.
+    /// It consults the registry only; builtins are found there because `init`
+    /// registers them.
     ///
-    /// # Arguments
-    /// - `name`: Test name to look up
-    ///
-    /// # Returns
-    /// Pointer to the test, or null if not found
+    /// - `name`: Test name to look up.
+    /// - Returns: Pointer to the test, owned by the environment; null if not found.
     pub inline fn getTest(self: *Self, name: []const u8) ?*tests.Test {
         // Dynamic lookup in registered tests map
         // Builtin tests are registered at init, so this covers both
         return self.tests_map.get(name);
     }
 
-    /// Fast path for test lookup that returns just the function
-    /// Uses comptime-interned builtin map for O(1) lookup of common tests
-    /// Falls back to dynamic lookup if not found in builtins
+    /// Looks up the function for `is` test `name`, builtins first.
+    ///
+    /// Uses comptime-interned builtin map for O(1) lookup of common tests.
+    /// Falls back to dynamic lookup if not found in builtins, so a registered
+    /// test that shadows a builtin name is not what this returns.
+    ///
+    /// - `name`: Test name to look up.
+    /// - Returns: The test function; null if neither table has `name`.
     pub inline fn getTestFn(self: *Self, name: []const u8) ?tests.TestFn {
         // Fast path: check comptime-interned builtins first (O(1) lookup)
         if (tests.getBuiltinTest(name)) |func| {
@@ -1239,26 +1276,27 @@ pub const Environment = struct {
         return null;
     }
 
-    /// Add a global variable to the environment
+    /// Binds global `name` to `val`, taking ownership of `val`.
     ///
     /// Registers a global variable that is available to all templates rendered with this
-    /// environment. If a global with the same name already exists, it will be replaced.
+    /// environment. If a global with the same name already exists, it will be replaced
+    /// and its value freed.
     ///
-    /// **Note:** The value is copied and owned by the environment. It will be freed when
-    /// the environment is deinitialized.
-    ///
-    /// # Arguments
-    /// - `name`: Global variable name
-    /// - `val`: Value to assign to the global variable
-    ///
-    /// # Errors
-    /// - `error.OutOfMemory` - Memory allocation failed
+    /// **Note:** The value is stored as given, not copied, and owned by the
+    /// environment. It will be freed when the environment is deinitialized, so it
+    /// must be fully owned and drawn from the environment's allocator.
     ///
     /// # Example
     /// ```zig
     /// const site_name = try allocator.dupe(u8, "My Site");
     /// try env.addGlobal("site_name", jinja.Value{ .string = site_name });
     /// ```
+    ///
+    /// - `name`: Global variable name; copied.
+    /// - `val`: Value to assign to the global variable; owned by the environment on
+    ///   success.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`, in which case `val` stays
+    ///   the caller's.
     pub fn addGlobal(self: *Self, name: []const u8, val: Value) !void {
         const name_copy = try self.allocator.dupe(u8, name);
         errdefer self.allocator.free(name_copy);
@@ -1273,29 +1311,24 @@ pub const Environment = struct {
         try self.globals_map.put(name_copy, val);
     }
 
-    /// Get a global variable by name
+    /// Looks up global `name`.
     ///
-    /// Returns the global variable with the given name, or null if not found.
     /// This is an optimized hot path function that is inlined for performance.
     ///
-    /// **Note:** The returned value is a copy. Modifying it will not affect the global.
+    /// **Note:** The returned value is a shallow copy of the union: strings,
+    /// lists and dicts still point at the global's storage, which the
+    /// environment owns. Do not free it.
     ///
-    /// # Arguments
-    /// - `name`: Global variable name to look up
-    ///
-    /// # Returns
-    /// The global value, or null if not found
+    /// - `name`: Global variable name to look up.
+    /// - Returns: The global value, borrowed; null if not found.
     pub inline fn getGlobal(self: *Self, name: []const u8) ?Value {
         return self.globals_map.get(name);
     }
 
-    /// Get cache statistics
+    /// Reports the template cache's counters.
     ///
-    /// Returns cache statistics including hit rate, misses, and evictions.
-    /// Returns null if caching is not enabled.
-    ///
-    /// # Returns
-    /// Cache statistics, or null if caching is disabled
+    /// - Returns: Cache statistics including hit rate, misses, and evictions; null
+    ///   if caching is disabled.
     pub fn getCacheStats(self: *Self) ?CacheStats {
         if (self.template_cache) |cache| {
             return cache.getStats();
@@ -1303,38 +1336,39 @@ pub const Environment = struct {
         return null;
     }
 
-    /// Clear template cache
+    /// Destroys every cached template.
     ///
     /// Removes all templates from the cache. This is useful when you want to force
-    /// reloading of all templates or free memory.
+    /// reloading of all templates or free memory. Pointers previously returned by
+    /// `fromString` or `getTemplate` dangle afterwards.
     pub fn clearTemplateCache(self: *Self) void {
         if (self.template_cache) |cache| {
             cache.clear();
         }
     }
 
-    /// Clear all caches (template cache)
+    /// Clears every cache the environment holds.
     ///
     /// Convenience method that clears all caches. Currently only clears the template cache.
     pub fn clearCaches(self: *Self) void {
         self.clearTemplateCache();
     }
 
-    /// Set the template loader
+    /// Installs the loader `getTemplate` reads from.
     ///
     /// Sets the loader used to load templates by name. The old loader (if any) is
-    /// automatically deinitialized.
+    /// automatically deinitialized, whether or not this environment owned it.
+    /// `deinit` later deinitializes the new loader when `owns_loader` is set.
     ///
     /// **Note:** The loader must remain valid for the lifetime of the environment.
-    ///
-    /// # Arguments
-    /// - `loader`: Pointer to the loader to use
     ///
     /// # Example
     /// ```zig
     /// var loader = try jinja.loaders.FileSystemLoader.init(allocator, &[_][]const u8{"templates"});
     /// env.setLoader(&loader.loader);
     /// ```
+    ///
+    /// - `loader`: Pointer to the loader to use.
     pub fn setLoader(self: *Self, loader: *loaders.Loader) void {
         // Free old loader if present
         if (self.loader) |old_loader| {
@@ -1343,17 +1377,14 @@ pub const Environment = struct {
         self.loader = loader;
     }
 
-    /// Evaluate autoescape setting for a template
+    /// Decides whether output of the named template is autoescaped.
     ///
     /// Determines whether autoescaping should be enabled for a template based on the
     /// environment's autoescape configuration. If autoescape is a function, it will be
     /// called with the template name.
     ///
-    /// # Arguments
-    /// - `template_name`: Optional template name (used if autoescape is a function)
-    ///
-    /// # Returns
-    /// `true` if autoescaping should be enabled, `false` otherwise
+    /// - `template_name`: Optional template name (used if autoescape is a function).
+    /// - Returns: `true` if autoescaping should be enabled, `false` otherwise.
     pub fn shouldAutoescape(self: *const Self, template_name: ?[]const u8) bool {
         return switch (self.autoescape) {
             .bool => |b| b,
@@ -1361,26 +1392,49 @@ pub const Environment = struct {
         };
     }
 
-    /// Overlay configuration options for creating overlay environments
+    /// Settings an overlay or spontaneous environment overrides.
+    ///
+    /// Every field defaults to null, meaning "inherit"; each names the
+    /// `Environment` field of the same name. The doubly optional fields
+    /// distinguish "inherit" (null) from "set to null".
     pub const OverlayOptions = struct {
+        /// Overrides `block_start_string`.
         block_start_string: ?[]const u8 = null,
+        /// Overrides `block_end_string`.
         block_end_string: ?[]const u8 = null,
+        /// Overrides `variable_start_string`.
         variable_start_string: ?[]const u8 = null,
+        /// Overrides `variable_end_string`.
         variable_end_string: ?[]const u8 = null,
+        /// Overrides `comment_start_string`.
         comment_start_string: ?[]const u8 = null,
+        /// Overrides `comment_end_string`.
         comment_end_string: ?[]const u8 = null,
+        /// Overrides `line_statement_prefix`; an inner null disables it.
         line_statement_prefix: ??[]const u8 = null,
+        /// Overrides `line_comment_prefix`; an inner null disables it.
         line_comment_prefix: ??[]const u8 = null,
+        /// Overrides `trim_blocks`.
         trim_blocks: ?bool = null,
+        /// Overrides `lstrip_blocks`.
         lstrip_blocks: ?bool = null,
+        /// Overrides `newline_sequence`.
         newline_sequence: ?[]const u8 = null,
+        /// Overrides `keep_trailing_newline`.
         keep_trailing_newline: ?bool = null,
+        /// Overrides `optimized`.
         optimized: ?bool = null,
+        /// Overrides `autoescape`.
         autoescape: ?AutoescapeConfig = null,
+        /// Replaces the loader; an overlay given one owns it.
         loader: ?*loaders.Loader = null,
+        /// Capacity of the new environment's template cache; 0 disables it.
         cache_size: ?usize = null,
+        /// Overrides `auto_reload`.
         auto_reload: ?bool = null,
+        /// Overrides `enable_async`.
         enable_async: ?bool = null,
+        /// Overrides `finalize`; an inner null removes the callback.
         finalize: ??FinalizeFn = null,
     };
 
@@ -1453,8 +1507,13 @@ pub const Environment = struct {
         overlay_environment.applyOverlayBehaviorOptions(options);
     }
 
+    /// Creates an environment derived from this one with `options` applied.
+    ///
     /// Create a new overlay environment that shares all the data with the
     /// current environment except for cache and the overridden attributes.
+    /// Filters, tests and globals are copied, configuration strings are owned
+    /// copies, extensions are re-bound, and the parent's loader is borrowed
+    /// unless `options.loader` replaces it.
     ///
     /// Extensions cannot be removed for an overlayed environment. An overlayed
     /// environment automatically gets all the extensions of the environment it
@@ -1465,15 +1524,6 @@ pub const Environment = struct {
     /// copied over so modifications on the original environment may not shine
     /// through.
     ///
-    /// # Arguments
-    /// - `options`: Optional overrides for environment settings
-    ///
-    /// # Returns
-    /// A new overlay environment that shares data with this environment
-    ///
-    /// # Errors
-    /// - `error.OutOfMemory` - Memory allocation failed
-    ///
     /// # Example
     /// ```zig
     /// var overlay_env = try env.overlay(.{
@@ -1482,6 +1532,11 @@ pub const Environment = struct {
     /// });
     /// defer overlay_env.deinit();
     /// ```
+    ///
+    /// - `options`: Optional overrides for environment settings.
+    /// - Returns: A new heap-allocated overlay, owned by the caller (`deinit`, then
+    ///   destroy with this environment's allocator); must not outlive `self`.
+    ///   Fails with `error.OutOfMemory` or an extension binding error.
     pub fn overlay(self: *Self, options: OverlayOptions) !*Self {
         const rv = try self.allocator.create(Self);
         errdefer self.allocator.destroy(rv);
@@ -1498,16 +1553,14 @@ pub const Environment = struct {
         return rv;
     }
 
-    /// Apply the finalize callback to a value if set
+    /// Passes `val` through the `finalize` callback, if one is set.
     ///
     /// This is called by the compiler/runtime on variable expression results
     /// before they are output.
     ///
-    /// # Arguments
-    /// - `val`: The value to potentially transform
-    ///
-    /// # Returns
-    /// The transformed value if finalize is set, or the original value
+    /// - `val`: The value to potentially transform.
+    /// - Returns: The transformed value if finalize is set (ownership as the
+    ///   callback defines), or `val` itself.
     pub fn applyFinalize(self: *const Self, val: Value) Value {
         if (self.finalize) |finalize_fn| {
             return finalize_fn(self.allocator, val);
@@ -1530,7 +1583,7 @@ const SpontaneousEntry = struct {
 var spontaneous_cache: ?std.StringHashMap(SpontaneousEntry) = null;
 var spontaneous_cache_allocator: ?std.mem.Allocator = null;
 var spontaneous_cache_mutex: std.Io.Mutex = .init;
-const SPONTANEOUS_CACHE_SIZE: usize = 10;
+const spontaneous_cache_size: usize = 10;
 
 fn appendSpontaneousKeyPart(allocator: std.mem.Allocator, key: *std.ArrayList(u8), value: []const u8) !void {
     try key.print(allocator, "{d}:{s}|", .{ value.len, value });
@@ -1661,21 +1714,23 @@ fn clearSpontaneousEntries(cache_allocator: std.mem.Allocator, cache: *std.Strin
     cache.clearRetainingCapacity();
 }
 
-/// Get or create a spontaneous environment with the given configuration
+/// Returns the shared environment for `options`, creating it on first use.
 ///
 /// Spontaneous environments are cached and shared for templates created directly
 /// rather than through an existing environment. This matches Python's behavior
 /// where `Template("...")` uses a shared environment.
 ///
-/// # Arguments
-/// - `allocator`: Memory allocator
-/// - `options`: Environment configuration options
+/// Options carrying a loader, an autoescape function or a finalize callback are
+/// not cacheable: each call then builds a fresh, unshared environment that the
+/// caller owns. The cache holds ten environments and is emptied wholesale when
+/// full, which destroys every environment it held. Thread-safe.
 ///
-/// # Returns
-/// A shared spontaneous environment with the given configuration
-///
-/// # Errors
-/// - `error.OutOfMemory` - Memory allocation failed
+/// - `allocator`: Allocator the environment is drawn from; the first call also
+///   fixes the allocator of the cache itself.
+/// - `options`: Environment configuration options.
+/// - Returns: A shared spontaneous environment with the given configuration,
+///   owned by the cache (or by the caller, when not cacheable); fails with
+///   `error.OutOfMemory`.
 pub fn getSpontaneousEnvironment(allocator: std.mem.Allocator, options: Environment.OverlayOptions) !*Environment {
     if (!spontaneousOptionsAreCacheable(options)) {
         return try createSpontaneousEnvironment(allocator, options, false);
@@ -1705,7 +1760,7 @@ pub fn getSpontaneousEnvironment(allocator: std.mem.Allocator, options: Environm
         allocator.destroy(environment);
     }
 
-    if (spontaneous_cache.?.count() >= SPONTANEOUS_CACHE_SIZE) {
+    if (spontaneous_cache.?.count() >= spontaneous_cache_size) {
         clearSpontaneousEntries(cache_allocator, &spontaneous_cache.?);
     }
 
@@ -1714,8 +1769,12 @@ pub fn getSpontaneousEnvironment(allocator: std.mem.Allocator, options: Environm
     return environment;
 }
 
-/// Clear the spontaneous environment cache
-/// This should be called during application shutdown or when you want to reclaim memory
+/// Destroys every cached spontaneous environment and the cache itself.
+///
+/// This should be called during application shutdown or when you want to reclaim
+/// memory. Environments it returned earlier dangle afterwards.
+///
+/// - `allocator`: Unused; each entry remembers the allocator that owns it.
 pub fn clearSpontaneousCache(allocator: std.mem.Allocator) void {
     _ = allocator; // Entries remember the allocator that owns each environment.
     const mutex_io = std.Io.Threaded.global_single_threaded.io();

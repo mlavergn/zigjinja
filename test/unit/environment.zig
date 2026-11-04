@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const jinja = @import("zigjinja");
 const Environment = jinja.Environment;
 const getSpontaneousEnvironment = jinja.getSpontaneousEnvironment;
@@ -15,7 +14,7 @@ fn destroyOverlay(allocator: std.mem.Allocator, overlay: *Environment) void {
 // ============================================================================
 
 test "environment overlay clones registries and uses ordinary cleanup" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
@@ -27,19 +26,19 @@ test "environment overlay clones registries and uses ordinary cleanup" {
     const overlay_env = try env.overlay(.{});
 
     // Overlay should be marked as overlayed and linked to parent
-    try testing.expect(overlay_env.overlayed);
-    try testing.expectEqual(&env, overlay_env.linked_to.?);
+    try std.testing.expect(overlay_env.overlayed);
+    try std.testing.expectEqual(&env, overlay_env.linked_to.?);
 
     // Overlay should have access to the parent's filter through its owned clone.
-    try testing.expect(overlay_env.getFilter("custom_filter") != null);
+    try std.testing.expect(overlay_env.getFilter("custom_filter") != null);
 
     destroyOverlay(allocator, overlay_env);
     // Parent resources remain valid after overlay cleanup.
-    try testing.expect(env.getFilter("custom_filter") != null);
+    try std.testing.expect(env.getFilter("custom_filter") != null);
 }
 
 test "environment overlay remains valid when parent is destroyed first" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     var env = Environment.init(allocator);
     try env.addFilter("custom_filter", customTestFilter);
     const overlay_env = try env.overlay(.{});
@@ -47,19 +46,19 @@ test "environment overlay remains valid when parent is destroyed first" {
     env.deinit();
     defer destroyOverlay(allocator, overlay_env);
 
-    try testing.expect(overlay_env.getFilter("custom_filter") != null);
+    try std.testing.expect(overlay_env.getFilter("custom_filter") != null);
     try overlay_env.addFilter("overlay_only", customTestFilter);
-    try testing.expect(overlay_env.getFilter("overlay_only") != null);
+    try std.testing.expect(overlay_env.getFilter("overlay_only") != null);
 }
 
 test "environment overlay can override settings" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
 
     // Parent has trim_blocks = false (default)
-    try testing.expect(!env.trim_blocks);
+    try std.testing.expect(!env.trim_blocks);
 
     // Create overlay with different settings
     const overlay_env = try env.overlay(.{
@@ -70,17 +69,17 @@ test "environment overlay can override settings" {
     defer destroyOverlay(allocator, overlay_env);
 
     // Overlay should have overridden settings
-    try testing.expect(overlay_env.trim_blocks);
-    try testing.expect(overlay_env.lstrip_blocks);
-    try testing.expectEqual(true, overlay_env.autoescape.bool);
+    try std.testing.expect(overlay_env.trim_blocks);
+    try std.testing.expect(overlay_env.lstrip_blocks);
+    try std.testing.expectEqual(true, overlay_env.autoescape.bool);
 
     // Parent should be unchanged
-    try testing.expect(!env.trim_blocks);
-    try testing.expect(!env.lstrip_blocks);
+    try std.testing.expect(!env.trim_blocks);
+    try std.testing.expect(!env.lstrip_blocks);
 }
 
 test "environment overlay has its own cache" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
@@ -90,15 +89,15 @@ test "environment overlay has its own cache" {
     defer destroyOverlay(allocator, overlay_env);
 
     // Both should have caches
-    try testing.expect(env.template_cache != null);
-    try testing.expect(overlay_env.template_cache != null);
+    try std.testing.expect(env.template_cache != null);
+    try std.testing.expect(overlay_env.template_cache != null);
 
     // Caches should be different instances
-    try testing.expect(env.template_cache != overlay_env.template_cache);
+    try std.testing.expect(env.template_cache != overlay_env.template_cache);
 }
 
 test "environment overlay can override cache size" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
@@ -110,12 +109,12 @@ test "environment overlay can override cache size" {
     defer destroyOverlay(allocator, overlay_env);
 
     // Overlay should have no cache
-    try testing.expect(overlay_env.template_cache == null);
-    try testing.expectEqual(@as(usize, 0), overlay_env.cache_size);
+    try std.testing.expect(overlay_env.template_cache == null);
+    try std.testing.expectEqual(@as(usize, 0), overlay_env.cache_size);
 }
 
 test "environment overlay can override delimiters" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
@@ -129,14 +128,14 @@ test "environment overlay can override delimiters" {
     });
     defer destroyOverlay(allocator, overlay_env);
 
-    try testing.expectEqualStrings("<%", overlay_env.block_start_string);
-    try testing.expectEqualStrings("%>", overlay_env.block_end_string);
-    try testing.expectEqualStrings("<<", overlay_env.variable_start_string);
-    try testing.expectEqualStrings(">>", overlay_env.variable_end_string);
+    try std.testing.expectEqualStrings("<%", overlay_env.block_start_string);
+    try std.testing.expectEqualStrings("%>", overlay_env.block_end_string);
+    try std.testing.expectEqualStrings("<<", overlay_env.variable_start_string);
+    try std.testing.expectEqualStrings(">>", overlay_env.variable_end_string);
 
     // Parent should be unchanged
-    try testing.expectEqualStrings("{%", env.block_start_string);
-    try testing.expectEqualStrings("%}", env.block_end_string);
+    try std.testing.expectEqualStrings("{%", env.block_start_string);
+    try std.testing.expectEqualStrings("%}", env.block_end_string);
 }
 
 // ============================================================================
@@ -166,26 +165,26 @@ fn uppercaseFinalize(allocator: std.mem.Allocator, val: jinja.Value) jinja.Value
 }
 
 test "environment finalize callback is initially null" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
 
-    try testing.expect(env.finalize == null);
+    try std.testing.expect(env.finalize == null);
 }
 
 test "environment finalize callback can be set" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
 
     env.finalize = nullToEmptyFinalize;
-    try testing.expect(env.finalize != null);
+    try std.testing.expect(env.finalize != null);
 }
 
 test "environment applyFinalize returns value unchanged when no callback" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
@@ -193,11 +192,11 @@ test "environment applyFinalize returns value unchanged when no callback" {
     const val = jinja.Value{ .string = "test" };
     const result = env.applyFinalize(val);
 
-    try testing.expectEqualStrings("test", result.string);
+    try std.testing.expectEqualStrings("test", result.string);
 }
 
 test "environment applyFinalize applies callback when set" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
@@ -208,11 +207,11 @@ test "environment applyFinalize applies callback when set" {
     const null_val = jinja.Value{ .null = {} };
     const result = env.applyFinalize(null_val);
 
-    try testing.expectEqualStrings("", result.string);
+    try std.testing.expectEqualStrings("", result.string);
 }
 
 test "environment overlay inherits finalize from parent" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
@@ -224,11 +223,11 @@ test "environment overlay inherits finalize from parent" {
     defer destroyOverlay(allocator, overlay_env);
 
     // Overlay should have same finalize callback
-    try testing.expectEqual(env.finalize, overlay_env.finalize);
+    try std.testing.expectEqual(env.finalize, overlay_env.finalize);
 }
 
 test "environment overlay can override finalize" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
@@ -242,8 +241,8 @@ test "environment overlay can override finalize" {
     defer destroyOverlay(allocator, overlay_env);
 
     // Overlay should have different finalize
-    try testing.expectEqual(uppercaseFinalize, overlay_env.finalize.?);
-    try testing.expectEqual(nullToEmptyFinalize, env.finalize.?);
+    try std.testing.expectEqual(uppercaseFinalize, overlay_env.finalize.?);
+    try std.testing.expectEqual(nullToEmptyFinalize, env.finalize.?);
 }
 
 // ============================================================================
@@ -251,32 +250,32 @@ test "environment overlay can override finalize" {
 // ============================================================================
 
 test "spontaneous environment is created with default settings" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     defer clearSpontaneousCache(allocator);
 
     const env = try getSpontaneousEnvironment(allocator, .{});
 
     // Should be marked as shared
-    try testing.expect(env.shared);
+    try std.testing.expect(env.shared);
 
     // Should have default settings
-    try testing.expectEqualStrings("{%", env.block_start_string);
-    try testing.expectEqualStrings("%}", env.block_end_string);
+    try std.testing.expectEqualStrings("{%", env.block_start_string);
+    try std.testing.expectEqualStrings("%}", env.block_end_string);
 }
 
 test "spontaneous environment is cached and reused" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     defer clearSpontaneousCache(allocator);
 
     const env1 = try getSpontaneousEnvironment(allocator, .{});
     const env2 = try getSpontaneousEnvironment(allocator, .{});
 
     // Should return the same instance
-    try testing.expectEqual(env1, env2);
+    try std.testing.expectEqual(env1, env2);
 }
 
 test "spontaneous environment with different options creates different instances" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     defer clearSpontaneousCache(allocator);
 
     const env1 = try getSpontaneousEnvironment(allocator, .{});
@@ -285,11 +284,11 @@ test "spontaneous environment with different options creates different instances
     });
 
     // Should be different instances
-    try testing.expect(env1 != env2);
+    try std.testing.expect(env1 != env2);
 }
 
 test "spontaneous environment can have custom delimiters" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     defer clearSpontaneousCache(allocator);
 
     const env = try getSpontaneousEnvironment(allocator, .{
@@ -297,12 +296,12 @@ test "spontaneous environment can have custom delimiters" {
         .block_end_string = "%>",
     });
 
-    try testing.expectEqualStrings("<%", env.block_start_string);
-    try testing.expectEqualStrings("%>", env.block_end_string);
+    try std.testing.expectEqualStrings("<%", env.block_start_string);
+    try std.testing.expectEqualStrings("%>", env.block_end_string);
 }
 
 test "clear spontaneous cache removes all cached environments" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     // Create some spontaneous environments
     _ = try getSpontaneousEnvironment(allocator, .{});
@@ -313,27 +312,27 @@ test "clear spontaneous cache removes all cached environments" {
 
     // Creating a new one should succeed (cache is cleared)
     const env = try getSpontaneousEnvironment(allocator, .{});
-    try testing.expect(env.shared);
+    try std.testing.expect(env.shared);
 
     // Clean up
     clearSpontaneousCache(allocator);
 }
 
 test "spontaneous cache destroys entries with their creating allocators" {
-    clearSpontaneousCache(testing.allocator);
+    clearSpontaneousCache(std.testing.allocator);
     var first_gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     var second_gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
 
     _ = try getSpontaneousEnvironment(first_gpa.allocator(), .{ .trim_blocks = true });
     _ = try getSpontaneousEnvironment(second_gpa.allocator(), .{ .enable_async = true });
-    clearSpontaneousCache(testing.allocator);
+    clearSpontaneousCache(std.testing.allocator);
 
-    try testing.expectEqual(0, first_gpa.deinit());
-    try testing.expectEqual(0, second_gpa.deinit());
+    try std.testing.expectEqual(0, first_gpa.deinit());
+    try std.testing.expectEqual(0, second_gpa.deinit());
 }
 
 test "spontaneous cache key includes behavior-bearing options" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     defer clearSpontaneousCache(allocator);
 
     const base = try getSpontaneousEnvironment(allocator, .{});
@@ -342,38 +341,38 @@ test "spontaneous cache key includes behavior-bearing options" {
     const no_cache = try getSpontaneousEnvironment(allocator, .{ .cache_size = 0 });
     const no_reload = try getSpontaneousEnvironment(allocator, .{ .auto_reload = false });
 
-    try testing.expect(base != newline);
-    try testing.expect(base != async_env);
-    try testing.expect(base != no_cache);
-    try testing.expect(base != no_reload);
-    try testing.expectEqualStrings("\r\n", newline.newline_sequence);
-    try testing.expect(no_cache.template_cache == null);
+    try std.testing.expect(base != newline);
+    try std.testing.expect(base != async_env);
+    try std.testing.expect(base != no_cache);
+    try std.testing.expect(base != no_reload);
+    try std.testing.expectEqualStrings("\r\n", newline.newline_sequence);
+    try std.testing.expect(no_cache.template_cache == null);
 }
 
 test "dynamic spontaneous options bypass the shared cache" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     const first = try getSpontaneousEnvironment(allocator, .{ .finalize = uppercaseFinalize });
     const second = try getSpontaneousEnvironment(allocator, .{ .finalize = uppercaseFinalize });
     defer destroyOverlay(allocator, first);
     defer destroyOverlay(allocator, second);
 
-    try testing.expect(first != second);
-    try testing.expect(!first.shared);
-    try testing.expect(!second.shared);
+    try std.testing.expect(first != second);
+    try std.testing.expect(!first.shared);
+    try std.testing.expect(!second.shared);
 }
 
 test "spontaneous environments own custom configuration strings" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     defer clearSpontaneousCache(allocator);
     const delimiter = try allocator.dupe(u8, "<%");
     const env = try getSpontaneousEnvironment(allocator, .{ .block_start_string = delimiter });
     allocator.free(delimiter);
 
-    try testing.expectEqualStrings("<%", env.block_start_string);
+    try std.testing.expectEqualStrings("<%", env.block_start_string);
 }
 
 test "spontaneous cache eviction cleans all recorded entries" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     defer clearSpontaneousCache(allocator);
     const delimiters = [_][]const u8{ "<%0", "<%1", "<%2", "<%3", "<%4", "<%5", "<%6", "<%7", "<%8", "<%9", "<%10" };
     for (delimiters) |delimiter| {
@@ -386,26 +385,26 @@ test "spontaneous cache eviction cleans all recorded entries" {
 // ============================================================================
 
 test "environment has builtin global functions" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
 
     // Check that builtin globals are registered
-    try testing.expect(env.getGlobal("range") != null);
-    try testing.expect(env.getGlobal("dict") != null);
-    try testing.expect(env.getGlobal("lipsum") != null);
+    try std.testing.expect(env.getGlobal("range") != null);
+    try std.testing.expect(env.getGlobal("dict") != null);
+    try std.testing.expect(env.getGlobal("lipsum") != null);
 }
 
 test "range global function with single argument" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
 
     // Get range global
     const range_val = env.getGlobal("range") orelse return error.TestUnexpectedResult;
-    try testing.expect(range_val == .callable);
+    try std.testing.expect(range_val == .callable);
 
     // Call range(5)
     var args = [_]jinja.Value{jinja.Value{ .integer = 5 }};
@@ -413,15 +412,15 @@ test "range global function with single argument" {
     defer result.deinit(allocator);
 
     // Check result is a list [0, 1, 2, 3, 4]
-    try testing.expect(result == .list);
-    try testing.expectEqual(@as(usize, 5), result.list.items.items.len);
-    try testing.expectEqual(@as(i64, 0), result.list.items.items[0].integer);
-    try testing.expectEqual(@as(i64, 1), result.list.items.items[1].integer);
-    try testing.expectEqual(@as(i64, 4), result.list.items.items[4].integer);
+    try std.testing.expect(result == .list);
+    try std.testing.expectEqual(@as(usize, 5), result.list.items.items.len);
+    try std.testing.expectEqual(@as(i64, 0), result.list.items.items[0].integer);
+    try std.testing.expectEqual(@as(i64, 1), result.list.items.items[1].integer);
+    try std.testing.expectEqual(@as(i64, 4), result.list.items.items[4].integer);
 }
 
 test "range global function with two arguments" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
@@ -438,14 +437,14 @@ test "range global function with two arguments" {
     defer result.deinit(allocator);
 
     // Check result is a list [2, 3, 4, 5, 6]
-    try testing.expect(result == .list);
-    try testing.expectEqual(@as(usize, 5), result.list.items.items.len);
-    try testing.expectEqual(@as(i64, 2), result.list.items.items[0].integer);
-    try testing.expectEqual(@as(i64, 6), result.list.items.items[4].integer);
+    try std.testing.expect(result == .list);
+    try std.testing.expectEqual(@as(usize, 5), result.list.items.items.len);
+    try std.testing.expectEqual(@as(i64, 2), result.list.items.items[0].integer);
+    try std.testing.expectEqual(@as(i64, 6), result.list.items.items[4].integer);
 }
 
 test "range global function with three arguments (step)" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
@@ -463,15 +462,15 @@ test "range global function with three arguments (step)" {
     defer result.deinit(allocator);
 
     // Check result is a list [0, 2, 4, 6, 8]
-    try testing.expect(result == .list);
-    try testing.expectEqual(@as(usize, 5), result.list.items.items.len);
-    try testing.expectEqual(@as(i64, 0), result.list.items.items[0].integer);
-    try testing.expectEqual(@as(i64, 2), result.list.items.items[1].integer);
-    try testing.expectEqual(@as(i64, 8), result.list.items.items[4].integer);
+    try std.testing.expect(result == .list);
+    try std.testing.expectEqual(@as(usize, 5), result.list.items.items.len);
+    try std.testing.expectEqual(@as(i64, 0), result.list.items.items[0].integer);
+    try std.testing.expectEqual(@as(i64, 2), result.list.items.items[1].integer);
+    try std.testing.expectEqual(@as(i64, 8), result.list.items.items[4].integer);
 }
 
 test "range global function with negative step" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
@@ -489,21 +488,21 @@ test "range global function with negative step" {
     defer result.deinit(allocator);
 
     // Check result is a list [10, 8, 6, 4, 2]
-    try testing.expect(result == .list);
-    try testing.expectEqual(@as(usize, 5), result.list.items.items.len);
-    try testing.expectEqual(@as(i64, 10), result.list.items.items[0].integer);
-    try testing.expectEqual(@as(i64, 2), result.list.items.items[4].integer);
+    try std.testing.expect(result == .list);
+    try std.testing.expectEqual(@as(usize, 5), result.list.items.items.len);
+    try std.testing.expectEqual(@as(i64, 10), result.list.items.items[0].integer);
+    try std.testing.expectEqual(@as(i64, 2), result.list.items.items[4].integer);
 }
 
 test "dict global function returns empty dict" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
 
     // Get dict global
     const dict_val = env.getGlobal("dict") orelse return error.TestUnexpectedResult;
-    try testing.expect(dict_val == .callable);
+    try std.testing.expect(dict_val == .callable);
 
     // Call dict() with no arguments
     var args = [_]jinja.Value{};
@@ -511,19 +510,19 @@ test "dict global function returns empty dict" {
     defer result.deinit(allocator);
 
     // Check result is an empty dict
-    try testing.expect(result == .dict);
-    try testing.expectEqual(@as(usize, 0), result.dict.map.count());
+    try std.testing.expect(result == .dict);
+    try std.testing.expectEqual(@as(usize, 0), result.dict.map.count());
 }
 
 test "lipsum global function returns lorem ipsum text" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
 
     // Get lipsum global
     const lipsum_val = env.getGlobal("lipsum") orelse return error.TestUnexpectedResult;
-    try testing.expect(lipsum_val == .callable);
+    try std.testing.expect(lipsum_val == .callable);
 
     // Call lipsum(1, false) - 1 paragraph, no HTML
     var args = [_]jinja.Value{
@@ -534,13 +533,13 @@ test "lipsum global function returns lorem ipsum text" {
     defer result.deinit(allocator);
 
     // Check result is a string containing lorem ipsum
-    try testing.expect(result == .string);
-    try testing.expect(result.string.len > 0);
-    try testing.expect(std.mem.find(u8, result.string, "lorem") != null);
+    try std.testing.expect(result == .string);
+    try std.testing.expect(result.string.len > 0);
+    try std.testing.expect(std.mem.find(u8, result.string, "lorem") != null);
 }
 
 test "lipsum global function with HTML wrapping" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     var env = Environment.init(allocator);
     defer env.deinit();
@@ -557,9 +556,9 @@ test "lipsum global function with HTML wrapping" {
     defer result.deinit(allocator);
 
     // Check result contains HTML paragraph tags
-    try testing.expect(result == .string);
-    try testing.expect(std.mem.find(u8, result.string, "<p>") != null);
-    try testing.expect(std.mem.find(u8, result.string, "</p>") != null);
+    try std.testing.expect(result == .string);
+    try std.testing.expect(std.mem.find(u8, result.string, "<p>") != null);
+    try std.testing.expect(std.mem.find(u8, result.string, "</p>") != null);
 }
 
 // ============================================================================

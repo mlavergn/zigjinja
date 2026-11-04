@@ -123,14 +123,14 @@ const semantics = @import("semantics.zig");
 /// Error set for expression evaluation that combines allocator and template errors
 pub const EvalError = std.mem.Allocator.Error || exceptions.TemplateError || value_mod.CallError || error{ NotImplemented, Overflow, InvalidCharacter };
 
-/// AST node definitions for Jinja templates
-/// This file defines the abstract syntax tree structure matching Jinja2
-///
-/// Organization:
-/// 1. Base types (Node, Stmt, Expr)
-/// 2. Template (root node)
-/// 3. Statements (Output, Block, For, If, CommentStmt, etc.)
-/// 4. Expressions (Name, Literals, BinExpr, UnaryExpr, FilterExpr, Expression union)
+// AST node definitions for Jinja templates
+// This file defines the abstract syntax tree structure matching Jinja2
+//
+// Organization:
+// 1. Base types (Node, Stmt, Expr)
+// 2. Template (root node)
+// 3. Statements (Output, Block, For, If, CommentStmt, etc.)
+// 4. Expressions (Name, Literals, BinExpr, UnaryExpr, FilterExpr, Expression union)
 
 // ============================================================================
 // Base Types
@@ -147,7 +147,12 @@ pub const Node = struct {
 
     const Self = @This();
 
-    /// Deinitialize the node and free any allocated memory
+    /// Deinitialize the node and free any allocated memory.
+    ///
+    /// The base node owns nothing, so this does nothing; the concrete node types free
+    /// their own fields.
+    ///
+    /// - `allocator`: Unused.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         _ = self;
         _ = allocator;
@@ -183,19 +188,30 @@ pub const StmtTag = enum {
 
 /// Base type for all statements
 pub const Stmt = struct {
+    /// Source position.
     base: Node,
     /// Tag identifying the statement type for safe dispatch
     tag: StmtTag,
 
     const Self = @This();
 
+    /// Deinitializes the header alone, which owns nothing.
+    ///
+    /// Use `deinitStmt` to free a statement through its concrete type.
+    ///
+    /// - `allocator`: Unused.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.base.deinit(allocator);
     }
 };
 
-/// Helper function to deinit and destroy a statement based on its tag
-/// Use this instead of directly calling stmt.deinit() when you have a *Stmt
+/// Deinitializes and destroys a statement through its concrete type, chosen by tag.
+///
+/// Use this instead of directly calling stmt.deinit() when you have a *Stmt.
+///
+/// - `stmt`: Statement to free; it must have been created with `allocator`, and is
+///   invalid afterwards.
+/// - `allocator`: Allocator the statement was built with.
 pub fn deinitStmt(stmt: *Stmt, allocator: std.mem.Allocator) void {
     switch (stmt.tag) {
         .output => {
@@ -303,10 +319,14 @@ pub fn deinitStmt(stmt: *Stmt, allocator: std.mem.Allocator) void {
 
 /// Base type for all expressions
 pub const Expr = struct {
+    /// Source position.
     base: Node,
 
     const Self = @This();
 
+    /// Deinitializes the header alone, which owns nothing.
+    ///
+    /// - `allocator`: Unused.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.base.deinit(allocator);
     }
@@ -318,6 +338,7 @@ pub const Expr = struct {
 
 /// Template node - the root of the AST
 pub const Template = struct {
+    /// Source position.
     base: Node,
     /// List of statements in the template body
     body: std.ArrayList(*Stmt),
@@ -328,6 +349,12 @@ pub const Template = struct {
     /// Parent template (if extends)
     parent: ?*Template,
 
+    /// Creates an empty template.
+    ///
+    /// - `allocator`: Allocator the block map is drawn from.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The template, with an empty body and no blocks, name or parent.
     pub fn init(allocator: std.mem.Allocator, lineno: usize, filename: ?[]const u8) Template {
         return Template{
             .base = Node{
@@ -342,6 +369,12 @@ pub const Template = struct {
         };
     }
 
+    /// Frees the body's statements, the block map with its keys, and the name.
+    ///
+    /// Block nodes are freed as part of the body, not through the map. `parent` is
+    /// borrowed and left alone. The template itself is the caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the template was built with.
     pub fn deinit(self: *Template, allocator: std.mem.Allocator) void {
         for (self.body.items) |stmt| {
             // Use type-safe dispatch based on tag
@@ -469,6 +502,7 @@ pub const Template = struct {
 
 /// Output statement - renders expressions (also used for plain text)
 pub const Output = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// Content to output (for plain text) or expressions to render
     content: []const u8,
@@ -477,6 +511,13 @@ pub const Output = struct {
 
     const Self = @This();
 
+    /// Creates an output node for literal template text.
+    ///
+    /// - `allocator`: Allocator `content` is copied into.
+    /// - `content`: Text to emit; copied.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node, owning its copy of `content`; fails only on allocation.
     pub fn initPlainText(allocator: std.mem.Allocator, content: []const u8, lineno: usize, filename: ?[]const u8) !Self {
         return Self{
             .base = Stmt{
@@ -492,6 +533,12 @@ pub const Output = struct {
         };
     }
 
+    /// Creates an output node for `{{ }}` expressions, with an empty expression list.
+    ///
+    /// - `allocator`: Unused; kept so node constructors share one shape.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node, with no content and no expressions.
     pub fn initExpression(allocator: std.mem.Allocator, lineno: usize, filename: ?[]const u8) Self {
         _ = allocator;
         return Self{
@@ -508,6 +555,10 @@ pub const Output = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         if (self.content.len > 0) {
             allocator.free(self.content);
@@ -519,9 +570,16 @@ pub const Output = struct {
         // Self is destroyed by the caller after deinit returns - standard Zig pattern
     }
 
-    /// Evaluate the output node
-    /// Returns string representation of the output
-    /// Context is required for variable resolution in expressions
+    /// Evaluate the output node.
+    ///
+    /// Context is required for variable resolution in expressions. With no
+    /// expressions the node renders its plain text; otherwise it renders each
+    /// expression's string form, concatenated, and the text is not included.
+    ///
+    /// - `ctx`: Render context: anything with `resolve` and `environment`, as
+    ///   `Expression.eval` requires.
+    /// - `allocator`: Allocator the result and intermediate values are drawn from.
+    /// - Returns: String representation of the output, owned by the caller.
     pub fn eval(self: *const Self, ctx: anytype, allocator: std.mem.Allocator) ![]const u8 {
         if (self.nodes.items.len == 0) {
             // Plain text output
@@ -546,6 +604,7 @@ pub const Output = struct {
 
 /// Block statement
 pub const Block = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// Block name
     name: []const u8,
@@ -558,6 +617,13 @@ pub const Block = struct {
 
     const Self = @This();
 
+    /// Creates a `{% block %}` node with an empty body, neither required nor scoped.
+    ///
+    /// - `allocator`: Allocator `name` is copied into.
+    /// - `name`: Block name; copied.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node, owning its copy of `name`; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, name: []const u8, lineno: usize, filename: ?[]const u8) !Self {
         return Self{
             .base = Stmt{
@@ -575,6 +641,10 @@ pub const Block = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         for (self.body.items) |stmt| {
             deinitStmt(stmt, allocator);
@@ -586,12 +656,20 @@ pub const Block = struct {
 
 /// Extends statement
 pub const Extends = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// Template name expression
     template: Expression,
 
     const Self = @This();
 
+    /// Creates an `{% extends %}` node.
+    ///
+    /// - `allocator`: Unused; kept so node constructors share one shape.
+    /// - `template`: Parent template name expression; ownership moves to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(allocator: std.mem.Allocator, template: Expression, lineno: usize, filename: ?[]const u8) Self {
         _ = allocator;
         return Self{
@@ -607,6 +685,10 @@ pub const Extends = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.template.deinit(allocator);
     }
@@ -614,6 +696,7 @@ pub const Extends = struct {
 
 /// Include statement
 pub const Include = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// Template name expression
     template: Expression,
@@ -624,6 +707,13 @@ pub const Include = struct {
 
     const Self = @This();
 
+    /// Creates an `{% include %}` node, with context and not ignoring missing templates.
+    ///
+    /// - `allocator`: Unused; kept so node constructors share one shape.
+    /// - `template`: Included template name expression; ownership moves to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(allocator: std.mem.Allocator, template: Expression, lineno: usize, filename: ?[]const u8) Self {
         _ = allocator;
         return Self{
@@ -641,6 +731,10 @@ pub const Include = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.template.deinit(allocator);
     }
@@ -648,6 +742,7 @@ pub const Include = struct {
 
 /// Import statement
 pub const Import = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// Template name expression
     template: Expression,
@@ -658,6 +753,14 @@ pub const Import = struct {
 
     const Self = @This();
 
+    /// Creates an `{% import ... as target %}` node, without context.
+    ///
+    /// - `allocator`: Allocator `target` is copied into.
+    /// - `template`: Imported template name expression; ownership moves to the node.
+    /// - `target`: Name the module is bound to; copied.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, template: Expression, target: []const u8, lineno: usize, filename: ?[]const u8) !Self {
         return Self{
             .base = Stmt{
@@ -674,6 +777,10 @@ pub const Import = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.template.deinit(allocator);
         allocator.free(self.target);
@@ -682,6 +789,7 @@ pub const Import = struct {
 
 /// From import statement
 pub const FromImport = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// Template name expression
     template: Expression,
@@ -692,6 +800,13 @@ pub const FromImport = struct {
 
     const Self = @This();
 
+    /// Creates a `{% from ... import %}` node with no names yet, without context.
+    ///
+    /// - `allocator`: Unused; kept so node constructors share one shape.
+    /// - `template`: Imported template name expression; ownership moves to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node. Names appended to `imports` must be owned; `deinit` frees them.
     pub fn init(allocator: std.mem.Allocator, template: Expression, lineno: usize, filename: ?[]const u8) Self {
         _ = allocator;
         return Self{
@@ -709,6 +824,10 @@ pub const FromImport = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.template.deinit(allocator);
         for (self.imports.items) |import_name| {
@@ -720,6 +839,7 @@ pub const FromImport = struct {
 
 /// For loop statement
 pub const For = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// Loop variable name
     target: Expression,
@@ -734,6 +854,14 @@ pub const For = struct {
 
     const Self = @This();
 
+    /// Creates a `{% for %}` node with empty bodies and no inline filter.
+    ///
+    /// - `allocator`: Unused; kept so node constructors share one shape.
+    /// - `target`: Loop target expression; ownership moves to the node.
+    /// - `iter`: Iterable expression; ownership moves to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(allocator: std.mem.Allocator, target: Expression, iter: Expression, lineno: usize, filename: ?[]const u8) Self {
         _ = allocator;
         return Self{
@@ -753,6 +881,10 @@ pub const For = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.target.deinit(allocator);
         self.iter.deinit(allocator);
@@ -770,19 +902,28 @@ pub const For = struct {
 
 /// If statement
 pub const If = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// Condition expression
     condition: Expression,
     /// If body statements
     body: std.ArrayList(*Stmt),
-    /// Elif conditions and bodies
+    /// Elif conditions, parallel to `elif_bodies`.
     elif_conditions: std.ArrayList(Expression),
+    /// Elif bodies, one per entry of `elif_conditions`.
     elif_bodies: std.ArrayList(std.ArrayList(*Stmt)),
     /// Else body statements
     else_body: std.ArrayList(*Stmt),
 
     const Self = @This();
 
+    /// Creates an `{% if %}` node with empty bodies and no `elif`s.
+    ///
+    /// - `allocator`: Unused; kept so node constructors share one shape.
+    /// - `condition`: Condition expression; ownership moves to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(allocator: std.mem.Allocator, condition: Expression, lineno: usize, filename: ?[]const u8) Self {
         _ = allocator;
         return Self{
@@ -802,6 +943,10 @@ pub const If = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.condition.deinit(allocator);
         for (self.body.items) |stmt| {
@@ -828,10 +973,16 @@ pub const If = struct {
 
 /// Comment statement - ignored during rendering
 pub const CommentStmt = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
 
     const Self = @This();
 
+    /// Creates a comment node.
+    ///
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(lineno: usize, filename: ?[]const u8) Self {
         return Self{
             .base = Stmt{
@@ -845,12 +996,19 @@ pub const CommentStmt = struct {
         };
     }
 
+    /// Does nothing: the node owns no memory. Present so every node tears down the
+    /// same way.
+    ///
+    /// - `allocator`: Unused.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         _ = self;
         _ = allocator;
     }
 
-    /// Evaluate the comment (returns empty string)
+    /// Evaluate the comment (returns empty string).
+    ///
+    /// - `allocator`: Unused.
+    /// - Returns: An empty static string; freeing it is a no-op.
     pub fn eval(self: *const Self, allocator: std.mem.Allocator) ![]const u8 {
         _ = self;
         _ = allocator;
@@ -860,10 +1018,16 @@ pub const CommentStmt = struct {
 
 /// Continue statement (for loops)
 pub const ContinueStmt = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
 
     const Self = @This();
 
+    /// Creates a `{% continue %}` node.
+    ///
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(lineno: usize, filename: ?[]const u8) Self {
         return Self{
             .base = Stmt{
@@ -877,6 +1041,10 @@ pub const ContinueStmt = struct {
         };
     }
 
+    /// Does nothing: the node owns no memory. Present so every node tears down the
+    /// same way.
+    ///
+    /// - `allocator`: Unused.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         _ = self;
         _ = allocator;
@@ -885,10 +1053,16 @@ pub const ContinueStmt = struct {
 
 /// Break statement (for loops)
 pub const BreakStmt = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
 
     const Self = @This();
 
+    /// Creates a `{% break %}` node.
+    ///
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(lineno: usize, filename: ?[]const u8) Self {
         return Self{
             .base = Stmt{
@@ -902,6 +1076,10 @@ pub const BreakStmt = struct {
         };
     }
 
+    /// Does nothing: the node owns no memory. Present so every node tears down the
+    /// same way.
+    ///
+    /// - `allocator`: Unused.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         _ = self;
         _ = allocator;
@@ -912,12 +1090,19 @@ pub const BreakStmt = struct {
 /// This is used by the `do` extension: {% do expr %}
 /// Matches Python's jinja2.nodes.ExprStmt
 pub const ExprStmt = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// The expression to evaluate
     node: Expression,
 
     const Self = @This();
 
+    /// Creates a `{% do %}` node.
+    ///
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - `node`: Expression to evaluate; ownership moves to the node.
+    /// - Returns: The node.
     pub fn init(lineno: usize, filename: ?[]const u8, node: Expression) Self {
         return Self{
             .base = Stmt{
@@ -932,6 +1117,10 @@ pub const ExprStmt = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.node.deinit(allocator);
     }
@@ -941,10 +1130,16 @@ pub const ExprStmt = struct {
 /// This is used by the `debug` extension: {% debug %}
 /// Matches Python's jinja2.ext.DebugExtension
 pub const DebugStmt = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
 
     const Self = @This();
 
+    /// Creates a `{% debug %}` node.
+    ///
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(lineno: usize, filename: ?[]const u8) Self {
         return Self{
             .base = Stmt{
@@ -958,6 +1153,10 @@ pub const DebugStmt = struct {
         };
     }
 
+    /// Does nothing: the node owns no memory. Present so every node tears down the
+    /// same way.
+    ///
+    /// - `allocator`: Unused.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         _ = self;
         _ = allocator;
@@ -966,11 +1165,19 @@ pub const DebugStmt = struct {
 
 /// Macro argument definition
 pub const MacroArg = struct {
+    /// Parameter name; owned.
     name: []const u8,
+    /// Default value expression, or null when the parameter is required; owned.
     default_value: ?Expression,
 
     const Self = @This();
 
+    /// Creates a macro parameter.
+    ///
+    /// - `allocator`: Allocator `name` is copied into.
+    /// - `name`: Parameter name; copied.
+    /// - `default_value`: Default value expression, or null; ownership moves to the argument.
+    /// - Returns: The argument; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, name: []const u8, default_value: ?Expression) !Self {
         return Self{
             .name = try allocator.dupe(u8, name),
@@ -978,6 +1185,9 @@ pub const MacroArg = struct {
         };
     }
 
+    /// Frees the name and the default value expression.
+    ///
+    /// - `allocator`: Allocator the argument was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         allocator.free(self.name);
         if (self.default_value) |*default_val| {
@@ -988,6 +1198,7 @@ pub const MacroArg = struct {
 
 /// Macro statement
 pub const Macro = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// Macro name
     name: []const u8,
@@ -1004,6 +1215,13 @@ pub const Macro = struct {
 
     const Self = @This();
 
+    /// Creates a `{% macro %}` node with no parameters and an empty body.
+    ///
+    /// - `allocator`: Allocator `name` is copied into.
+    /// - `name`: Macro name; copied.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, name: []const u8, lineno: usize, filename: ?[]const u8) !Self {
         return Self{
             .base = Stmt{
@@ -1022,6 +1240,10 @@ pub const Macro = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         allocator.free(self.name);
         for (self.args.items) |*arg| {
@@ -1037,6 +1259,7 @@ pub const Macro = struct {
 
 /// Call statement (macro call)
 pub const Call = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// Macro name expression
     macro_expr: Expression,
@@ -1047,6 +1270,13 @@ pub const Call = struct {
 
     const Self = @This();
 
+    /// Creates a call node with no arguments.
+    ///
+    /// - `allocator`: Allocator the keyword-argument map is drawn from.
+    /// - `macro_expr`: Callee expression; ownership moves to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node. Keys put in `kwargs` must be owned; `deinit` frees them.
     pub fn init(allocator: std.mem.Allocator, macro_expr: Expression, lineno: usize, filename: ?[]const u8) Self {
         return Self{
             .base = Stmt{
@@ -1063,6 +1293,10 @@ pub const Call = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.macro_expr.deinit(allocator);
         for (self.args.items) |*arg| {
@@ -1080,6 +1314,7 @@ pub const Call = struct {
 
 /// Call block statement (call macro with body)
 pub const CallBlock = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// Call expression
     call_expr: Expression,
@@ -1088,6 +1323,13 @@ pub const CallBlock = struct {
 
     const Self = @This();
 
+    /// Creates a `{% call %}` block node with an empty body.
+    ///
+    /// - `allocator`: Unused; kept so node constructors share one shape.
+    /// - `call_expr`: Call expression; ownership moves to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(allocator: std.mem.Allocator, call_expr: Expression, lineno: usize, filename: ?[]const u8) Self {
         _ = allocator; // Reserved for potential string duplication
         return Self{
@@ -1104,6 +1346,10 @@ pub const CallBlock = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.call_expr.deinit(allocator);
         for (self.body.items) |stmt| {
@@ -1117,6 +1363,7 @@ pub const CallBlock = struct {
 /// Supports both simple assignment ({% set x = val %}) and namespace attribute
 /// assignment ({% set ns.attr = val %}) for Jinja2 namespace() compatibility.
 pub const Set = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// Variable name (for simple) or namespace name (for namespace attr)
     name: []const u8,
@@ -1129,6 +1376,14 @@ pub const Set = struct {
 
     const Self = @This();
 
+    /// Creates a `{% set name = value %}` node.
+    ///
+    /// - `allocator`: Allocator `name` is copied into.
+    /// - `name`: Variable name; copied.
+    /// - `value`: Value expression; ownership moves to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node, with no attribute target and no body; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, name: []const u8, value: Expression, lineno: usize, filename: ?[]const u8) !Self {
         return Self{
             .base = Stmt{
@@ -1146,7 +1401,15 @@ pub const Set = struct {
         };
     }
 
-    /// Initialize with namespace attribute target (e.g., {% set ns.attr = val %})
+    /// Initialize with namespace attribute target (e.g., {% set ns.attr = val %}).
+    ///
+    /// - `allocator`: Allocator `name` and `attr` are copied into.
+    /// - `name`: Namespace variable name; copied.
+    /// - `attr`: Attribute assigned on the namespace; copied.
+    /// - `value`: Value expression; ownership moves to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node, with no body; fails only on allocation.
     pub fn initWithAttr(allocator: std.mem.Allocator, name: []const u8, attr: []const u8, value: Expression, lineno: usize, filename: ?[]const u8) !Self {
         return Self{
             .base = Stmt{
@@ -1164,6 +1427,10 @@ pub const Set = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         allocator.free(self.name);
         if (self.target_attr) |attr| {
@@ -1181,6 +1448,7 @@ pub const Set = struct {
 
 /// With statement (scoped variables)
 pub const With = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// Target variable names
     targets: std.ArrayList([]const u8),
@@ -1191,6 +1459,12 @@ pub const With = struct {
 
     const Self = @This();
 
+    /// Creates a `{% with %}` node with no bindings and an empty body.
+    ///
+    /// - `allocator`: Unused; kept so node constructors share one shape.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node. Names appended to `targets` must be owned; `deinit` frees them.
     pub fn init(allocator: std.mem.Allocator, lineno: usize, filename: ?[]const u8) Self {
         _ = allocator;
         return Self{
@@ -1208,6 +1482,10 @@ pub const With = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         for (self.targets.items) |target| {
             allocator.free(target);
@@ -1226,6 +1504,7 @@ pub const With = struct {
 
 /// Filter block statement
 pub const FilterBlock = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// Filter expression
     filter_expr: Expression,
@@ -1234,6 +1513,13 @@ pub const FilterBlock = struct {
 
     const Self = @This();
 
+    /// Creates a `{% filter %}` block node with an empty body.
+    ///
+    /// - `allocator`: Unused; kept so node constructors share one shape.
+    /// - `filter_expr`: Filter chain expression; ownership moves to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(allocator: std.mem.Allocator, filter_expr: Expression, lineno: usize, filename: ?[]const u8) Self {
         _ = allocator;
         return Self{
@@ -1250,6 +1536,10 @@ pub const FilterBlock = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.filter_expr.deinit(allocator);
         for (self.body.items) |stmt| {
@@ -1261,6 +1551,7 @@ pub const FilterBlock = struct {
 
 /// Autoescape block statement
 pub const Autoescape = struct {
+    /// Statement header; a `*Stmt` to it is cast back to this type by tag.
     base: Stmt,
     /// Autoescape expression (evaluates to bool)
     enabled: Expression,
@@ -1269,6 +1560,13 @@ pub const Autoescape = struct {
 
     const Self = @This();
 
+    /// Creates an `{% autoescape %}` block node with an empty body.
+    ///
+    /// - `allocator`: Unused; kept so node constructors share one shape.
+    /// - `enabled`: Expression deciding whether escaping is on; ownership moves to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(allocator: std.mem.Allocator, enabled: Expression, lineno: usize, filename: ?[]const u8) Self {
         _ = allocator;
         return Self{
@@ -1285,6 +1583,10 @@ pub const Autoescape = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.enabled.deinit(allocator);
         // Clean up body statements - we own them and need to free them
@@ -1302,6 +1604,7 @@ pub const Autoescape = struct {
 
 /// Name expression - variable reference
 pub const Name = struct {
+    /// Source position.
     base: Node,
     /// Variable name
     name: []const u8,
@@ -1310,12 +1613,21 @@ pub const Name = struct {
 
     const Self = @This();
 
+    /// How a name is used: read (`load`), assigned (`store`), or bound as a parameter (`param`).
     pub const NameContext = enum {
         load,
         store,
         param,
     };
 
+    /// Creates a name reference.
+    ///
+    /// - `allocator`: Allocator `name` is copied into.
+    /// - `name`: Variable name; copied.
+    /// - `ctx`: How the name is used.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, name: []const u8, ctx: NameContext, lineno: usize, filename: ?[]const u8) !Self {
         return Self{
             .base = Node{
@@ -1328,6 +1640,10 @@ pub const Name = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         allocator.free(self.name);
     }
@@ -1335,10 +1651,15 @@ pub const Name = struct {
 
 /// Literal expression base
 pub const Literal = struct {
+    /// Source position.
     base: Node,
 
     const Self = @This();
 
+    /// Does nothing: the node owns no memory. Present so every node tears down the
+    /// same way.
+    ///
+    /// - `allocator`: Unused.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         _ = self;
         _ = allocator;
@@ -1347,12 +1668,23 @@ pub const Literal = struct {
 
 /// String literal expression
 pub const StringLiteral = struct {
+    /// Source position.
     base: Node,
     /// String value (without quotes)
     value: []const u8,
 
     const Self = @This();
 
+    /// Creates a string literal, processing its escape sequences.
+    ///
+    /// `\n`, `\r`, `\t`, `\\`, `\'`, `\"` and `\0` are decoded; any other
+    /// backslash is kept as written.
+    ///
+    /// - `allocator`: Allocator the decoded value is drawn from.
+    /// - `val`: Literal text without its quotes; escapes still encoded.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node, owning the decoded value; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, val: []const u8, lineno: usize, filename: ?[]const u8) !Self {
         // Process escape sequences in the string
         const unescaped = try unescapeString(allocator, val);
@@ -1432,11 +1764,18 @@ pub const StringLiteral = struct {
         return try result.toOwnedSlice(allocator);
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         allocator.free(self.value);
     }
 
-    /// Evaluate the string literal
+    /// Evaluate the string literal.
+    ///
+    /// - `allocator`: Allocator the copy is drawn from.
+    /// - Returns: A string value holding a copy of the literal, owned by the caller.
     pub fn eval(self: *const Self, allocator: std.mem.Allocator) !value_mod.Value {
         return value_mod.Value{ .string = try allocator.dupe(u8, self.value) };
     }
@@ -1444,12 +1783,19 @@ pub const StringLiteral = struct {
 
 /// Integer literal expression
 pub const IntegerLiteral = struct {
+    /// Source position.
     base: Node,
     /// Integer value
     value: i64,
 
     const Self = @This();
 
+    /// Creates an integer literal.
+    ///
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - `val`: The literal's value.
+    /// - Returns: The node.
     pub fn init(lineno: usize, filename: ?[]const u8, val: i64) Self {
         return Self{
             .base = Node{
@@ -1461,12 +1807,19 @@ pub const IntegerLiteral = struct {
         };
     }
 
+    /// Does nothing: the node owns no memory. Present so every node tears down the
+    /// same way.
+    ///
+    /// - `allocator`: Unused.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         _ = self;
         _ = allocator;
     }
 
-    /// Evaluate the integer literal
+    /// Evaluate the integer literal.
+    ///
+    /// - `allocator`: Unused.
+    /// - Returns: An integer value; never fails.
     pub fn eval(self: *const Self, allocator: std.mem.Allocator) !value_mod.Value {
         _ = allocator;
         return value_mod.Value{ .integer = self.value };
@@ -1475,12 +1828,19 @@ pub const IntegerLiteral = struct {
 
 /// Boolean literal expression
 pub const BooleanLiteral = struct {
+    /// Source position.
     base: Node,
     /// Boolean value
     value: bool,
 
     const Self = @This();
 
+    /// Creates a boolean literal.
+    ///
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - `val`: The literal's value.
+    /// - Returns: The node.
     pub fn init(lineno: usize, filename: ?[]const u8, val: bool) Self {
         return Self{
             .base = Node{
@@ -1492,12 +1852,19 @@ pub const BooleanLiteral = struct {
         };
     }
 
+    /// Does nothing: the node owns no memory. Present so every node tears down the
+    /// same way.
+    ///
+    /// - `allocator`: Unused.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         _ = self;
         _ = allocator;
     }
 
-    /// Evaluate the boolean literal
+    /// Evaluate the boolean literal.
+    ///
+    /// - `allocator`: Unused.
+    /// - Returns: A boolean value; never fails.
     pub fn eval(self: *const Self, allocator: std.mem.Allocator) !value_mod.Value {
         _ = allocator;
         return value_mod.Value{ .boolean = self.value };
@@ -1506,12 +1873,19 @@ pub const BooleanLiteral = struct {
 
 /// Float literal expression
 pub const FloatLiteral = struct {
+    /// Source position.
     base: Node,
     /// Float value
     value: f64,
 
     const Self = @This();
 
+    /// Creates a float literal.
+    ///
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - `val`: The literal's value.
+    /// - Returns: The node.
     pub fn init(lineno: usize, filename: ?[]const u8, val: f64) Self {
         return Self{
             .base = Node{
@@ -1523,12 +1897,19 @@ pub const FloatLiteral = struct {
         };
     }
 
+    /// Does nothing: the node owns no memory. Present so every node tears down the
+    /// same way.
+    ///
+    /// - `allocator`: Unused.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         _ = self;
         _ = allocator;
     }
 
-    /// Evaluate the float literal
+    /// Evaluate the float literal.
+    ///
+    /// - `allocator`: Unused.
+    /// - Returns: A float value; never fails.
     pub fn eval(self: *const Self, allocator: std.mem.Allocator) !value_mod.Value {
         _ = allocator;
         return value_mod.Value{ .float = self.value };
@@ -1537,10 +1918,16 @@ pub const FloatLiteral = struct {
 
 /// Null literal expression (null, none, None)
 pub const NullLiteral = struct {
+    /// Source position.
     base: Node,
 
     const Self = @This();
 
+    /// Creates a null literal.
+    ///
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(lineno: usize, filename: ?[]const u8) Self {
         return Self{
             .base = Node{
@@ -1551,12 +1938,19 @@ pub const NullLiteral = struct {
         };
     }
 
+    /// Does nothing: the node owns no memory. Present so every node tears down the
+    /// same way.
+    ///
+    /// - `allocator`: Unused.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         _ = self;
         _ = allocator;
     }
 
-    /// Evaluate the null literal
+    /// Evaluate the null literal.
+    ///
+    /// - `allocator`: Unused.
+    /// - Returns: The null value; never fails.
     pub fn eval(self: *const Self, allocator: std.mem.Allocator) !value_mod.Value {
         _ = self;
         _ = allocator;
@@ -1566,12 +1960,18 @@ pub const NullLiteral = struct {
 
 /// List literal expression [a, b, c]
 pub const ListLiteral = struct {
+    /// Source position.
     base: Node,
     /// Elements in the list
     elements: std.ArrayList(Expression),
 
     const Self = @This();
 
+    /// Creates an empty list literal.
+    ///
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(lineno: usize, filename: ?[]const u8) Self {
         return Self{
             .base = Node{
@@ -1583,6 +1983,10 @@ pub const ListLiteral = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         for (self.elements.items) |*elem| {
             elem.deinit(allocator);
@@ -1594,12 +1998,20 @@ pub const ListLiteral = struct {
 /// A dict literal, `{key: value, ...}`. Keys and values pair up by index,
 /// in source order, which is also the order the dict iterates in.
 pub const DictLiteral = struct {
+    /// Source position.
     base: Node,
+    /// Key expressions, in source order.
     keys: std.ArrayList(Expression),
+    /// Value expressions, one per key.
     values: std.ArrayList(Expression),
 
     const Self = @This();
 
+    /// Creates an empty dict literal.
+    ///
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(lineno: usize, filename: ?[]const u8) Self {
         return Self{
             .base = Node{
@@ -1612,6 +2024,10 @@ pub const DictLiteral = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         for (self.keys.items) |*key| key.deinit(allocator);
         for (self.values.items) |*val| val.deinit(allocator);
@@ -1622,6 +2038,7 @@ pub const DictLiteral = struct {
 
 /// Binary expression
 pub const BinExpr = struct {
+    /// Source position.
     base: Node,
     /// Left operand
     left: Expression,
@@ -1633,6 +2050,10 @@ pub const BinExpr = struct {
     const Self = @This();
     const TokenKind = @import("lexer.zig").TokenKind;
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.left.deinit(allocator);
         self.right.deinit(allocator);
@@ -1641,6 +2062,7 @@ pub const BinExpr = struct {
 
 /// Unary expression
 pub const UnaryExpr = struct {
+    /// Source position.
     base: Node,
     /// Operand
     node: Expression,
@@ -1650,6 +2072,10 @@ pub const UnaryExpr = struct {
     const Self = @This();
     const TokenKind = @import("lexer.zig").TokenKind;
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.node.deinit(allocator);
     }
@@ -1657,6 +2083,7 @@ pub const UnaryExpr = struct {
 
 /// Filter expression - applies a filter to an expression
 pub const FilterExpr = struct {
+    /// Source position.
     base: Node,
     /// Expression to filter
     node: Expression,
@@ -1669,6 +2096,17 @@ pub const FilterExpr = struct {
 
     const Self = @This();
 
+    /// Creates a filter application with no arguments.
+    ///
+    /// Unlike the other nodes, the name is taken over rather than copied.
+    ///
+    /// - `allocator`: Allocator the keyword-argument map is drawn from.
+    /// - `node`: Expression being filtered; ownership moves to the node.
+    /// - `name`: Filter name; must be allocated with `allocator`, and ownership moves
+    ///   to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node. Keys put in `kwargs` must be owned; `deinit` frees them.
     pub fn init(allocator: std.mem.Allocator, node: Expression, name: []const u8, lineno: usize, filename: ?[]const u8) !Self {
         return Self{
             .base = Node.init(.filter_expr, lineno, filename, null),
@@ -1679,6 +2117,10 @@ pub const FilterExpr = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.node.deinit(allocator);
         allocator.free(self.name);
@@ -1698,6 +2140,7 @@ pub const FilterExpr = struct {
 
 /// Get attribute expression - access object attribute (obj.attr)
 pub const Getattr = struct {
+    /// Source position.
     base: Node,
     /// Object expression
     node: Expression,
@@ -1706,6 +2149,14 @@ pub const Getattr = struct {
 
     const Self = @This();
 
+    /// Creates an attribute access, `node.attr`.
+    ///
+    /// - `allocator`: Allocator `attr` is copied into.
+    /// - `node`: Object expression; ownership moves to the node.
+    /// - `attr`: Attribute name; copied.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, node: Expression, attr: []const u8, lineno: usize, filename: ?[]const u8) !Self {
         return Self{
             .base = Node{
@@ -1718,6 +2169,10 @@ pub const Getattr = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.node.deinit(allocator);
         allocator.free(self.attr);
@@ -1726,6 +2181,7 @@ pub const Getattr = struct {
 
 /// Get item expression - access list/dict item (obj[index])
 pub const Getitem = struct {
+    /// Source position.
     base: Node,
     /// Object expression
     node: Expression,
@@ -1734,6 +2190,13 @@ pub const Getitem = struct {
 
     const Self = @This();
 
+    /// Creates a subscript, `node[arg]`.
+    ///
+    /// - `node`: Object expression; ownership moves to the node.
+    /// - `arg`: Index, key or slice expression; ownership moves to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(node: Expression, arg: Expression, lineno: usize, filename: ?[]const u8) Self {
         return Self{
             .base = Node{
@@ -1746,6 +2209,10 @@ pub const Getitem = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.node.deinit(allocator);
         self.arg.deinit(allocator);
@@ -1754,6 +2221,7 @@ pub const Getitem = struct {
 
 /// Test expression - applies a test to an expression (value is test)
 pub const TestExpr = struct {
+    /// Source position.
     base: Node,
     /// Expression to test
     node: Expression,
@@ -1764,6 +2232,14 @@ pub const TestExpr = struct {
 
     const Self = @This();
 
+    /// Creates a test application, `node is name`, with no arguments.
+    ///
+    /// - `allocator`: Allocator `name` is copied into.
+    /// - `node`: Expression being tested; ownership moves to the node.
+    /// - `name`: Test name; copied.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, node: Expression, name: []const u8, lineno: usize, filename: ?[]const u8) !Self {
         return Self{
             .base = Node{
@@ -1777,6 +2253,10 @@ pub const TestExpr = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.node.deinit(allocator);
         allocator.free(self.name);
@@ -1789,6 +2269,7 @@ pub const TestExpr = struct {
 
 /// Conditional expression (x if y else z)
 pub const CondExpr = struct {
+    /// Source position.
     base: Node,
     /// Condition expression
     condition: Expression,
@@ -1799,6 +2280,14 @@ pub const CondExpr = struct {
 
     const Self = @This();
 
+    /// Creates a conditional expression, `true_expr if condition else false_expr`.
+    ///
+    /// - `condition`: Condition; ownership moves to the node.
+    /// - `true_expr`: Value when the condition is truthy; ownership moves to the node.
+    /// - `false_expr`: Value otherwise; ownership moves to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(condition: Expression, true_expr: Expression, false_expr: Expression, lineno: usize, filename: ?[]const u8) Self {
         return Self{
             .base = Node{
@@ -1812,6 +2301,10 @@ pub const CondExpr = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.condition.deinit(allocator);
         self.true_expr.deinit(allocator);
@@ -1821,6 +2314,7 @@ pub const CondExpr = struct {
 
 /// Function call expression
 pub const CallExpr = struct {
+    /// Source position.
     base: Node,
     /// Function expression (name or attribute access)
     func: Expression,
@@ -1831,6 +2325,13 @@ pub const CallExpr = struct {
 
     const Self = @This();
 
+    /// Creates a call expression with no arguments.
+    ///
+    /// - `allocator`: Allocator the keyword-argument map is drawn from.
+    /// - `func`: Callee expression; ownership moves to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node. Keys put in `kwargs` must be owned; `deinit` frees them.
     pub fn init(allocator: std.mem.Allocator, func: Expression, lineno: usize, filename: ?[]const u8) Self {
         return Self{
             .base = Node{
@@ -1844,6 +2345,10 @@ pub const CallExpr = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         self.func.deinit(allocator);
         for (self.args.items) |*arg| {
@@ -1862,6 +2367,7 @@ pub const CallExpr = struct {
 /// Namespace reference expression - reference to a namespace value assignment
 /// Used for accessing attributes of namespace objects (e.g., imported template namespaces)
 pub const NSRef = struct {
+    /// Source position.
     base: Node,
     /// Namespace name
     name: []const u8,
@@ -1870,6 +2376,14 @@ pub const NSRef = struct {
 
     const Self = @This();
 
+    /// Creates a namespace reference, `name.attr`.
+    ///
+    /// - `allocator`: Allocator `name` and `attr` are copied into.
+    /// - `name`: Namespace name; copied.
+    /// - `attr`: Attribute name; copied.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, name: []const u8, attr: []const u8, lineno: usize, filename: ?[]const u8) !Self {
         return Self{
             .base = Node{
@@ -1882,6 +2396,10 @@ pub const NSRef = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         allocator.free(self.name);
         allocator.free(self.attr);
@@ -1890,6 +2408,7 @@ pub const NSRef = struct {
 
 /// Slice expression - slicing syntax [start:end:step]
 pub const Slice = struct {
+    /// Source position.
     base: Node,
     /// Start expression (optional)
     start: ?Expression,
@@ -1900,6 +2419,14 @@ pub const Slice = struct {
 
     const Self = @This();
 
+    /// Creates a slice, `[start:stop:step]`.
+    ///
+    /// - `start`: Start expression, or null; ownership moves to the node.
+    /// - `stop`: Stop expression, or null; ownership moves to the node.
+    /// - `step`: Step expression, or null; ownership moves to the node.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(start: ?Expression, stop: ?Expression, step: ?Expression, lineno: usize, filename: ?[]const u8) Self {
         return Self{
             .base = Node{
@@ -1913,6 +2440,10 @@ pub const Slice = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         if (self.start) |*s| s.deinit(allocator);
         if (self.stop) |*s| s.deinit(allocator);
@@ -1923,12 +2454,19 @@ pub const Slice = struct {
 /// Concat expression - concatenates list of expressions after converting to strings
 /// This is an optimization node for string concatenation
 pub const Concat = struct {
+    /// Source position.
     base: Node,
     /// List of expressions to concatenate
     nodes: std.ArrayList(Expression),
 
     const Self = @This();
 
+    /// Creates an empty concatenation.
+    ///
+    /// - `allocator`: Unused; kept so node constructors share one shape.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(allocator: std.mem.Allocator, lineno: usize, filename: ?[]const u8) Self {
         _ = allocator;
         return Self{
@@ -1941,6 +2479,10 @@ pub const Concat = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         for (self.nodes.items) |*node| {
             node.deinit(allocator);
@@ -1952,12 +2494,20 @@ pub const Concat = struct {
 /// Environment attribute expression - loads an attribute from the environment object
 /// Useful for extensions that want to call callbacks stored on the environment
 pub const EnvironmentAttribute = struct {
+    /// Source position.
     base: Node,
     /// Attribute name
     name: []const u8,
 
     const Self = @This();
 
+    /// Creates an environment attribute node.
+    ///
+    /// - `allocator`: Allocator `name` is copied into.
+    /// - `name`: Attribute name; copied.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, name: []const u8, lineno: usize, filename: ?[]const u8) !Self {
         return Self{
             .base = Node{
@@ -1969,6 +2519,10 @@ pub const EnvironmentAttribute = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         allocator.free(self.name);
     }
@@ -1977,6 +2531,7 @@ pub const EnvironmentAttribute = struct {
 /// Extension attribute expression - returns attribute of an extension bound to the environment
 /// The identifier is the identifier of the Extension
 pub const ExtensionAttribute = struct {
+    /// Source position.
     base: Node,
     /// Extension identifier
     identifier: []const u8,
@@ -1985,6 +2540,14 @@ pub const ExtensionAttribute = struct {
 
     const Self = @This();
 
+    /// Creates an extension attribute node.
+    ///
+    /// - `allocator`: Allocator `identifier` and `name` are copied into.
+    /// - `identifier`: Extension identifier; copied.
+    /// - `name`: Attribute name; copied.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, identifier: []const u8, name: []const u8, lineno: usize, filename: ?[]const u8) !Self {
         return Self{
             .base = Node{
@@ -1997,6 +2560,10 @@ pub const ExtensionAttribute = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         allocator.free(self.identifier);
         allocator.free(self.name);
@@ -2006,12 +2573,20 @@ pub const ExtensionAttribute = struct {
 /// Imported name expression - returns imported name on evaluation
 /// Imports are optimized by the compiler so there is no need to assign them to local variables
 pub const ImportedName = struct {
+    /// Source position.
     base: Node,
     /// Import name (e.g., "cgi.escape")
     importname: []const u8,
 
     const Self = @This();
 
+    /// Creates an imported name node.
+    ///
+    /// - `allocator`: Allocator `importname` is copied into.
+    /// - `importname`: Import name; copied.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, importname: []const u8, lineno: usize, filename: ?[]const u8) !Self {
         return Self{
             .base = Node{
@@ -2023,6 +2598,10 @@ pub const ImportedName = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         allocator.free(self.importname);
     }
@@ -2032,12 +2611,20 @@ pub const ImportedName = struct {
 /// Cannot be created directly - use parser's free_identifier method
 /// This identifier is not available from the template and is not treated specially by the compiler
 pub const InternalName = struct {
+    /// Source position.
     base: Node,
     /// Internal name
     name: []const u8,
 
     const Self = @This();
 
+    /// Creates an internal name node.
+    ///
+    /// - `allocator`: Allocator `name` is copied into.
+    /// - `name`: Internal name; copied.
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, name: []const u8, lineno: usize, filename: ?[]const u8) !Self {
         return Self{
             .base = Node{
@@ -2049,6 +2636,10 @@ pub const InternalName = struct {
         };
     }
 
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         allocator.free(self.name);
     }
@@ -2057,10 +2648,16 @@ pub const InternalName = struct {
 /// Context reference expression - returns the current template context
 /// Can be used like a Name node and will return the current Context object
 pub const ContextReference = struct {
+    /// Source position.
     base: Node,
 
     const Self = @This();
 
+    /// Creates a context reference node.
+    ///
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(lineno: usize, filename: ?[]const u8) Self {
         return Self{
             .base = Node{
@@ -2071,6 +2668,10 @@ pub const ContextReference = struct {
         };
     }
 
+    /// Does nothing: the node owns no memory. Present so every node tears down the
+    /// same way.
+    ///
+    /// - `allocator`: Unused.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         _ = self;
         _ = allocator;
@@ -2080,10 +2681,16 @@ pub const ContextReference = struct {
 /// Derived context reference expression - returns current template context including locals
 /// Behaves exactly like ContextReference, but includes local variables (e.g., from a for loop)
 pub const DerivedContextReference = struct {
+    /// Source position.
     base: Node,
 
     const Self = @This();
 
+    /// Creates a derived context reference node.
+    ///
+    /// - `lineno`: Source line the node starts on.
+    /// - `filename`: Template name for error reporting, or null; borrowed.
+    /// - Returns: The node.
     pub fn init(lineno: usize, filename: ?[]const u8) Self {
         return Self{
             .base = Node{
@@ -2094,6 +2701,10 @@ pub const DerivedContextReference = struct {
         };
     }
 
+    /// Does nothing: the node owns no memory. Present so every node tears down the
+    /// same way.
+    ///
+    /// - `allocator`: Unused.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         _ = self;
         _ = allocator;
@@ -2129,6 +2740,11 @@ pub const Expression = union(enum) {
     context_reference: *ContextReference,
     derived_context_reference: *DerivedContextReference,
 
+    /// Deinitializes and destroys the node the expression points at, recursively.
+    ///
+    /// The `Expression` value itself is not freed; it is usually held by value in its parent.
+    ///
+    /// - `allocator`: Allocator the node was built with.
     pub fn deinit(self: *const Expression, allocator: std.mem.Allocator) void {
         switch (self.*) {
             .string_literal => |lit| {
@@ -2234,8 +2850,19 @@ pub const Expression = union(enum) {
         }
     }
 
-    /// Evaluate expression with context
-    /// Context is required for variable resolution, filters, tests, etc.
+    /// Evaluate expression with context.
+    ///
+    /// Context is required for variable resolution, filters, tests, etc. This is the
+    /// AST nodes' own minimal evaluator; the `Compiler` is the full one. Calls are not
+    /// executed: a macro or filter called by name yields undefined, and a global yields
+    /// its value uncalled.
+    ///
+    /// - `ctx`: Render context: anything with `resolve`, `environment` and `getMacro`.
+    /// - `allocator`: Allocator the result and intermediate values are drawn from.
+    /// - Returns: The value, owned by the caller. Fails with `error.NotImplemented` for
+    ///   slices, environment, extension and internal names; `error.RuntimeError` for an
+    ///   unknown filter, test or operator; `error.UndefinedError` for a missing
+    ///   namespace or imported name, or a strict undefined attribute access.
     pub fn eval(self: *const Expression, ctx: anytype, allocator: std.mem.Allocator) EvalError!value_mod.Value {
         return switch (self.*) {
             .string_literal => |lit| try lit.eval(allocator),

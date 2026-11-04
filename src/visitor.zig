@@ -53,15 +53,23 @@ const context = @import("context.zig");
 const environment = @import("environment.zig");
 const value_mod = @import("value.zig");
 
-/// Visitor pattern for traversing and evaluating AST nodes
-/// This provides a clean way to visit different node types without unsafe casts
+/// Minimal AST evaluator: renders plain output and literal expressions.
+///
+/// Statements other than output and comments, and expressions other than literals,
+/// render as the empty string; `Compiler` is the full interpreter.
 pub const Visitor = struct {
+    /// Allocator every visit result is drawn from.
     allocator: std.mem.Allocator,
+    /// Environment the visitor renders under; borrowed.
     environment: *environment.Environment,
 
     const Self = @This();
 
-    /// Initialize a new visitor
+    /// Creates a visitor over `env`.
+    ///
+    /// - `allocator`: Allocator every visit result is drawn from.
+    /// - `env`: Environment to render under; borrowed and must outlive the visitor.
+    /// - Returns: The visitor; it owns nothing and needs no deinit.
     pub fn init(allocator: std.mem.Allocator, env: *environment.Environment) Self {
         return Self{
             .allocator = allocator,
@@ -69,7 +77,11 @@ pub const Visitor = struct {
         };
     }
 
-    /// Visit a Template node
+    /// Renders every statement of `node`'s body, concatenated in order.
+    ///
+    /// - `node`: Template root to render.
+    /// - `ctx`: Render context.
+    /// - Returns: The rendered text, owned by the caller; fails only on allocation.
     pub fn visitTemplate(self: *Self, node: *nodes.Template, ctx: *context.Context) ![]const u8 {
         var output = std.ArrayList(u8).empty;
         defer output.deinit(self.allocator);
@@ -84,8 +96,13 @@ pub const Visitor = struct {
         return try output.toOwnedSlice(self.allocator);
     }
 
-    /// Visit a Statement node
-    /// Uses type-safe dispatch based on statement tag
+    /// Renders one statement, dispatching on its tag.
+    ///
+    /// Only `.output` produces text; comments and every other statement kind render empty.
+    ///
+    /// - `stmt`: Statement to render.
+    /// - `ctx`: Render context.
+    /// - Returns: The rendered text, owned by the caller; fails only on allocation.
     pub fn visitStatement(self: *Self, stmt: *nodes.Stmt, ctx: *context.Context) ![]const u8 {
         // Use switch statement for type-safe dispatch
         return switch (stmt.tag) {
@@ -105,7 +122,12 @@ pub const Visitor = struct {
         };
     }
 
-    /// Visit an Output node
+    /// Renders an output node: its plain-text content when non-empty, otherwise the
+    /// string form of each expression concatenated.
+    ///
+    /// - `node`: Output node to render.
+    /// - `ctx`: Render context.
+    /// - Returns: The rendered text, owned by the caller.
     pub fn visitOutput(self: *Self, node: *nodes.Output, ctx: *context.Context) ![]const u8 {
         // If it's plain text, return the content directly
         if (node.content.len > 0) {
@@ -127,8 +149,14 @@ pub const Visitor = struct {
         return try output.toOwnedSlice(self.allocator);
     }
 
-    /// Visit an Expression node
-    /// Returns Value type
+    /// Evaluates an expression to a value.
+    ///
+    /// Only string, integer, float and boolean literals are evaluated; any other
+    /// expression yields an empty string.
+    ///
+    /// - `expr`: Expression to evaluate.
+    /// - `ctx`: Render context.
+    /// - Returns: The value, owned by the caller.
     pub fn visitExpression(self: *Self, expr: *nodes.Expression, ctx: *context.Context) !value_mod.Value {
         return switch (expr.*) {
             .string_literal => |lit| try self.visitStringLiteral(lit, ctx),
@@ -142,22 +170,34 @@ pub const Visitor = struct {
         };
     }
 
-    /// Visit a StringLiteral node
+    /// Evaluates a string literal.
+    ///
+    /// - `node`: Literal to evaluate.
+    /// - Returns: A string value holding a copy of the literal, owned by the caller.
     pub fn visitStringLiteral(self: *Self, node: *nodes.StringLiteral, _: *context.Context) !value_mod.Value {
         return value_mod.Value{ .string = try self.allocator.dupe(u8, node.value) };
     }
 
-    /// Visit an IntegerLiteral node
+    /// Evaluates an integer literal.
+    ///
+    /// - `node`: Literal to evaluate.
+    /// - Returns: An integer value holding the literal; never fails.
     pub fn visitIntegerLiteral(_: *Self, node: *nodes.IntegerLiteral, _: *context.Context) !value_mod.Value {
         return value_mod.Value{ .integer = node.value };
     }
 
-    /// Visit a FloatLiteral node
+    /// Evaluates a float literal.
+    ///
+    /// - `node`: Literal to evaluate.
+    /// - Returns: A float value holding the literal; never fails.
     pub fn visitFloatLiteral(_: *Self, node: *nodes.FloatLiteral, _: *context.Context) !value_mod.Value {
         return value_mod.Value{ .float = node.value };
     }
 
-    /// Visit a BooleanLiteral node
+    /// Evaluates a boolean literal.
+    ///
+    /// - `node`: Literal to evaluate.
+    /// - Returns: A boolean value holding the literal; never fails.
     pub fn visitBooleanLiteral(_: *Self, node: *nodes.BooleanLiteral, _: *context.Context) !value_mod.Value {
         return value_mod.Value{ .boolean = node.value };
     }

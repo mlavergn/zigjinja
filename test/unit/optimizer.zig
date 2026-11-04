@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const optimizer = zigjinja.optimizer;
 const nodes = zigjinja.nodes;
@@ -51,13 +50,13 @@ test "optimizer constant folds integer and string addition" {
     defer integer_expr.deinit(allocator);
     var integer_result = (try opt.optimizeExpression(&integer_expr)).?;
     defer integer_result.deinit(allocator);
-    try testing.expectEqual(@as(i64, 15), integer_result.integer);
+    try std.testing.expectEqual(@as(i64, 15), integer_result.integer);
 
     var string_expr = try binaryExpression(allocator, try stringExpression(allocator, "hello"), try stringExpression(allocator, " world"));
     defer string_expr.deinit(allocator);
     var string_result = (try opt.optimizeExpression(&string_expr)).?;
     defer string_result.deinit(allocator);
-    try testing.expectEqualStrings("hello world", string_result.string);
+    try std.testing.expectEqualStrings("hello world", string_result.string);
 }
 
 test "optimizer transfers constant branches before destroying the if node" {
@@ -76,10 +75,10 @@ test "optimizer transfers constant branches before destroying the if node" {
 
     try opt.optimize(&template);
 
-    try testing.expectEqual(@as(usize, 1), template.body.items.len);
-    try testing.expectEqual(nodes.StmtTag.output, template.body.items[0].tag);
+    try std.testing.expectEqual(@as(usize, 1), template.body.items.len);
+    try std.testing.expectEqual(nodes.StmtTag.output, template.body.items[0].tag);
     const retained: *nodes.Output = @ptrCast(@alignCast(template.body.items[0]));
-    try testing.expectEqualStrings("reachable", retained.content);
+    try std.testing.expectEqualStrings("reachable", retained.content);
 }
 
 test "optimizer eliminates false branch and merges adjacent output" {
@@ -100,7 +99,7 @@ test "optimizer eliminates false branch and merges adjacent output" {
 
     try opt.optimize(&template);
 
-    try testing.expectEqual(@as(usize, 1), template.body.items.len);
+    try std.testing.expectEqual(@as(usize, 1), template.body.items.len);
     const merged: *nodes.Output = @ptrCast(@alignCast(template.body.items[0]));
-    try testing.expectEqualStrings("hello world", merged.content);
+    try std.testing.expectEqualStrings("hello world", merged.content);
 }

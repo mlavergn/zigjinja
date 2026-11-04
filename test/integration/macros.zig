@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -29,7 +28,7 @@ test "macro definition and call" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Hello, World!") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Hello, World!") != null);
 }
 
 test "macro with arguments" {
@@ -56,7 +55,7 @@ test "macro with arguments" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "8") != null);
+    try std.testing.expect(std.mem.find(u8, result, "8") != null);
 }
 
 test "macro with default arguments" {
@@ -84,8 +83,8 @@ test "macro with default arguments" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Hello, World!") != null);
-    try testing.expect(std.mem.find(u8, result, "Hi, World!") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Hello, World!") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Hi, World!") != null);
 }
 
 test "macro call with keyword arguments" {
@@ -112,7 +111,7 @@ test "macro call with keyword arguments" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Hi, World!") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Hi, World!") != null);
 }
 
 test "call block" {
@@ -144,8 +143,8 @@ test "call block" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Test") != null);
-    try testing.expect(std.mem.find(u8, result, "Body content") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Test") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Body content") != null);
 }
 
 test "macro with varargs" {
@@ -172,7 +171,7 @@ test "macro with varargs" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "1|2|3") != null);
+    try std.testing.expect(std.mem.find(u8, result, "1|2|3") != null);
 }
 
 test "macro with kwargs" {
@@ -199,8 +198,8 @@ test "macro with kwargs" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "foo") != null);
-    try testing.expect(std.mem.find(u8, result, "bar") != null);
+    try std.testing.expect(std.mem.find(u8, result, "foo") != null);
+    try std.testing.expect(std.mem.find(u8, result, "bar") != null);
 }
 
 test "macro caller variable" {
@@ -231,7 +230,7 @@ test "macro caller variable" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Content from caller") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Content from caller") != null);
 }
 
 test "macro nested calls" {
@@ -257,7 +256,7 @@ test "macro nested calls" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "42") != null);
+    try std.testing.expect(std.mem.find(u8, result, "42") != null);
 }
 
 test "macro with complex arguments" {
@@ -289,7 +288,7 @@ test "macro with complex arguments" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "My List") != null);
-    try testing.expect(std.mem.find(u8, result, "a") != null);
-    try testing.expect(std.mem.find(u8, result, "b") != null);
+    try std.testing.expect(std.mem.find(u8, result, "My List") != null);
+    try std.testing.expect(std.mem.find(u8, result, "a") != null);
+    try std.testing.expect(std.mem.find(u8, result, "b") != null);
 }

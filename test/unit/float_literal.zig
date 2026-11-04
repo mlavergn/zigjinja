@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const parser = zigjinja.parser;
@@ -29,14 +28,14 @@ test "parse float literal expression" {
         allocator.destroy(template);
     }
 
-    try testing.expect(template.body.items.len == 1);
+    try std.testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
-    try testing.expect(stmt.tag == .output);
+    try std.testing.expect(stmt.tag == .output);
     const output: *nodes.Output = @ptrCast(@alignCast(stmt));
-    try testing.expect(output.nodes.items.len == 1);
-    try testing.expect(output.nodes.items[0] == .float_literal);
+    try std.testing.expect(output.nodes.items.len == 1);
+    try std.testing.expect(output.nodes.items[0] == .float_literal);
     const float_lit = output.nodes.items[0].float_literal;
-    try testing.expect(float_lit.value == 3.14);
+    try std.testing.expect(float_lit.value == 3.14);
 }
 
 test "visit float literal" {
@@ -69,6 +68,6 @@ test "visit float literal" {
     const result = try comp.visitExpression(&expr, &frame, &ctx);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .float);
-    try testing.expect(result.float == 3.14);
+    try std.testing.expect(result == .float);
+    try std.testing.expect(result.float == 3.14);
 }

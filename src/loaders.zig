@@ -109,51 +109,72 @@
 const std = @import("std");
 const defaults = @import("defaults.zig");
 const exceptions = @import("exceptions.zig");
-const crypto = std.crypto;
 
-/// Error type for loader operations
+/// Errors a loader operation can fail with.
 pub const LoaderError = exceptions.TemplateError || std.mem.Allocator.Error;
 
-/// Result type for FunctionLoader's load function
+/// What a `FunctionLoader` load function returns for a found template.
+///
 /// Matches Python's FunctionLoader which can return:
 /// - Just a string (source only)
 /// - A tuple (source, filename, uptodate_func)
 /// - None (template not found)
 pub const FunctionLoaderResult = struct {
-    /// Template source content
+    /// Template source content; owned by the caller of `load` once returned, so it
+    /// must come from the allocator the load function was given.
     source: []const u8,
-    /// Optional filename for tracebacks (null means unknown)
+    /// Optional filename for tracebacks (null means unknown). When set it must come
+    /// from the load function's allocator; `FunctionLoader` frees it.
     filename: ?[]const u8 = null,
     /// Optional uptodate function - if null, template is always considered up-to-date
     uptodate_func: ?*const fn () bool = null,
 };
 
-/// Base loader interface
+/// Type-erased template loader that every concrete loader embeds.
+///
+/// A concrete loader's `getLoader` points `impl` back at itself and returns this.
 pub const Loader = struct {
+    /// Operations a concrete loader implements.
     pub const VTable = struct {
+        /// Reads a template's source; the result is owned by the caller.
         load: *const fn (self: *Loader, name: []const u8, allocator: std.mem.Allocator) LoaderError![]const u8,
         /// Async load method - loads template asynchronously
         /// In Zig, async functions return async frames that must be awaited
         loadAsync: ?*const fn (self: *Loader, name: []const u8, allocator: std.mem.Allocator) LoaderError![]const u8 = null,
+        /// Lists available template names, or null when listing is unsupported.
         listTemplates: ?*const fn (self: *Loader, allocator: std.mem.Allocator) LoaderError![][]const u8,
+        /// Reports whether a template is unchanged since a time, or null for "always".
         uptodate: ?*const fn (self: *Loader, name: []const u8, last_modified: i64) bool,
+        /// Releases the concrete loader's resources.
         deinit: *const fn (self: *Loader, allocator: std.mem.Allocator) void,
     };
 
+    /// Concrete loader's operations.
     vtable: *const VTable,
+    /// Allocator the concrete loader's state and loaded sources are drawn from.
     allocator: std.mem.Allocator,
     /// Pointer to the concrete loader implementation
     impl: *anyopaque,
 
     const Self = @This();
 
-    /// Load a template by name
+    /// Reads the source of template `name`.
+    ///
+    /// - `name`: Template name as the environment requested it.
+    /// - Returns: The source, owned by the caller and drawn from the loader's
+    ///   allocator; fails with `error.TemplateNotFound` when no source exists, or
+    ///   another `LoaderError`.
     pub fn load(self: *Self, name: []const u8) ![]const u8 {
         return self.vtable.load(self, name, self.allocator);
     }
 
-    /// Load a template asynchronously by name
-    /// Falls back to sync load if async not available
+    /// Reads the source of template `name` through the async hook, if any.
+    ///
+    /// Falls back to sync load if async not available. The hook is called
+    /// directly; nothing is awaited.
+    ///
+    /// - `name`: Template name.
+    /// - Returns: The source, owned by the caller; fails as `load` does.
     pub fn loadAsync(self: *Self, name: []const u8) ![]const u8 {
         if (self.vtable.loadAsync) |async_load| {
             // In Zig, async functions return async frames that must be awaited
@@ -166,7 +187,10 @@ pub const Loader = struct {
         }
     }
 
-    /// List all available templates
+    /// Lists the template names this loader can find.
+    ///
+    /// - Returns: The names, owned by the caller (free each, then the slice); fails
+    ///   with `error.NotImplemented` when the loader cannot list.
     pub fn listTemplates(self: *Self) ![][]const u8 {
         if (self.vtable.listTemplates) |func| {
             return func(self, self.allocator);
@@ -174,8 +198,13 @@ pub const Loader = struct {
         return error.NotImplemented;
     }
 
-    /// Check if template is up-to-date (hasn't changed since last_modified)
-    /// Returns true if template is up-to-date, false if it has changed
+    /// Reports whether template `name` is unchanged since `last_modified`.
+    ///
+    /// Loaders without a check report true.
+    ///
+    /// - `name`: Template name.
+    /// - `last_modified`: Time the cached copy was taken.
+    /// - Returns: True if template is up-to-date, false if it has changed.
     pub fn uptodate(self: *Self, name: []const u8, last_modified: i64) bool {
         if (self.vtable.uptodate) |func| {
             return func(self, name, last_modified);
@@ -184,16 +213,22 @@ pub const Loader = struct {
         return true;
     }
 
-    /// Deinitialize the loader
+    /// Releases the concrete loader's resources.
     pub fn deinit(self: *Self) void {
         self.vtable.deinit(self, self.allocator);
     }
 };
 
-/// File system loader - loads templates from the file system
+/// Loads templates from files under one or more directories.
+///
+/// Names are split on `/`; a `..` component or an embedded separator is
+/// rejected, so a name cannot escape its search path.
 pub const FileSystemLoader = struct {
+    /// Interface handle; valid only once `getLoader` has pointed it at this value.
     loader: Loader,
+    /// Allocator the search paths are drawn from.
     allocator: std.mem.Allocator,
+    /// Directories searched in order; owned copies.
     searchpath: []const []const u8,
 
     const Self = @This();
@@ -362,7 +397,7 @@ pub const FileSystemLoader = struct {
         allocator.free(self.searchpath);
     }
 
-    /// Initialize a file system loader with search paths
+    /// Creates a loader over copies of `searchpath`.
     ///
     /// **Important:** After calling init, you must set the impl pointer. This is
     /// handled automatically when using `getLoader()` or `initAndGetLoader()`.
@@ -375,6 +410,10 @@ pub const FileSystemLoader = struct {
     /// // Option 2: Recommended - use initAndGetLoader (handles impl automatically)
     /// const loader = try FileSystemLoader.initAndGetLoader(allocator, searchpath);
     /// ```
+    ///
+    /// - `allocator`: Allocator the path copies and loaded sources are drawn from.
+    /// - `searchpath`: Directories to search, in order; copied.
+    /// - Returns: The loader, released with `deinit`; fails with `error.OutOfMemory`.
     pub fn init(allocator: std.mem.Allocator, searchpath: []const []const u8) !Self {
         // Copy search paths
         const paths_copy = try allocator.alloc([]const u8, searchpath.len);
@@ -395,24 +434,33 @@ pub const FileSystemLoader = struct {
         };
     }
 
-    /// Initialize and return a pointer to the loader interface
+    /// Points the interface at this value and returns it.
+    ///
     /// This correctly sets up the impl pointer. Use this method through the Loader interface.
+    ///
+    /// - Returns: The interface, borrowed from `self`; valid while `self` stays put.
     pub fn getLoader(self: *Self) *Loader {
         self.loader.impl = @ptrCast(self);
         return &self.loader;
     }
 
-    /// Deinitialize the loader
+    /// Releases the loader's owned state through its vtable `deinit`.
     pub fn deinit(self: *Self) void {
         self.loader.impl = @ptrCast(self);
         self.loader.deinit();
     }
 };
 
-/// Dictionary loader - loads templates from an in-memory dictionary
+/// Loads templates from an in-memory name-to-source map.
+///
+/// The loader owns the map it is given: `deinit` frees every key and value with
+/// the loader's allocator, so both must have been allocated from it.
 pub const DictLoader = struct {
+    /// Interface handle; valid only once `getLoader` has pointed it at this value.
     loader: Loader,
+    /// Allocator the map's keys and values were drawn from and are freed with.
     allocator: std.mem.Allocator,
+    /// Template name to source; owned, keys and values both.
     templates: std.StringHashMap([]const u8),
 
     const Self = @This();
@@ -480,7 +528,11 @@ pub const DictLoader = struct {
         self.templates.deinit();
     }
 
-    /// Initialize a dictionary loader with templates
+    /// Creates a loader that takes ownership of `templates`.
+    ///
+    /// - `allocator`: Allocator the map's keys and values were drawn from.
+    /// - `templates`: Template name to source; consumed, including keys and values.
+    /// - Returns: The loader, released with `deinit`.
     pub fn init(allocator: std.mem.Allocator, templates: std.StringHashMap([]const u8)) Self {
         return Self{
             .loader = Loader{
@@ -493,26 +545,31 @@ pub const DictLoader = struct {
         };
     }
 
-    /// Initialize and return a pointer to the loader interface
+    /// Points the interface at this value and returns it.
+    ///
+    /// - Returns: The interface, borrowed from `self`; valid while `self` stays put.
     pub fn getLoader(self: *Self) *Loader {
         self.loader.impl = @ptrCast(self);
         return &self.loader;
     }
 
-    /// Deinitialize the loader
+    /// Releases the loader's owned state through its vtable `deinit`.
     pub fn deinit(self: *Self) void {
         self.loader.impl = @ptrCast(self);
         self.loader.deinit();
     }
 };
 
-/// Function loader - loads templates via a function pointer
+/// Loads templates by calling a user-supplied function.
+///
 /// Matches Python's FunctionLoader which accepts a function that can return:
 /// - Just a string (source only)
 /// - A tuple (source, filename, uptodate_func)
 /// - None (template not found)
 pub const FunctionLoader = struct {
+    /// Interface handle; valid only once `getLoader` has pointed it at this value.
     loader: Loader,
+    /// Allocator the up-to-date cache keys are drawn from and passed to `load_func`.
     allocator: std.mem.Allocator,
     /// Load function that returns FunctionLoaderResult or null if not found
     /// This matches Python's behavior where the function can return:
@@ -601,8 +658,14 @@ pub const FunctionLoader = struct {
         self.uptodate_cache.deinit();
     }
 
-    /// Initialize a function loader with a function that returns FunctionLoaderResult
-    /// This is the preferred initialization method matching Python's FunctionLoader
+    /// Creates a loader that calls `load_func` for every load.
+    ///
+    /// This is the preferred initialization method matching Python's FunctionLoader.
+    ///
+    /// - `allocator`: Allocator the up-to-date cache and loaded sources use.
+    /// - `load_func`: Returns the template for a name, or null when it has none;
+    ///   any error it returns surfaces as `error.RuntimeError`.
+    /// - Returns: The loader, released with `deinit`.
     pub fn init(allocator: std.mem.Allocator, load_func: *const fn (name: []const u8, allocator: std.mem.Allocator) anyerror!?FunctionLoaderResult) Self {
         return Self{
             .loader = Loader{
@@ -617,8 +680,15 @@ pub const FunctionLoader = struct {
         };
     }
 
-    /// Initialize a function loader with legacy uptodate function
-    /// For backwards compatibility with code that uses separate uptodate functions
+    /// Creates a loader with a separate name-based up-to-date check.
+    ///
+    /// For backwards compatibility with code that uses separate uptodate functions.
+    /// A per-template check returned by `load_func` still takes precedence.
+    ///
+    /// - `allocator`: Allocator the up-to-date cache and loaded sources use.
+    /// - `load_func`: Returns the template for a name, or null when it has none.
+    /// - `uptodate_func`: Fallback up-to-date check; null means always up to date.
+    /// - Returns: The loader, released with `deinit`.
     pub fn initWithLegacyUptodate(allocator: std.mem.Allocator, load_func: *const fn (name: []const u8, allocator: std.mem.Allocator) anyerror!?FunctionLoaderResult, uptodate_func: ?*const fn (name: []const u8, last_modified: i64) bool) Self {
         return Self{
             .loader = Loader{
@@ -633,24 +703,33 @@ pub const FunctionLoader = struct {
         };
     }
 
-    /// Initialize and return a pointer to the loader interface
+    /// Points the interface at this value and returns it.
+    ///
+    /// - Returns: The interface, borrowed from `self`; valid while `self` stays put.
     pub fn getLoader(self: *Self) *Loader {
         self.loader.impl = @ptrCast(self);
         return &self.loader;
     }
 
-    /// Deinitialize the loader
+    /// Releases the loader's owned state through its vtable `deinit`.
     pub fn deinit(self: *Self) void {
         self.loader.impl = @ptrCast(self);
         self.loader.deinit();
     }
 };
 
-/// Prefix loader - routes to different loaders based on prefix
+/// Routes each name to a sub-loader chosen by the prefix before a delimiter.
+///
+/// `admin/users.html` with delimiter `/` loads `users.html` from the `admin`
+/// sub-loader. Sub-loaders are borrowed, not owned.
 pub const PrefixLoader = struct {
+    /// Interface handle; valid only once `getLoader` has pointed it at this value.
     loader: Loader,
+    /// Allocator the prefix and delimiter copies are drawn from.
     allocator: std.mem.Allocator,
+    /// Prefix to sub-loader; keys are owned copies, loaders are borrowed.
     mapping: std.StringHashMap(*Loader),
+    /// Separator between prefix and the sub-loader's name; owned copy.
     delimiter: []const u8,
 
     const Self = @This();
@@ -753,7 +832,13 @@ pub const PrefixLoader = struct {
         allocator.free(self.delimiter);
     }
 
-    /// Initialize a prefix loader
+    /// Creates a prefix loader over a copy of `mapping`.
+    ///
+    /// - `allocator`: Allocator the key and delimiter copies are drawn from.
+    /// - `mapping`: Prefix to sub-loader; keys are copied, sub-loaders are
+    ///   borrowed and must outlive this loader. The map stays the caller's.
+    /// - `delimiter`: Separator between prefix and remaining name; copied.
+    /// - Returns: The loader, released with `deinit`; fails with `error.OutOfMemory`.
     pub fn init(allocator: std.mem.Allocator, mapping: std.StringHashMap(*Loader), delimiter: []const u8) !Self {
         // Copy delimiter
         const delimiter_copy = try allocator.dupe(u8, delimiter);
@@ -788,23 +873,31 @@ pub const PrefixLoader = struct {
         };
     }
 
-    /// Initialize and return a pointer to the loader interface
+    /// Points the interface at this value and returns it.
+    ///
+    /// - Returns: The interface, borrowed from `self`; valid while `self` stays put.
     pub fn getLoader(self: *Self) *Loader {
         self.loader.impl = @ptrCast(self);
         return &self.loader;
     }
 
-    /// Deinitialize the loader
+    /// Releases the loader's owned state through its vtable `deinit`.
     pub fn deinit(self: *Self) void {
         self.loader.impl = @ptrCast(self);
         self.loader.deinit();
     }
 };
 
-/// Choice loader - tries multiple loaders in order until one succeeds
+/// Tries several loaders in order until one finds the template.
+///
+/// Only `error.TemplateNotFound` moves on to the next loader; any other error
+/// stops the search. Sub-loaders are borrowed, not owned.
 pub const ChoiceLoader = struct {
+    /// Interface handle; valid only once `getLoader` has pointed it at this value.
     loader: Loader,
+    /// Allocator the loader list is drawn from.
     allocator: std.mem.Allocator,
+    /// Sub-loaders in search order; the list is owned, the loaders borrowed.
     loaders: std.ArrayList(*Loader),
 
     const Self = @This();
@@ -898,7 +991,12 @@ pub const ChoiceLoader = struct {
         // ChoiceLoader doesn't own the sub-loaders - nothing to clean up
     }
 
-    /// Initialize a choice loader
+    /// Creates a choice loader over a copy of `loaders`.
+    ///
+    /// - `allocator`: Allocator the list copy is drawn from.
+    /// - `loaders`: Sub-loaders in search order; the slice is copied, the loaders
+    ///   are borrowed and must outlive this loader.
+    /// - Returns: The loader, released with `deinit`; fails with `error.OutOfMemory`.
     pub fn init(allocator: std.mem.Allocator, loaders: []*Loader) !Self {
         // Copy loaders list
         const loaders_copy = try allocator.alloc(*Loader, loaders.len);
@@ -915,13 +1013,15 @@ pub const ChoiceLoader = struct {
         };
     }
 
-    /// Initialize and return a pointer to the loader interface
+    /// Points the interface at this value and returns it.
+    ///
+    /// - Returns: The interface, borrowed from `self`; valid while `self` stays put.
     pub fn getLoader(self: *Self) *Loader {
         self.loader.impl = @ptrCast(self);
         return &self.loader;
     }
 
-    /// Deinitialize the loader
+    /// Frees the copied loader list; the sub-loaders are left alone.
     pub fn deinit(self: *Self) void {
         self.loaders.deinit(self.allocator);
         self.loader.impl = @ptrCast(self);
@@ -929,12 +1029,19 @@ pub const ChoiceLoader = struct {
     }
 };
 
-/// Package loader - loads templates from Zig packages
+/// Loads templates from a resource directory inside a package directory.
+///
+/// A name resolves to `package_path/resource_path/name`.
 pub const PackageLoader = struct {
+    /// Interface handle; valid only once `getLoader` has pointed it at this value.
     loader: Loader,
+    /// Allocator the path copies are drawn from.
     allocator: std.mem.Allocator,
+    /// Root directory of the package; owned copy.
     package_path: []const u8,
+    /// Package name; owned copy, recorded but not used to resolve paths.
     package_name: []const u8,
+    /// Template directory relative to `package_path`; owned copy.
     resource_path: []const u8,
 
     const Self = @This();
@@ -1056,7 +1163,13 @@ pub const PackageLoader = struct {
         allocator.free(self.resource_path);
     }
 
-    /// Initialize a package loader
+    /// Creates a package loader over copies of its paths.
+    ///
+    /// - `allocator`: Allocator the copies and loaded sources are drawn from.
+    /// - `package_path`: Root directory of the package; copied.
+    /// - `package_name`: Package name; copied.
+    /// - `resource_path`: Template directory relative to `package_path`; copied.
+    /// - Returns: The loader, released with `deinit`; fails with `error.OutOfMemory`.
     pub fn init(allocator: std.mem.Allocator, package_path: []const u8, package_name: []const u8, resource_path: []const u8) !Self {
         const package_path_copy = try allocator.dupe(u8, package_path);
         errdefer allocator.free(package_path_copy);
@@ -1087,20 +1200,23 @@ pub const PackageLoader = struct {
         };
     }
 
-    /// Initialize and return a pointer to the loader interface
+    /// Points the interface at this value and returns it.
+    ///
+    /// - Returns: The interface, borrowed from `self`; valid while `self` stays put.
     pub fn getLoader(self: *Self) *Loader {
         self.loader.impl = @ptrCast(self);
         return &self.loader;
     }
 
-    /// Deinitialize the loader
+    /// Releases the loader's owned state through its vtable `deinit`.
     pub fn deinit(self: *Self) void {
         self.loader.impl = @ptrCast(self);
         self.loader.deinit();
     }
 };
 
-/// Module loader - loads precompiled templates from modules
+/// Loads precompiled templates from hashed module files or a registered set.
+///
 /// This loader loads templates from precompiled template files, matching Python's ModuleLoader.
 ///
 /// Example usage:
@@ -1112,7 +1228,9 @@ pub const PackageLoader = struct {
 /// Templates can be precompiled and stored with filenames generated by `getModuleFilename()`.
 /// The loader uses SHA1 hashing to generate consistent template keys, matching Python's behavior.
 pub const ModuleLoader = struct {
+    /// Interface handle; valid only once `getLoader` has pointed it at this value.
     loader: Loader,
+    /// Allocator the paths and registered templates are drawn from.
     allocator: std.mem.Allocator,
     /// Search paths for precompiled templates (supports multiple paths like Python)
     paths: []const []const u8,
@@ -1134,10 +1252,13 @@ pub const ModuleLoader = struct {
         .deinit = deinitImpl,
     };
 
-    /// Get the template key for a given template name
-    /// Returns "tmpl_<sha1_hex>" matching Python's ModuleLoader.get_template_key()
+    /// Derives the module key for a template name.
+    ///
+    /// - `name`: Template name.
+    /// - Returns: "tmpl_<sha1_hex>" by value, matching Python's
+    ///   ModuleLoader.get_template_key().
     pub fn getTemplateKey(name: []const u8) [45]u8 {
-        var hasher = crypto.hash.Sha1.init(.{});
+        var hasher = std.crypto.hash.Sha1.init(.{});
         hasher.update(name);
         const hash = hasher.finalResult();
 
@@ -1153,8 +1274,11 @@ pub const ModuleLoader = struct {
         return result;
     }
 
-    /// Get the module filename for a given template name
-    /// Returns "tmpl_<sha1_hex>.zig" (using .zig extension for Zig, Python uses .py)
+    /// Derives the file name a precompiled template is stored under.
+    ///
+    /// - `name`: Template name.
+    /// - Returns: "tmpl_<sha1_hex>.zig" by value (using .zig extension for Zig,
+    ///   Python uses .py).
     pub fn getModuleFilename(name: []const u8) [49]u8 {
         const key = getTemplateKey(name);
         var result: [49]u8 = undefined;
@@ -1263,8 +1387,14 @@ pub const ModuleLoader = struct {
         self.registered_templates.deinit();
     }
 
-    /// Initialize a module loader with search paths
-    /// Supports multiple paths, matching Python's ModuleLoader behavior
+    /// Creates a module loader over copies of `paths`.
+    ///
+    /// Supports multiple paths, matching Python's ModuleLoader behavior.
+    ///
+    /// - `allocator`: Allocator the path copies, registrations and loaded sources
+    ///   are drawn from.
+    /// - `paths`: Directories searched in order; copied.
+    /// - Returns: The loader, released with `deinit`; fails with `error.OutOfMemory`.
     pub fn init(allocator: std.mem.Allocator, paths: []const []const u8) !Self {
         // Copy paths
         const paths_copy = try allocator.alloc([]const u8, paths.len);
@@ -1286,20 +1416,33 @@ pub const ModuleLoader = struct {
         };
     }
 
-    /// Initialize with a single path (convenience method)
+    /// Creates a module loader over one directory; see `init`.
+    ///
+    /// - `allocator`: Allocator the loader's state is drawn from.
+    /// - `path`: Directory to search; copied.
+    /// - Returns: The loader, released with `deinit`; fails with `error.OutOfMemory`.
     pub fn initSinglePath(allocator: std.mem.Allocator, path: []const u8) !Self {
         const paths = [_][]const u8{path};
         return try init(allocator, &paths);
     }
 
-    /// Initialize and return a pointer to the loader interface
+    /// Points the interface at this value and returns it.
+    ///
+    /// - Returns: The interface, borrowed from `self`; valid while `self` stays put.
     pub fn getLoader(self: *Self) *Loader {
         self.loader.impl = @ptrCast(self);
         return &self.loader;
     }
 
-    /// Register a precompiled template directly (alternative to file-based loading)
-    /// This is useful for embedding templates at compile time
+    /// Registers template content under `name`, replacing any earlier registration.
+    ///
+    /// An alternative to file-based loading; registered names are checked first
+    /// and are the only ones `listTemplates` reports. This is useful for embedding
+    /// templates at compile time.
+    ///
+    /// - `name`: Template name; copied.
+    /// - `content`: Template content; copied.
+    /// - Returns: Nothing; fails with `error.OutOfMemory`.
     pub fn registerTemplate(self: *Self, name: []const u8, content: []const u8) !void {
         const name_copy = try self.allocator.dupe(u8, name);
         errdefer self.allocator.free(name_copy);
@@ -1316,7 +1459,7 @@ pub const ModuleLoader = struct {
         try self.registered_templates.put(name_copy, content_copy);
     }
 
-    /// Deinitialize the loader
+    /// Releases the loader's owned state through its vtable `deinit`.
     pub fn deinit(self: *Self) void {
         self.loader.impl = @ptrCast(self);
         self.loader.deinit();

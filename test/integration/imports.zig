@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -42,7 +41,7 @@ test "import basic" {
     const result = try rt.renderString(main_source, vars, "main.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Hello, World!") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Hello, World!") != null);
 }
 
 test "from import" {
@@ -84,7 +83,7 @@ test "from import" {
     const result = try rt.renderString(main_source, vars, "main.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Hello, World!") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Hello, World!") != null);
 }
 
 test "from import multiple" {
@@ -127,8 +126,8 @@ test "from import multiple" {
     const result = try rt.renderString(main_source, vars, "main.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Hello, World!") != null);
-    try testing.expect(std.mem.find(u8, result, "Goodbye, World!") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Hello, World!") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Goodbye, World!") != null);
 }
 
 test "import namespace access" {
@@ -167,8 +166,8 @@ test "import namespace access" {
     const result = try rt.renderString(main_source, vars, "main.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Function 1") != null);
-    try testing.expect(std.mem.find(u8, result, "Function 2") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Function 1") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Function 2") != null);
 }
 
 test "import with context" {
@@ -218,7 +217,7 @@ test "import with context" {
     const result = try rt.renderString(main_source, vars, "main.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Hello, World!") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Hello, World!") != null);
 }
 
 test "import without context" {
@@ -258,5 +257,5 @@ test "import without context" {
     defer allocator.free(result);
 
     // Without context, name should be undefined/default
-    try testing.expect(std.mem.find(u8, result, "Hello") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Hello") != null);
 }

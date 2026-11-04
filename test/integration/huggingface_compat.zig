@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -48,7 +47,7 @@ test "HF 7: in operator for dict key check" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("HAS", result);
+    try std.testing.expectEqualStrings("HAS", result);
 }
 
 test "HF 8: tojson filter" {
@@ -84,8 +83,8 @@ test "HF 8: tojson filter" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "\"name\"") != null);
-    try testing.expect(std.mem.find(u8, result, "42") != null);
+    try std.testing.expect(std.mem.find(u8, result, "\"name\"") != null);
+    try std.testing.expect(std.mem.find(u8, result, "42") != null);
 }
 
 test "HF 9: strftime_now direct call" {
@@ -109,7 +108,7 @@ test "HF 9: strftime_now direct call" {
     defer allocator.free(result);
 
     // Should output current year
-    try testing.expect(std.mem.find(u8, result, "202") != null);
+    try std.testing.expect(std.mem.find(u8, result, "202") != null);
 }
 
 test "HF 10: mapping test" {
@@ -144,7 +143,7 @@ test "HF 10: mapping test" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("MAP", result);
+    try std.testing.expectEqualStrings("MAP", result);
 }
 
 test "HF 11: complex nested condition" {
@@ -181,7 +180,7 @@ test "HF 11: complex nested condition" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("NORMAL", result);
+    try std.testing.expectEqualStrings("NORMAL", result);
 }
 
 // ----------------------------------------------------------------------------
@@ -217,7 +216,7 @@ test "Llama: bos_token rendering" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("<|begin|>", result);
+    try std.testing.expectEqualStrings("<|begin|>", result);
 }
 
 test "Llama: basic chat format with system extraction" {
@@ -288,8 +287,8 @@ test "Llama: basic chat format with system extraction" {
     defer allocator.free(result);
 
     // Verify structure
-    try testing.expect(std.mem.find(u8, result, "<BOS>") != null);
-    try testing.expect(std.mem.find(u8, result, "[SYS]You are helpful.[/SYS]") != null);
-    try testing.expect(std.mem.find(u8, result, "[USER]Hello![/USER]") != null);
-    try testing.expect(std.mem.find(u8, result, "[ASSISTANT]") != null);
+    try std.testing.expect(std.mem.find(u8, result, "<BOS>") != null);
+    try std.testing.expect(std.mem.find(u8, result, "[SYS]You are helpful.[/SYS]") != null);
+    try std.testing.expect(std.mem.find(u8, result, "[USER]Hello![/USER]") != null);
+    try std.testing.expect(std.mem.find(u8, result, "[ASSISTANT]") != null);
 }

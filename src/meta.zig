@@ -45,10 +45,7 @@ const Scopes = struct {
 
     /// Releases both stacks.
     ///
-    /// Parameters:
-    /// - `self`: the scopes to tear down.
-    ///
-    /// Return: nothing. The names are borrowed from the AST and are not freed.
+    /// The names are borrowed from the AST and are not freed.
     fn deinit(self: *Self) void {
         self.names.deinit(self.allocator);
         self.frames.deinit(self.allocator);
@@ -56,20 +53,12 @@ const Scopes = struct {
 
     /// Opens a frame.
     ///
-    /// Parameters:
-    /// - `self`: the scopes to push onto.
-    ///
-    /// Return: nothing on success; propagates allocation failures.
+    /// - Returns: Nothing; fails only on allocation.
     fn push(self: *Self) !void {
         try self.frames.append(self.allocator, self.names.items.len);
     }
 
     /// Closes the innermost frame, forgetting everything it bound.
-    ///
-    /// Parameters:
-    /// - `self`: the scopes to pop from.
-    ///
-    /// Return: nothing.
     fn pop(self: *Self) void {
         const mark = self.frames.pop() orelse return;
         self.names.shrinkRetainingCapacity(mark);
@@ -77,22 +66,16 @@ const Scopes = struct {
 
     /// Binds a name in the innermost frame.
     ///
-    /// Parameters:
-    /// - `self`: the scopes to bind in.
-    /// - `name`: the name, borrowed from the AST.
-    ///
-    /// Return: nothing on success; propagates allocation failures.
+    /// - `name`: The name, borrowed from the AST.
+    /// - Returns: Nothing; fails only on allocation.
     fn bind(self: *Self, name: []const u8) !void {
         try self.names.append(self.allocator, name);
     }
 
     /// Whether any open frame binds `name`.
     ///
-    /// Parameters:
-    /// - `self`: the scopes to search.
-    /// - `name`: the name to look for.
-    ///
-    /// Return: true when the template supplies it itself.
+    /// - `name`: The name to look for.
+    /// - Returns: True when the template supplies it itself.
     fn bound(self: *const Self, name: []const u8) bool {
         for (self.names.items) |existing| {
             if (std.mem.eql(u8, existing, name)) return true;
@@ -118,11 +101,8 @@ const Collector = struct {
     /// Order is first appearance rather than sorted, because a caller building a
     /// form wants the fields in the order the prose reads.
     ///
-    /// Parameters:
-    /// - `self`: the collector to record into.
-    /// - `name`: the name read, borrowed from the AST.
-    ///
-    /// Return: nothing on success; propagates allocation failures.
+    /// - `name`: The name read, borrowed from the AST.
+    /// - Returns: Nothing; fails only on allocation.
     fn record(self: *Self, name: []const u8) !void {
         if (self.scopes.bound(name)) return;
 
@@ -145,13 +125,11 @@ const Collector = struct {
 /// A name read *before* the statement that binds it is still reported, because
 /// at that point in the render it genuinely does come from the caller.
 ///
-/// Parameters:
-/// - `allocator`: allocator for the returned list; the names inside it are
+/// - `allocator`: Allocator for the returned list; the names inside it are
 ///   borrowed from `template` and live as long as it does.
-/// - `template`: a template parsed by `Environment.fromString`.
-///
-/// Return: the names, in first appearance order and without duplicates. Free it
-/// with `freeVariables`. Propagates allocation failures.
+/// - `template`: A template parsed by `Environment.fromString`.
+/// - Returns: The names, in first appearance order and without duplicates. Free it with
+///   `freeVariables`. Propagates allocation failures.
 pub fn findUndeclaredVariables(allocator: std.mem.Allocator, template: *nodes.Template) ![][]const u8 {
     var collector = Collector{
         .allocator = allocator,
@@ -173,11 +151,8 @@ pub fn findUndeclaredVariables(allocator: std.mem.Allocator, template: *nodes.Te
 /// Only the list itself: every name in it points into the template's own
 /// storage and is freed with the template.
 ///
-/// Parameters:
-/// - `allocator`: the allocator the list came from.
-/// - `variables`: the list to release.
-///
-/// Return: nothing.
+/// - `allocator`: The allocator the list came from.
+/// - `variables`: The list to release.
 pub fn freeVariables(allocator: std.mem.Allocator, variables: [][]const u8) void {
     allocator.free(variables);
 }
@@ -193,11 +168,9 @@ pub fn freeVariables(allocator: std.mem.Allocator, variables: [][]const u8) void
 /// uses. The switch is exhaustive on purpose: a tag added upstream must fail to
 /// compile here rather than silently drop whatever it contains.
 ///
-/// Parameters:
-/// - `collector`: where read names are recorded.
-/// - `stmt`: the statement to walk.
-///
-/// Return: nothing on success; propagates allocation failures.
+/// - `collector`: Where read names are recorded.
+/// - `stmt`: The statement to walk.
+/// - Returns: Nothing; fails only on allocation.
 fn walkStmt(collector: *Collector, stmt: *nodes.Stmt) std.mem.Allocator.Error!void {
     switch (stmt.tag) {
         .output => {
@@ -362,11 +335,9 @@ fn walkStmt(collector: *Collector, stmt: *nodes.Stmt) std.mem.Allocator.Error!vo
 /// A target is a single name or a list of them — `{% for k, v in pairs %}` — and
 /// neither is a read.
 ///
-/// Parameters:
-/// - `collector`: whose scopes the names are bound in.
-/// - `target`: the loop target expression.
-///
-/// Return: nothing on success; propagates allocation failures.
+/// - `collector`: Whose scopes the names are bound in.
+/// - `target`: The loop target expression.
+/// - Returns: Nothing; fails only on allocation.
 fn bindTarget(collector: *Collector, target: nodes.Expression) std.mem.Allocator.Error!void {
     switch (target) {
         .name => |name| try collector.scopes.bind(name.name),
@@ -387,11 +358,9 @@ fn bindTarget(collector: *Collector, target: nodes.Expression) std.mem.Allocator
 /// the chain's base name is skipped, while any argument in it is a real read:
 /// `{% filter join(sep) %}` wants `sep`.
 ///
-/// Parameters:
-/// - `collector`: where read names are recorded.
-/// - `expr`: the filter block's head expression.
-///
-/// Return: nothing on success; propagates allocation failures.
+/// - `collector`: Where read names are recorded.
+/// - `expr`: The filter block's head expression.
+/// - Returns: Nothing; fails only on allocation.
 fn walkFilterChain(collector: *Collector, expr: nodes.Expression) std.mem.Allocator.Error!void {
     switch (expr) {
         .name => {},
@@ -411,11 +380,9 @@ fn walkFilterChain(collector: *Collector, expr: nodes.Expression) std.mem.Alloca
 
 /// Walks one expression.
 ///
-/// Parameters:
-/// - `collector`: where read names are recorded.
-/// - `expr`: the expression to walk.
-///
-/// Return: nothing on success; propagates allocation failures.
+/// - `collector`: Where read names are recorded.
+/// - `expr`: The expression to walk.
+/// - Returns: Nothing; fails only on allocation.
 fn walkExpr(collector: *Collector, expr: nodes.Expression) std.mem.Allocator.Error!void {
     switch (expr) {
         .name => |node| {
@@ -507,11 +474,9 @@ fn walkExpr(collector: *Collector, expr: nodes.Expression) std.mem.Allocator.Err
 
 /// Walks every value of a keyword-argument map.
 ///
-/// Parameters:
-/// - `collector`: where read names are recorded.
-/// - `map`: the keyword arguments; keys are argument names, not variables.
-///
-/// Return: nothing on success; propagates allocation failures.
+/// - `collector`: Where read names are recorded.
+/// - `map`: The keyword arguments; keys are argument names, not variables.
+/// - Returns: Nothing; fails only on allocation.
 fn walkExprMap(collector: *Collector, map: std.StringHashMap(nodes.Expression)) std.mem.Allocator.Error!void {
     var entries = map.iterator();
     while (entries.next()) |entry| try walkExpr(collector, entry.value_ptr.*);

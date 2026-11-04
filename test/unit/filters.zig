@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const filters = zigjinja.filters;
 const value = zigjinja.value;
@@ -35,11 +34,11 @@ fn expectSplitWithAllocator(allocator: std.mem.Allocator, input_text: []const u8
     var result = try callFilter(filters.BuiltinFilters.split, allocator, input, args_buffer[0..args_len]);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .list);
-    try testing.expectEqual(expected.len, result.list.items.items.len);
+    try std.testing.expect(result == .list);
+    try std.testing.expectEqual(expected.len, result.list.items.items.len);
     for (expected, result.list.items.items) |expected_item, actual_item| {
-        try testing.expect(actual_item == .string);
-        try testing.expectEqualStrings(expected_item, actual_item.string);
+        try std.testing.expect(actual_item == .string);
+        try std.testing.expectEqualStrings(expected_item, actual_item.string);
     }
 }
 
@@ -68,8 +67,8 @@ test "filter capitalize" {
     var result = try callFilter(filters.BuiltinFilters.capitalize, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("Hello", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("Hello", result.string);
 }
 
 test "filter lower" {
@@ -83,8 +82,8 @@ test "filter lower" {
     var result = try callFilter(filters.BuiltinFilters.lower, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("hello", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("hello", result.string);
 }
 
 test "filter upper" {
@@ -98,8 +97,8 @@ test "filter upper" {
     var result = try callFilter(filters.BuiltinFilters.upper, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("HELLO", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("HELLO", result.string);
 }
 
 test "filter trim" {
@@ -113,8 +112,8 @@ test "filter trim" {
     var result = try callFilter(filters.BuiltinFilters.trim, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("hello", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("hello", result.string);
 }
 
 test "filter length" {
@@ -128,8 +127,8 @@ test "filter length" {
     var result = try callFilter(filters.BuiltinFilters.length, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .integer);
-    try testing.expect(result.integer == 5);
+    try std.testing.expect(result == .integer);
+    try std.testing.expect(result.integer == 5);
 }
 
 test "filter default keeps an empty string unless boolean is set" {
@@ -147,14 +146,14 @@ test "filter default keeps an empty string unless boolean is set" {
     var args = [_]value.Value{default_val};
     var result = try callFilter(filters.BuiltinFilters.default, allocator, input, &args);
     defer result.deinit(allocator);
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("", result.string);
 
     // `default('default', true)` replaces any falsy value.
     var boolean_args = [_]value.Value{ default_val, .{ .boolean = true } };
     var replaced = try callFilter(filters.BuiltinFilters.default, allocator, input, &boolean_args);
     defer replaced.deinit(allocator);
-    try testing.expectEqualStrings("default", replaced.string);
+    try std.testing.expectEqualStrings("default", replaced.string);
 }
 
 test "filter default with non-empty value" {
@@ -172,8 +171,8 @@ test "filter default with non-empty value" {
     var result = try callFilter(filters.BuiltinFilters.default, allocator, input, &args);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("hello", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("hello", result.string);
 }
 
 test "filter replace" {
@@ -194,12 +193,12 @@ test "filter replace" {
     var result = try callFilter(filters.BuiltinFilters.replace, allocator, input, &args);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("hello zig", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("hello zig", result.string);
 }
 
 test "filter split matches explicit and whitespace maxsplit boundaries" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     try expectSplitWithAllocator(allocator, "a,,b", ",", null, &.{ "a", "", "b" });
     try expectSplitWithAllocator(allocator, "a,b,c", ",", 0, &.{"a,b,c"});
@@ -211,7 +210,7 @@ test "filter split matches explicit and whitespace maxsplit boundaries" {
 }
 
 test "filter split releases every allocation on failure" {
-    try testing.checkAllAllocationFailures(testing.allocator, splitAllocationFailureScenario, .{});
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, splitAllocationFailureScenario, .{});
 }
 
 test "filter abs" {
@@ -223,29 +222,29 @@ test "filter abs" {
     const pos_int = value.Value{ .integer = 42 };
     var result1 = try callFilter(filters.BuiltinFilters.abs, allocator, pos_int, &[_]value.Value{});
     defer result1.deinit(allocator);
-    try testing.expect(result1 == .integer);
-    try testing.expect(result1.integer == 42);
+    try std.testing.expect(result1 == .integer);
+    try std.testing.expect(result1.integer == 42);
 
     // Test with negative integer
     const neg_int = value.Value{ .integer = -42 };
     var result2 = try callFilter(filters.BuiltinFilters.abs, allocator, neg_int, &[_]value.Value{});
     defer result2.deinit(allocator);
-    try testing.expect(result2 == .integer);
-    try testing.expect(result2.integer == 42);
+    try std.testing.expect(result2 == .integer);
+    try std.testing.expect(result2.integer == 42);
 
     // Test with positive float
     const pos_float = value.Value{ .float = 3.14 };
     var result3 = try callFilter(filters.BuiltinFilters.abs, allocator, pos_float, &[_]value.Value{});
     defer result3.deinit(allocator);
-    try testing.expect(result3 == .float);
-    try testing.expect(result3.float == 3.14);
+    try std.testing.expect(result3 == .float);
+    try std.testing.expect(result3.float == 3.14);
 
     // Test with negative float
     const neg_float = value.Value{ .float = -3.14 };
     var result4 = try callFilter(filters.BuiltinFilters.abs, allocator, neg_float, &[_]value.Value{});
     defer result4.deinit(allocator);
-    try testing.expect(result4 == .float);
-    try testing.expect(result4.float == 3.14);
+    try std.testing.expect(result4 == .float);
+    try std.testing.expect(result4.float == 3.14);
 }
 
 test "filter reverse" {
@@ -259,8 +258,8 @@ test "filter reverse" {
     var result = try callFilter(filters.BuiltinFilters.reverse, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("olleh", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("olleh", result.string);
 }
 
 test "filter lstrip" {
@@ -274,8 +273,8 @@ test "filter lstrip" {
     var result = try callFilter(filters.BuiltinFilters.lstrip, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("hello", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("hello", result.string);
 }
 
 test "filter rstrip" {
@@ -289,8 +288,8 @@ test "filter rstrip" {
     var result = try callFilter(filters.BuiltinFilters.rstrip, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("hello", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("hello", result.string);
 }
 
 test "filter length with list" {
@@ -309,8 +308,8 @@ test "filter length with list" {
     var result = try callFilter(filters.BuiltinFilters.length, allocator, list_val, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .integer);
-    try testing.expect(result.integer == 3);
+    try std.testing.expect(result == .integer);
+    try std.testing.expect(result.integer == 3);
 }
 
 test "filter length with dict" {
@@ -328,8 +327,8 @@ test "filter length with dict" {
     var result = try callFilter(filters.BuiltinFilters.length, allocator, dict_val, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .integer);
-    try testing.expect(result.integer == 2);
+    try std.testing.expect(result == .integer);
+    try std.testing.expect(result.integer == 2);
 }
 
 // ============================================================================
@@ -347,8 +346,8 @@ test "filter title basic" {
     var result = try callFilter(filters.BuiltinFilters.title, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("Foo Bar", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("Foo Bar", result.string);
 }
 
 test "filter title with apostrophe" {
@@ -362,8 +361,8 @@ test "filter title with apostrophe" {
     var result = try callFilter(filters.BuiltinFilters.title, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("Foo's Bar", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("Foo's Bar", result.string);
 }
 
 // ============================================================================
@@ -386,8 +385,8 @@ test "filter first" {
     var result = try callFilter(filters.BuiltinFilters.first, allocator, list_val, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .integer);
-    try testing.expect(result.integer == 10);
+    try std.testing.expect(result == .integer);
+    try std.testing.expect(result.integer == 10);
 }
 
 test "filter first string uses caller allocator" {
@@ -401,8 +400,8 @@ test "filter first string uses caller allocator" {
     var result = try callFilter(filters.BuiltinFilters.first, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("a", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("a", result.string);
 }
 
 test "filter last" {
@@ -421,8 +420,8 @@ test "filter last" {
     var result = try callFilter(filters.BuiltinFilters.last, allocator, list_val, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .integer);
-    try testing.expect(result.integer == 30);
+    try std.testing.expect(result == .integer);
+    try std.testing.expect(result.integer == 30);
 }
 
 test "filter last string uses caller allocator" {
@@ -436,8 +435,8 @@ test "filter last string uses caller allocator" {
     var result = try callFilter(filters.BuiltinFilters.last, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("c", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("c", result.string);
 }
 
 // ============================================================================
@@ -464,8 +463,8 @@ test "filter join" {
     var result = try callFilter(filters.BuiltinFilters.join, allocator, list_val, &args);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("1|2|3", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("1|2|3", result.string);
 }
 
 // ============================================================================
@@ -491,8 +490,8 @@ test "filter sum" {
     var result = try callFilter(filters.BuiltinFilters.sum, allocator, list_val, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .integer);
-    try testing.expect(result.integer == 21);
+    try std.testing.expect(result == .integer);
+    try std.testing.expect(result.integer == 21);
 }
 
 // ============================================================================
@@ -515,15 +514,15 @@ test "filter sort ascending" {
     var result = try callFilter(filters.BuiltinFilters.sort, allocator, list_val, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .list);
-    try testing.expect(result.list.items.items.len == 3);
-    try testing.expect(result.list.items.items[0].integer == 1);
-    try testing.expect(result.list.items.items[1].integer == 2);
-    try testing.expect(result.list.items.items[2].integer == 3);
+    try std.testing.expect(result == .list);
+    try std.testing.expect(result.list.items.items.len == 3);
+    try std.testing.expect(result.list.items.items[0].integer == 1);
+    try std.testing.expect(result.list.items.items[1].integer == 2);
+    try std.testing.expect(result.list.items.items[2].integer == 3);
 }
 
 test "filter sort is stable and supports nested attributes" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     const input = try allocator.create(value.List);
     input.* = value.List.init(allocator);
     defer input.deinit(allocator);
@@ -547,20 +546,20 @@ test "filter sort is stable and supports nested attributes" {
     var result = try callFilter(filters.BuiltinFilters.sort, allocator, .{ .list = input }, &args);
     defer result.deinit(allocator);
 
-    try testing.expectEqualStrings("second", result.list.items.items[0].dict.get("name").?.string);
-    try testing.expectEqualStrings("third", result.list.items.items[1].dict.get("name").?.string);
-    try testing.expectEqualStrings("first", result.list.items.items[2].dict.get("name").?.string);
+    try std.testing.expectEqualStrings("second", result.list.items.items[0].dict.get("name").?.string);
+    try std.testing.expectEqualStrings("third", result.list.items.items[1].dict.get("name").?.string);
+    try std.testing.expectEqualStrings("first", result.list.items.items[2].dict.get("name").?.string);
 }
 
 test "filter dictsort handles empty input and value mode" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     const empty = try allocator.create(value.Dict);
     empty.* = value.Dict.init(allocator);
     defer empty.deinit(allocator);
 
     var empty_result = try callFilter(filters.BuiltinFilters.dictsort, allocator, .{ .dict = empty }, &.{});
     defer empty_result.deinit(allocator);
-    try testing.expectEqual(@as(usize, 0), empty_result.list.items.items.len);
+    try std.testing.expectEqual(@as(usize, 0), empty_result.list.items.items.len);
 
     const input = try allocator.create(value.Dict);
     input.* = value.Dict.init(allocator);
@@ -571,13 +570,13 @@ test "filter dictsort handles empty input and value mode" {
     var result = try callFilter(filters.BuiltinFilters.dictsort, allocator, .{ .dict = input }, &args);
     defer result.deinit(allocator);
 
-    try testing.expectEqualStrings("second", result.list.items.items[0].list.items.items[0].string);
-    try testing.expectEqual(@as(i64, 10), result.list.items.items[0].list.items.items[1].integer);
-    try testing.expectEqualStrings("first", result.list.items.items[1].list.items.items[0].string);
+    try std.testing.expectEqualStrings("second", result.list.items.items[0].list.items.items[0].string);
+    try std.testing.expectEqual(@as(i64, 10), result.list.items.items[0].list.items.items[1].integer);
+    try std.testing.expectEqualStrings("first", result.list.items.items[1].list.items.items[0].string);
 }
 
 test "filter dictsort defaults to case-insensitive stable key ordering" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     const input = try allocator.create(value.Dict);
     input.* = value.Dict.init(allocator);
     defer input.deinit(allocator);
@@ -587,13 +586,13 @@ test "filter dictsort defaults to case-insensitive stable key ordering" {
 
     var result = try callFilter(filters.BuiltinFilters.dictsort, allocator, .{ .dict = input }, &.{});
     defer result.deinit(allocator);
-    try testing.expect(std.ascii.eqlIgnoreCase(result.list.items.items[0].list.items.items[0].string, "a"));
-    try testing.expect(std.ascii.eqlIgnoreCase(result.list.items.items[1].list.items.items[0].string, "a"));
-    try testing.expectEqualStrings("b", result.list.items.items[2].list.items.items[0].string);
+    try std.testing.expect(std.ascii.eqlIgnoreCase(result.list.items.items[0].list.items.items[0].string, "a"));
+    try std.testing.expect(std.ascii.eqlIgnoreCase(result.list.items.items[1].list.items.items[0].string, "a"));
+    try std.testing.expectEqualStrings("b", result.list.items.items[2].list.items.items[0].string);
 }
 
 test "selectattr and rejectattr are complementary and own their results" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
 
     const input = try allocator.create(value.List);
     input.* = value.List.init(allocator);
@@ -612,28 +611,28 @@ test "selectattr and rejectattr are complementary and own their results" {
 
     var selected = try callFilter(filters.BuiltinFilters.selectattr, allocator, .{ .list = input }, &args);
     defer selected.deinit(allocator);
-    try testing.expectEqual(@as(usize, 1), selected.list.items.items.len);
-    try testing.expect(selected.list.items.items[0].dict.get("enabled").?.boolean);
+    try std.testing.expectEqual(@as(usize, 1), selected.list.items.items.len);
+    try std.testing.expect(selected.list.items.items[0].dict.get("enabled").?.boolean);
 
     var rejected = try callFilter(filters.BuiltinFilters.rejectattr, allocator, .{ .list = input }, &args);
     defer rejected.deinit(allocator);
-    try testing.expectEqual(@as(usize, 2), rejected.list.items.items.len);
-    try testing.expect(!rejected.list.items.items[0].dict.get("enabled").?.boolean);
-    try testing.expect(rejected.list.items.items[1].dict.get("enabled") == null);
+    try std.testing.expectEqual(@as(usize, 2), rejected.list.items.items.len);
+    try std.testing.expect(!rejected.list.items.items[0].dict.get("enabled").?.boolean);
+    try std.testing.expect(rejected.list.items.items[1].dict.get("enabled") == null);
 }
 
 test "filter tojson compact and pretty reject recursive values without truncated output" {
-    const allocator = testing.allocator;
+    const allocator = std.testing.allocator;
     const recursive = try allocator.create(value.List);
     recursive.* = value.List.init(allocator);
     try recursive.append(.{ .list = recursive });
 
-    try testing.expectError(
+    try std.testing.expectError(
         error.RuntimeError,
         callFilter(filters.BuiltinFilters.tojson, allocator, .{ .list = recursive }, &.{}),
     );
     var pretty_args = [_]value.Value{.{ .integer = 2 }};
-    try testing.expectError(
+    try std.testing.expectError(
         error.RuntimeError,
         callFilter(filters.BuiltinFilters.tojson, allocator, .{ .list = recursive }, &pretty_args),
     );
@@ -657,9 +656,9 @@ test "filter escape" {
     var result = try callFilter(filters.BuiltinFilters.escape, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
+    try std.testing.expect(result == .string);
     // Uses &quot; for double quotes (standard HTML entity)
-    try testing.expectEqualStrings("&lt;&quot;&gt;&amp;", result.string);
+    try std.testing.expectEqualStrings("&lt;&quot;&gt;&amp;", result.string);
 }
 
 // ============================================================================
@@ -675,15 +674,15 @@ test "filter round positive" {
     const input1 = value.Value{ .float = 2.7 };
     var result1 = try callFilter(filters.BuiltinFilters.round, allocator, input1, &[_]value.Value{});
     defer result1.deinit(allocator);
-    try testing.expect(result1 == .integer);
-    try testing.expect(result1.integer == 3);
+    try std.testing.expect(result1 == .integer);
+    try std.testing.expect(result1.integer == 3);
 
     // Test 2.1 rounds to 2
     const input2 = value.Value{ .float = 2.1 };
     var result2 = try callFilter(filters.BuiltinFilters.round, allocator, input2, &[_]value.Value{});
     defer result2.deinit(allocator);
-    try testing.expect(result2 == .integer);
-    try testing.expect(result2.integer == 2);
+    try std.testing.expect(result2 == .integer);
+    try std.testing.expect(result2.integer == 2);
 }
 
 test "filter round with precision" {
@@ -697,9 +696,9 @@ test "filter round with precision" {
     var args = [_]value.Value{precision_arg};
     var result = try callFilter(filters.BuiltinFilters.round, allocator, input, &args);
     defer result.deinit(allocator);
-    try testing.expect(result == .float);
+    try std.testing.expect(result == .float);
     // Should be 2.123
-    try testing.expect(@abs(result.float - 2.123) < 0.0001);
+    try std.testing.expect(@abs(result.float - 2.123) < 0.0001);
 }
 
 // ============================================================================
@@ -717,8 +716,8 @@ test "filter wordcount" {
     var result = try callFilter(filters.BuiltinFilters.wordcount, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .integer);
-    try testing.expect(result.integer == 3);
+    try std.testing.expect(result == .integer);
+    try std.testing.expect(result.integer == 3);
 }
 
 // ============================================================================
@@ -738,8 +737,8 @@ test "filter center" {
     var result = try callFilter(filters.BuiltinFilters.center, allocator, input, &args);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("   foo   ", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("   foo   ", result.string);
 }
 
 // ============================================================================
@@ -760,8 +759,8 @@ test "filter truncate" {
     var result = try callFilter(filters.BuiltinFilters.truncate, allocator, input, &args);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("Joel...", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("Joel...", result.string);
 }
 
 // ============================================================================
@@ -779,8 +778,8 @@ test "filter striptags" {
     var result = try callFilter(filters.BuiltinFilters.striptags, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("Hello world", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("Hello world", result.string);
 }
 
 // ============================================================================
@@ -798,8 +797,8 @@ test "filter int from string" {
     var result = try callFilter(filters.BuiltinFilters.int, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .integer);
-    try testing.expect(result.integer == 42);
+    try std.testing.expect(result == .integer);
+    try std.testing.expect(result.integer == 42);
 }
 
 test "filter int from float" {
@@ -812,8 +811,8 @@ test "filter int from float" {
     var result = try callFilter(filters.BuiltinFilters.int, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .integer);
-    try testing.expect(result.integer == 32);
+    try std.testing.expect(result == .integer);
+    try std.testing.expect(result.integer == 32);
 }
 
 test "filter float from string" {
@@ -827,8 +826,8 @@ test "filter float from string" {
     var result = try callFilter(filters.BuiltinFilters.float, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .float);
-    try testing.expect(result.float == 32.32);
+    try std.testing.expect(result == .float);
+    try std.testing.expect(result.float == 32.32);
 }
 
 test "filter float from integer" {
@@ -841,8 +840,8 @@ test "filter float from integer" {
     var result = try callFilter(filters.BuiltinFilters.float, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .float);
-    try testing.expect(result.float == 42.0);
+    try std.testing.expect(result == .float);
+    try std.testing.expect(result.float == 42.0);
 }
 
 // ============================================================================
@@ -860,8 +859,8 @@ test "filter reverse unicode string" {
     var result = try callFilter(filters.BuiltinFilters.reverse, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("cba", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("cba", result.string);
 }
 
 // ============================================================================
@@ -887,9 +886,9 @@ test "filter batch" {
     var result = try callFilter(filters.BuiltinFilters.batch, allocator, list_val, &args);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .list);
+    try std.testing.expect(result == .list);
     // Should have 4 batches: [0,1,2], [3,4,5], [6,7,8], [9]
-    try testing.expect(result.list.items.items.len == 4);
+    try std.testing.expect(result.list.items.items.len == 4);
 }
 
 // ============================================================================
@@ -914,8 +913,8 @@ test "filter unique" {
     var result = try callFilter(filters.BuiltinFilters.unique, allocator, list_val, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .list);
-    try testing.expect(result.list.items.items.len == 3);
+    try std.testing.expect(result == .list);
+    try std.testing.expect(result.list.items.items.len == 3);
 }
 
 // ============================================================================
@@ -938,8 +937,8 @@ test "filter min" {
     const result = try callFilter(filters.BuiltinFilters.min, allocator, list_val, &[_]value.Value{});
     // min/max return values from the list, so don't deinit (list owns them)
 
-    try testing.expect(result == .integer);
-    try testing.expect(result.integer == 1);
+    try std.testing.expect(result == .integer);
+    try std.testing.expect(result.integer == 1);
 }
 
 test "filter max" {
@@ -958,8 +957,8 @@ test "filter max" {
     const result = try callFilter(filters.BuiltinFilters.max, allocator, list_val, &[_]value.Value{});
     // min/max return values from the list, so don't deinit (list owns them)
 
-    try testing.expect(result == .integer);
-    try testing.expect(result.integer == 9);
+    try std.testing.expect(result == .integer);
+    try std.testing.expect(result.integer == 9);
 }
 
 test "filter min with empty list" {
@@ -975,7 +974,7 @@ test "filter min with empty list" {
     const result = try callFilter(filters.BuiltinFilters.min, allocator, list_val, &[_]value.Value{});
 
     // Empty list returns null
-    try testing.expect(result == .null);
+    try std.testing.expect(result == .null);
 }
 
 test "filter max with empty list" {
@@ -991,7 +990,7 @@ test "filter max with empty list" {
     const result = try callFilter(filters.BuiltinFilters.max, allocator, list_val, &[_]value.Value{});
 
     // Empty list returns null
-    try testing.expect(result == .null);
+    try std.testing.expect(result == .null);
 }
 
 // ============================================================================
@@ -1009,8 +1008,8 @@ test "filter mark_safe creates markup" {
     var result = try callFilter(filters.BuiltinFilters.markSafe, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .markup);
-    try testing.expectEqualStrings("<b>bold</b>", result.markup.content);
+    try std.testing.expect(result == .markup);
+    try std.testing.expectEqualStrings("<b>bold</b>", result.markup.content);
 }
 
 test "filter mark_unsafe converts markup to string" {
@@ -1027,8 +1026,8 @@ test "filter mark_unsafe converts markup to string" {
     var result = try callFilter(filters.BuiltinFilters.markUnsafe, allocator, markup_val, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("<b>bold</b>", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("<b>bold</b>", result.string);
 }
 
 test "filter mark_unsafe with plain string" {
@@ -1042,8 +1041,8 @@ test "filter mark_unsafe with plain string" {
     var result = try callFilter(filters.BuiltinFilters.markUnsafe, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("hello", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("hello", result.string);
 }
 
 test "filter mark_unsafe with integer" {
@@ -1056,8 +1055,8 @@ test "filter mark_unsafe with integer" {
     var result = try callFilter(filters.BuiltinFilters.markUnsafe, allocator, input, &[_]value.Value{});
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("42", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("42", result.string);
 }
 
 // ============================================================================
@@ -1073,7 +1072,7 @@ test "filter alias d for default" {
     defer env.deinit();
 
     // Verify 'd' alias exists
-    try testing.expect(env.getFilter("d") != null);
+    try std.testing.expect(env.getFilter("d") != null);
 
     // Verify 'd' works like 'default'
     const empty_input = value.Value{ .undefined = .{ .name = "missing", .behavior = .lenient } };
@@ -1088,8 +1087,8 @@ test "filter alias d for default" {
     var result = try d_filter.func(allocator, empty_input, &args, &empty_kwargs, null, &env);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("fallback", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("fallback", result.string);
 }
 
 test "filter alias e for escape" {
@@ -1101,7 +1100,7 @@ test "filter alias e for escape" {
     defer env.deinit();
 
     // Verify 'e' alias exists
-    try testing.expect(env.getFilter("e") != null);
+    try std.testing.expect(env.getFilter("e") != null);
 
     // Verify 'e' works like 'escape'
     var input = value.Value{ .string = try allocator.dupe(u8, "<script>") };
@@ -1113,8 +1112,8 @@ test "filter alias e for escape" {
     var result = try e_filter.func(allocator, input, &[_]value.Value{}, &empty_kwargs, null, &env);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("&lt;script&gt;", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("&lt;script&gt;", result.string);
 }
 
 test "filter aliases exist in environment" {
@@ -1126,10 +1125,10 @@ test "filter aliases exist in environment" {
     defer env.deinit();
 
     // Verify all aliases exist
-    try testing.expect(env.getFilter("d") != null); // Alias for default
-    try testing.expect(env.getFilter("e") != null); // Alias for escape
-    try testing.expect(env.getFilter("mark_safe") != null);
-    try testing.expect(env.getFilter("mark_unsafe") != null);
+    try std.testing.expect(env.getFilter("d") != null); // Alias for default
+    try std.testing.expect(env.getFilter("e") != null); // Alias for escape
+    try std.testing.expect(env.getFilter("mark_safe") != null);
+    try std.testing.expect(env.getFilter("mark_unsafe") != null);
 }
 
 // =============================================================================
@@ -1156,7 +1155,7 @@ test "template filter capitalize" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("Foo bar", result);
+    try std.testing.expectEqualStrings("Foo bar", result);
 }
 
 test "template filter center" {
@@ -1178,7 +1177,7 @@ test "template filter center" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("   foo   ", result);
+    try std.testing.expectEqualStrings("   foo   ", result);
 }
 
 test "template filter default with missing" {
@@ -1200,7 +1199,7 @@ test "template filter default with missing" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("no", result);
+    try std.testing.expectEqualStrings("no", result);
 }
 
 test "template filter default with given" {
@@ -1223,7 +1222,7 @@ test "template filter default with given" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("yes", result);
+    try std.testing.expectEqualStrings("yes", result);
 }
 
 test "template filter escape" {
@@ -1245,7 +1244,7 @@ test "template filter escape" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("&lt;&quot;&gt;&amp;", result);
+    try std.testing.expectEqualStrings("&lt;&quot;&gt;&amp;", result);
 }
 
 // Note: first/last/join on strings have memory management issues in template context
@@ -1270,7 +1269,7 @@ test "template filter length" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("5", result);
+    try std.testing.expectEqualStrings("5", result);
 }
 
 test "template filter lower" {
@@ -1292,7 +1291,7 @@ test "template filter lower" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("hello", result);
+    try std.testing.expectEqualStrings("hello", result);
 }
 
 test "template filter upper" {
@@ -1314,7 +1313,7 @@ test "template filter upper" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("HELLO", result);
+    try std.testing.expectEqualStrings("HELLO", result);
 }
 
 test "template filter trim" {
@@ -1336,7 +1335,7 @@ test "template filter trim" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("hello", result);
+    try std.testing.expectEqualStrings("hello", result);
 }
 
 test "template filter title" {
@@ -1358,7 +1357,7 @@ test "template filter title" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("Foo Bar", result);
+    try std.testing.expectEqualStrings("Foo Bar", result);
 }
 
 test "template filter replace" {
@@ -1380,7 +1379,7 @@ test "template filter replace" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("hello jinja", result);
+    try std.testing.expectEqualStrings("hello jinja", result);
 }
 
 test "template filter reverse" {
@@ -1402,7 +1401,7 @@ test "template filter reverse" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("olleh", result);
+    try std.testing.expectEqualStrings("olleh", result);
 }
 
 test "template filter abs" {
@@ -1425,7 +1424,7 @@ test "template filter abs" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("5", result);
+    try std.testing.expectEqualStrings("5", result);
 }
 
 test "template filter round" {
@@ -1447,7 +1446,7 @@ test "template filter round" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("4", result);
+    try std.testing.expectEqualStrings("4", result);
 }
 
 test "template filter int" {
@@ -1469,7 +1468,7 @@ test "template filter int" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("42", result);
+    try std.testing.expectEqualStrings("42", result);
 }
 
 test "template filter float" {
@@ -1492,7 +1491,7 @@ test "template filter float" {
     defer allocator.free(result);
 
     // Float rendering might vary, check for reasonable output
-    try testing.expect(std.mem.startsWith(u8, result, "3.14"));
+    try std.testing.expect(std.mem.startsWith(u8, result, "3.14"));
 }
 
 test "template filter wordcount" {
@@ -1514,7 +1513,7 @@ test "template filter wordcount" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("3", result);
+    try std.testing.expectEqualStrings("3", result);
 }
 
 test "template filter truncate" {
@@ -1537,7 +1536,7 @@ test "template filter truncate" {
     defer allocator.free(result);
 
     // Should be truncated
-    try testing.expect(result.len <= 11); // 8 + "..."
+    try std.testing.expect(result.len <= 11); // 8 + "..."
 }
 
 // Note: List-based filter tests (sum, min, max) are covered in the unit tests
@@ -1563,7 +1562,7 @@ test "template filter striptags" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("hello", result);
+    try std.testing.expectEqualStrings("hello", result);
 }
 
 test "template filter chained" {
@@ -1585,7 +1584,7 @@ test "template filter chained" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("hello", result);
+    try std.testing.expectEqualStrings("hello", result);
 }
 
 // Note: Sort and unique filter tests with lists are covered in the unit tests
@@ -1605,8 +1604,8 @@ test "filter truncate clamps negative length instead of crashing" {
     var result = try callFilter(filters.BuiltinFilters.truncate, allocator, input, &args);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("...", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("...", result.string);
 }
 
 test "a filter never hands back its own input, which the caller frees" {

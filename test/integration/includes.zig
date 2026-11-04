@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -34,8 +33,8 @@ test "include basic" {
     const result = try rt.renderString(main_source, vars, "main.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Main content") != null);
-    try testing.expect(std.mem.find(u8, result, "Header Content") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Main content") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Header Content") != null);
 }
 
 test "include with context" {
@@ -77,7 +76,7 @@ test "include with context" {
     const result = try rt.renderString(main_source, vars, "main.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Hello World!") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Hello World!") != null);
 }
 
 test "include nested" {
@@ -110,8 +109,8 @@ test "include nested" {
     const result = try rt.renderString(main_source, vars, "main.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Header") != null);
-    try testing.expect(std.mem.find(u8, result, "Footer") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Header") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Footer") != null);
 }
 
 test "include with ignore missing" {
@@ -142,7 +141,7 @@ test "include with ignore missing" {
     // Result may be error or success depending on implementation
     if (result) |res| {
         defer allocator.free(res);
-        try testing.expect(std.mem.find(u8, res, "Main") != null);
+        try std.testing.expect(std.mem.find(u8, res, "Main") != null);
     } else |_| {
         // If ignore missing not implemented, this is expected
     }
@@ -176,5 +175,5 @@ test "include variable template name" {
     const result = try rt.renderString(main_source, vars, "main.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Partial content") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Partial content") != null);
 }

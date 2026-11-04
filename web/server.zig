@@ -1,3 +1,4 @@
+//! The playground's loopback HTTP server: one connection at a time, keep-alive off.
 const std = @import("std");
 const log = std.log.scoped(.zigjinja_web_server);
 const mod = @import("module.zig");
@@ -27,6 +28,7 @@ pub const Server = struct {
     /// The IANA user port range, inclusive: below it needs privileges, and above
     /// it is the ephemeral range the OS hands out to outbound connections.
     pub const min_port: u16 = 1024;
+    /// Upper end of the IANA user port range, inclusive.
     pub const max_port: u16 = 49151;
 
     /// Environment variable the port is read from.
@@ -35,9 +37,13 @@ pub const Server = struct {
     /// Environment variable that suppresses the browser launch when set to `0`.
     pub const open_variable: []const u8 = "ZIGJINJA_WEB_OPEN";
 
+    /// Allocator request bodies and replies are drawn from.
     allocator: std.mem.Allocator,
+    /// I/O implementation the socket and every render run under.
     io: std.Io,
+    /// Answers the API routes.
     handler: mod.Handler,
+    /// TCP port `run` binds on the loopback interface.
     port: u16,
 
     /// Creates a server bound to nothing yet.

@@ -59,31 +59,44 @@ const template_cache = @import("template_cache.zig");
 
 /// Canonical template-cache types. Bytecode caches remain implemented below.
 pub const TemplateCacheEntry = template_cache.TemplateCacheEntry;
+/// LRU cache of parsed templates; see `template_cache.LRUCache`.
 pub const LRUCache = template_cache.LRUCache;
+/// Template-cache counters; see `template_cache.CacheStats`.
 pub const CacheStats = template_cache.CacheStats;
 
 // ============================================================================
 // Bytecode Cache
 // ============================================================================
 
-/// Magic bytes to identify Jinja bytecode cache files
+/// Magic bytes that open every bytecode cache file.
+///
 /// Format: "vj2" + version (1 byte) + zig_version_major (1 byte) + zig_version_minor (1 byte)
 pub const bc_magic: [6]u8 = .{ 'v', 'j', '2', bc_version, @truncate(@as(u32, @intCast(@import("builtin").zig_version.major))), @truncate(@as(u32, @intCast(@import("builtin").zig_version.minor))) };
 
-/// Bytecode cache version - increment when bytecode format changes
+/// Bytecode cache format version; increment when the bytecode format changes.
 pub const bc_version: u8 = 1;
 
-/// Bucket for storing bytecode for one template
-/// Contains checksum for automatic cache invalidation
+/// Holds the cached bytecode for one template.
+///
+/// Carries the source checksum so stale bytecode is rejected on load.
 pub const Bucket = struct {
+    /// Cache key; owned copy.
     key: []const u8,
+    /// Checksum of the template source the bytecode must match.
     checksum: u64,
+    /// Loaded bytecode, owned by the bucket; null when nothing valid was loaded.
     bytecode: ?bytecode_mod.Bytecode,
+    /// Allocator the key, bytecode and serialized bytes are drawn from.
     allocator: std.mem.Allocator,
 
     const Self = @This();
 
-    /// Initialize a new bucket
+    /// Creates an empty bucket.
+    ///
+    /// - `allocator`: Allocator the key copy and later bytecode are drawn from.
+    /// - `key`: Cache key; copied.
+    /// - `checksum`: Source checksum loaded bytecode must match.
+    /// - Returns: The bucket, released with `deinit`; fails with `error.OutOfMemory`.
     pub fn init(allocator: std.mem.Allocator, key: []const u8, checksum: u64) !Self {
         return Self{
             .key = try allocator.dupe(u8, key),
@@ -93,7 +106,7 @@ pub const Bucket = struct {
         };
     }
 
-    /// Deinitialize the bucket
+    /// Frees the key and any loaded bytecode.
     pub fn deinit(self: *Self) void {
         self.allocator.free(self.key);
         if (self.bytecode) |*bc| {
@@ -101,7 +114,7 @@ pub const Bucket = struct {
         }
     }
 
-    /// Reset the bucket (unload bytecode)
+    /// Unloads and frees any bytecode, leaving the bucket empty.
     pub fn reset(self: *Self) void {
         if (self.bytecode) |*bc| {
             bc.deinit();
@@ -109,7 +122,14 @@ pub const Bucket = struct {
         self.bytecode = null;
     }
 
-    /// Load bytecode from a reader
+    /// Loads serialized bytecode from `reader` into the bucket.
+    ///
+    /// A missing or mismatched magic header or checksum leaves the bucket empty
+    /// rather than failing.
+    ///
+    /// - `reader`: `std.Io.Reader` pointer positioned at a serialized bucket.
+    /// - Returns: Nothing; fails when the stream ends early after the header or on
+    ///   allocation failure.
     pub fn loadBytecode(self: *Self, reader: anytype) !void {
         // Read and verify magic header
         var magic: [6]u8 = undefined;
@@ -133,7 +153,11 @@ pub const Bucket = struct {
         self.bytecode = try deserializeBytecode(self.allocator, reader);
     }
 
-    /// Write bytecode to a writer
+    /// Serializes the bucket's bytecode, with header and checksum, to `writer`.
+    ///
+    /// - `writer`: `std.Io.Writer` pointer to write to.
+    /// - Returns: Nothing; fails with `error.EmptyBucket` when no bytecode is loaded,
+    ///   or with the writer's error.
     pub fn writeBytecode(self: *Self, writer: anytype) !void {
         if (self.bytecode == null) {
             return error.EmptyBucket;
@@ -149,13 +173,19 @@ pub const Bucket = struct {
         try serializeBytecode(self.bytecode.?, writer);
     }
 
-    /// Load bytecode from bytes
+    /// Loads serialized bytecode from an in-memory buffer; see `loadBytecode`.
+    ///
+    /// - `data`: Serialized bucket bytes; borrowed.
+    /// - Returns: Nothing; fails as `loadBytecode` does.
     pub fn bytecodeFromString(self: *Self, data: []const u8) !void {
         var reader = std.Io.Reader.fixed(data);
         try self.loadBytecode(&reader);
     }
 
-    /// Return bytecode as bytes
+    /// Serializes the bucket's bytecode to a fresh buffer; see `writeBytecode`.
+    ///
+    /// - Returns: The serialized bytes, owned by the caller and drawn from the
+    ///   bucket's allocator; fails with `error.EmptyBucket` when nothing is loaded.
     pub fn bytecodeToString(self: *Self) ![]const u8 {
         var buf: std.Io.Writer.Allocating = .init(self.allocator);
         errdefer buf.deinit();
@@ -244,40 +274,57 @@ fn deserializeBytecode(allocator: std.mem.Allocator, reader: anytype) !bytecode_
     return bc;
 }
 
-/// Bytecode cache interface
-/// Subclasses implement loadBytecode and dumpBytecode
+/// Type-erased bytecode cache backend.
+///
+/// Implementations supply `loadBytecode` and `dumpBytecode` through the vtable.
 pub const BytecodeCache = struct {
+    /// Backend instance the vtable functions receive.
     ptr: *anyopaque,
+    /// Backend operations.
     vtable: *const VTable,
 
+    /// Operations a bytecode cache backend implements.
     pub const VTable = struct {
+        /// Fills the bucket from the backend if a valid entry exists.
         loadBytecode: *const fn (ptr: *anyopaque, bucket: *Bucket) void,
+        /// Stores the bucket's bytecode in the backend.
         dumpBytecode: *const fn (ptr: *anyopaque, bucket: *Bucket) anyerror!void,
+        /// Removes every entry the backend holds, where supported.
         clear: *const fn (ptr: *anyopaque) void,
+        /// Releases the backend's own resources.
         deinit: *const fn (ptr: *anyopaque) void,
     };
 
-    /// Load bytecode into bucket (if available)
+    /// Loads cached bytecode into `bucket`, if the backend has a valid entry.
+    ///
+    /// - `bucket`: Bucket to fill; left empty on a miss or any failure.
     pub fn loadBytecode(self: *BytecodeCache, bucket: *Bucket) void {
         self.vtable.loadBytecode(self.ptr, bucket);
     }
 
-    /// Dump bytecode from bucket to cache
+    /// Stores the bytecode held in `bucket`.
+    ///
+    /// - `bucket`: Bucket whose bytecode is written.
+    /// - Returns: Nothing; fails with the backend's error.
     pub fn dumpBytecode(self: *BytecodeCache, bucket: *Bucket) !void {
         try self.vtable.dumpBytecode(self.ptr, bucket);
     }
 
-    /// Clear the cache
+    /// Removes every entry the backend holds, where the backend supports it.
     pub fn clear(self: *BytecodeCache) void {
         self.vtable.clear(self.ptr);
     }
 
-    /// Deinitialize the cache
+    /// Releases the backend's resources.
     pub fn deinit(self: *BytecodeCache) void {
         self.vtable.deinit(self.ptr);
     }
 
-    /// Get cache key for a template
+    /// Derives the cache key for a template.
+    ///
+    /// - `name`: Template name.
+    /// - `filename`: Source filename, mixed into the key when present.
+    /// - Returns: The lowercase hex SHA-1 of `name` (and `|filename`), by value.
     pub fn getCacheKey(name: []const u8, filename: ?[]const u8) [40]u8 {
         var hasher = std.crypto.hash.Sha1.init(.{});
         hasher.update(name);
@@ -297,14 +344,24 @@ pub const BytecodeCache = struct {
         return result;
     }
 
-    /// Get checksum for template source
+    /// Computes the checksum a bucket is validated against.
+    ///
+    /// - `source`: Template source text.
+    /// - Returns: The FNV-1a 64-bit hash of `source`.
     pub fn getSourceChecksum(source: []const u8) u64 {
         var hasher = std.hash.Fnv1a_64.init();
         hasher.update(source);
         return hasher.final();
     }
 
-    /// Get a bucket for the given template
+    /// Creates a bucket for a template and loads any cached bytecode into it.
+    ///
+    /// - `allocator`: Allocator the bucket is created from.
+    /// - `name`: Template name, part of the cache key.
+    /// - `filename`: Source filename, part of the cache key when present.
+    /// - `source`: Template source, checksummed to validate cached bytecode.
+    /// - Returns: The bucket, owned by the caller (`deinit` then `destroy`); fails
+    ///   with `error.OutOfMemory`.
     pub fn getBucket(self: *BytecodeCache, allocator: std.mem.Allocator, name: []const u8, filename: ?[]const u8, source: []const u8) !*Bucket {
         const key = getCacheKey(name, filename);
         const checksum = getSourceChecksum(source);
@@ -319,27 +376,44 @@ pub const BytecodeCache = struct {
         return bucket;
     }
 
-    /// Put bucket into cache
+    /// Stores `bucket` in the cache; same as `dumpBytecode`.
+    ///
+    /// - `bucket`: Bucket whose bytecode is written.
+    /// - Returns: Nothing; fails with the backend's error.
     pub fn setBucket(self: *BytecodeCache, bucket: *Bucket) !void {
         try self.dumpBytecode(bucket);
     }
 };
 
-/// File system bytecode cache
-/// Stores bytecode files on disk for persistence across application restarts
+/// Bytecode cache backed by files in one directory.
+///
+/// Stores bytecode files on disk for persistence across application restarts.
 pub const FileSystemBytecodeCache = struct {
+    /// Allocator the directory, pattern and file paths are drawn from.
     allocator: std.mem.Allocator,
+    /// Directory cache files live in; owned copy.
     directory: []const u8,
+    /// File name pattern; `%s` is replaced by the bucket key. Owned copy.
     pattern: []const u8,
+    /// Interface handle; valid only once `getCache` has pointed it at this value.
     cache: BytecodeCache,
 
     const Self = @This();
 
-    /// Default cache pattern
+    /// File name pattern used when `init` is given none.
     pub const DEFAULT_PATTERN = "__jinja2_%s.cache";
 
-    /// Initialize with directory and optional pattern
-    /// If directory is null, uses system temp directory
+    /// Creates a file-system cache, creating its directory if needed.
+    ///
+    /// The returned value's `cache.ptr` points at a dead stack slot; take the
+    /// interface through `getCache` once the value is at its final address.
+    ///
+    /// - `allocator`: Allocator the directory and pattern copies are drawn from.
+    /// - `directory`: Cache directory; null uses `/tmp/_jinja2-cache`, or
+    ///   `.jinja2_cache` when `/tmp` is not accessible.
+    /// - `pattern`: File name pattern with one `%s`; null uses `DEFAULT_PATTERN`.
+    /// - Returns: The cache, released with `deinit`; fails on allocation or when the
+    ///   directory cannot be created.
     pub fn init(allocator: std.mem.Allocator, directory: ?[]const u8, pattern: ?[]const u8) !Self {
         const dir = if (directory) |d|
             try allocator.dupe(u8, d)
@@ -370,13 +444,15 @@ pub const FileSystemBytecodeCache = struct {
         return self;
     }
 
-    /// Get cache interface
+    /// Points the interface at this value and returns it.
+    ///
+    /// - Returns: The interface, borrowed from `self`; valid while `self` stays put.
     pub fn getCache(self: *Self) *BytecodeCache {
         self.cache.ptr = @ptrCast(self);
         return &self.cache;
     }
 
-    /// Deinitialize
+    /// Frees the directory and pattern copies; cache files are left on disk.
     pub fn deinit(self: *Self) void {
         self.allocator.free(self.directory);
         self.allocator.free(self.pattern);
@@ -513,44 +589,76 @@ pub const FileSystemBytecodeCache = struct {
     }
 };
 
-/// Memcached client interface
-/// This is the minimal interface required for memcached compatibility
+/// Type-erased memcached client.
+///
+/// This is the minimal interface required for memcached compatibility.
 pub const MemcachedClient = struct {
+    /// Client instance the vtable functions receive.
     ptr: *anyopaque,
+    /// Client operations.
     vtable: *const VTable,
 
+    /// Operations a memcached client implements.
     pub const VTable = struct {
+        /// Fetches the value under a key, or null on a miss.
         get: *const fn (ptr: *anyopaque, key: []const u8) ?[]const u8,
+        /// Stores a value under a key with an optional timeout in seconds.
         set: *const fn (ptr: *anyopaque, key: []const u8, value: []const u8, timeout: ?u32) anyerror!void,
     };
 
-    /// Get a value from memcached
+    /// Fetches the value stored under `key`.
+    ///
+    /// - `key`: Memcached key.
+    /// - Returns: The value, owned by the client (never freed by this module); null
+    ///   on a miss.
     pub fn get(self: *MemcachedClient, key: []const u8) ?[]const u8 {
         return self.vtable.get(self.ptr, key);
     }
 
-    /// Set a value in memcached
+    /// Stores `value` under `key`.
+    ///
+    /// - `key`: Memcached key.
+    /// - `value`: Bytes to store; borrowed for the call.
+    /// - `timeout`: Expiry passed to the client; null for the client's default.
+    /// - Returns: Nothing; fails with the client's error.
     pub fn set(self: *MemcachedClient, key: []const u8, value: []const u8, timeout: ?u32) !void {
         try self.vtable.set(self.ptr, key, value, timeout);
     }
 };
 
-/// Memcached bytecode cache
-/// Stores bytecode in memcached for distributed caching
+/// Bytecode cache backed by a memcached client.
+///
+/// Stores bytecode in memcached for distributed caching.
 pub const MemcachedBytecodeCache = struct {
+    /// Allocator the prefix, keys and serialized bytes are drawn from.
     allocator: std.mem.Allocator,
+    /// Client the cache talks to; borrowed.
     client: *MemcachedClient,
+    /// Key prefix prepended to every bucket key; owned copy.
     prefix: []const u8,
+    /// Expiry passed on every store.
     timeout: ?u32,
+    /// Whether client and serialization failures are swallowed.
     ignore_memcache_errors: bool,
+    /// Interface handle; valid only once `getCache` has pointed it at this value.
     cache: BytecodeCache,
 
     const Self = @This();
 
-    /// Default key prefix
+    /// Key prefix used when `init` is given none.
     pub const DEFAULT_PREFIX = "jinja2/bytecode/";
 
-    /// Initialize with memcached client
+    /// Creates a memcached-backed cache.
+    ///
+    /// The returned value's `cache.ptr` points at a dead stack slot; take the
+    /// interface through `getCache` once the value is at its final address.
+    ///
+    /// - `allocator`: Allocator the prefix copy is drawn from.
+    /// - `client`: Memcached client; borrowed, must outlive the cache.
+    /// - `prefix`: Key prefix; null uses `DEFAULT_PREFIX`.
+    /// - `timeout`: Expiry passed on every store.
+    /// - `ignore_memcache_errors`: Whether store failures are swallowed.
+    /// - Returns: The cache, released with `deinit`; fails with `error.OutOfMemory`.
     pub fn init(allocator: std.mem.Allocator, client: *MemcachedClient, prefix: ?[]const u8, timeout: ?u32, ignore_memcache_errors: bool) !Self {
         const pref = try allocator.dupe(u8, prefix orelse DEFAULT_PREFIX);
 
@@ -571,13 +679,15 @@ pub const MemcachedBytecodeCache = struct {
         return self;
     }
 
-    /// Get cache interface
+    /// Points the interface at this value and returns it.
+    ///
+    /// - Returns: The interface, borrowed from `self`; valid while `self` stays put.
     pub fn getCache(self: *Self) *BytecodeCache {
         self.cache.ptr = @ptrCast(self);
         return &self.cache;
     }
 
-    /// Deinitialize
+    /// Frees the prefix copy; the client is left alone.
     pub fn deinit(self: *Self) void {
         self.allocator.free(self.prefix);
     }

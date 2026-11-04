@@ -39,7 +39,6 @@
 //! - `optimizer` - AST optimization passes
 
 const std = @import("std");
-const testing = std.testing;
 const Lexer = @import("lexer.zig").Lexer;
 const Parser = @import("parser.zig").Parser;
 const environment_mod = @import("environment.zig");
@@ -83,12 +82,15 @@ pub const clearSpontaneousCache = environment_mod.clearSpontaneousCache;
 pub const context = @import("context.zig");
 /// Value module - value types for template variables
 pub const value = @import("value.zig");
+/// Input provenance - which bytes of a string came from the caller's data; see provenance.zig.
 pub const provenance = @import("provenance.zig");
 /// Usage statistics for capability probes; see stats.zig.
 pub const stats = @import("stats.zig");
 /// Values as llama.cpp's chat-template engine writes them; see llama_repr.zig.
 pub const llama_repr = @import("llama_repr.zig");
+/// Methods module - Python-style methods callable on values (`s.upper()`, `d.items()`)
 pub const methods = @import("methods.zig");
+/// Local time module - the local zone's offset from UTC, for `strftime_now`
 pub const localtime = @import("localtime.zig");
 /// Filters module - filter function definitions
 pub const filters = @import("filters.zig");
@@ -150,59 +152,54 @@ pub const aot_compiler = @import("aot_compiler.zig");
 /// SIMD utilities module - SIMD-accelerated string operations (Phase 7)
 pub const simd_utils = @import("simd_utils.zig");
 
-/// Evaluate a template file and return the rendered output
+/// Evaluates a template file and returns the rendered output.
 ///
-/// This is a convenience function that creates a default environment, loads the template
-/// from the file system, and renders it with an empty context.
+/// This is a convenience function that creates a default environment, reads the template
+/// relative to the working directory, and evaluates it with an empty context, the same way
+/// `eval` does — including its limit to output and comment statements.
 ///
 /// **Note:** This function uses a default environment with no variables. For more control,
 /// use `Environment` directly.
-///
-/// # Arguments
-/// - `allocator`: Memory allocator to use
-/// - `path`: Path to the template file
-///
-/// # Returns
-/// Rendered template output as a string. The caller is responsible for freeing the memory.
-///
-/// # Errors
-/// - `error.FileNotFound` - Template file not found
-/// - `error.OutOfMemory` - Memory allocation failed
-/// - Template parsing or rendering errors
 ///
 /// # Example
 /// ```zig
 /// const output = try jinja.evalFile(allocator, "templates/index.jinja");
 /// defer allocator.free(output);
 /// ```
+///
+/// - `allocator`: Memory allocator to use
+/// - `path`: Path to the template file
+/// - Returns: Rendered template output as a string. The caller is responsible for freeing
+///   the memory. Fails with `error.FileNotFound` when the file is missing,
+///   `error.OutOfMemory` when allocation fails, or with a template parsing or rendering error.
 pub fn evalFile(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
     return evalFileTraced(allocator, path, false);
 }
 
-/// Evaluate a template string and return the rendered output
+/// Evaluates a template string and returns the rendered output.
 ///
 /// This is a convenience function that creates a default environment, parses the template
-/// string, and renders it with an empty context.
+/// string, and evaluates it with an empty context.
+///
+/// Only top-level output (text and `{{ }}`) and comment statements are evaluated; every
+/// other statement — `if`, `for`, `set`, a macro — yields no output rather than an error.
+/// Use `Environment` and `compiler.compile`, or `runtime.Runtime.renderString`, for a
+/// full render.
 ///
 /// **Note:** This function uses a default environment with no variables. For more control,
 /// use `Environment` directly.
-///
-/// # Arguments
-/// - `allocator`: Memory allocator to use
-/// - `content`: Template source code as a string
-///
-/// # Returns
-/// Rendered template output as a string. The caller is responsible for freeing the memory.
-///
-/// # Errors
-/// - `error.OutOfMemory` - Memory allocation failed
-/// - Template parsing or rendering errors
 ///
 /// # Example
 /// ```zig
 /// const output = try jinja.eval(allocator, "Hello, {{ name }}!");
 /// defer allocator.free(output);
 /// ```
+///
+/// - `allocator`: Memory allocator to use
+/// - `content`: Template source code as a string
+/// - Returns: Rendered template output as a string. The caller is responsible for freeing
+///   the memory. Fails with `error.OutOfMemory` when allocation fails, or with a template
+///   parsing or rendering error.
 pub fn eval(allocator: std.mem.Allocator, content: []const u8) ![]const u8 {
     return evalTraced(allocator, content, false);
 }
@@ -331,8 +328,11 @@ fn evalFixture(allocator: std.mem.Allocator, path: []const u8, debug: bool) !voi
     const actual = try evalTraced(allocator, source, debug);
     defer allocator.free(actual);
 
-    try testing.expectEqualStrings(expected, actual);
+    try std.testing.expectEqualStrings(expected, actual);
 }
+
+// -----------------------------------------------------------------------------
+// Unit Tests
 
 test "comment_muli_line" {
     try evalFixture(std.testing.allocator, "test/comment_multi_line", false);
@@ -380,5 +380,5 @@ test "plaintext" {
 // Referencing every re-exported module forces the test step to compile them.
 // Without this Zig analyses lazily, and `zig build test` passes unchecked.
 test {
-    testing.refAllDecls(@This());
+    std.testing.refAllDecls(@This());
 }

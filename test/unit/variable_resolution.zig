@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -35,7 +34,7 @@ test "variable resolution from context" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("John", result);
+    try std.testing.expectEqualStrings("John", result);
 }
 
 test "undefined variable lenient behavior" {
@@ -58,7 +57,7 @@ test "undefined variable lenient behavior" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("", result);
+    try std.testing.expectEqualStrings("", result);
 }
 
 test "undefined variable debug behavior" {
@@ -81,7 +80,7 @@ test "undefined variable debug behavior" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "undefined variable") != null);
+    try std.testing.expect(std.mem.find(u8, result, "undefined variable") != null);
 }
 
 test "variable resolution from environment globals" {
@@ -108,5 +107,5 @@ test "variable resolution from environment globals" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("global_value", result);
+    try std.testing.expectEqualStrings("global_value", result);
 }

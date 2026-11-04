@@ -2,8 +2,10 @@
 const std = @import("std");
 const nodes = @import("nodes.zig");
 
-/// Bytecode instruction types
-/// Optimized instruction set with specialized opcodes for common operations
+/// Instruction set the generator emits and the VM dispatches on.
+///
+/// Specialized opcodes cover common operations (small integer loads, arithmetic,
+/// comparisons, frequent filters) so they skip the general dispatch path.
 pub const Opcode = enum(u8) {
     // Literals
     LOAD_CONST, // Load from constant pool (operand = constant index)
@@ -103,13 +105,20 @@ pub const Opcode = enum(u8) {
     END,
 };
 
-/// Bytecode instruction
+/// One opcode with its 32-bit operand.
 pub const Instruction = struct {
+    /// Operation to perform.
     opcode: Opcode,
-    operand: u32, // Can represent index, value, etc.
+    /// Opcode-specific argument: a pool index, a literal, a jump target, or packed fields.
+    operand: u32,
 
     const Self = @This();
 
+    /// Builds an instruction.
+    ///
+    /// - `opcode`: Operation to perform.
+    /// - `operand`: Opcode-specific argument.
+    /// - Returns: The instruction.
     pub fn init(opcode: Opcode, operand: u32) Self {
         return Self{
             .opcode = opcode,
@@ -118,25 +127,41 @@ pub const Instruction = struct {
     }
 };
 
-/// Macro parameter info for bytecode
+/// One declared parameter of a compiled macro.
 pub const MacroParam = struct {
+    /// Parameter name, owned by the enclosing `MacroInfo`.
     name: []const u8,
+    /// Whether the declaration gives a default.
     has_default: bool,
-    default_expr_idx: ?u32, // Index into constants pool if has_default
+    /// Encoded default when `has_default`: a tagged literal (string index, small
+    /// integer, boolean) or `1` for null; see the generator's `generateMacro`.
+    default_expr_idx: ?u32,
 };
 
-/// Macro definition info for bytecode
+/// A macro compiled into a template's bytecode.
 pub const MacroInfo = struct {
+    /// Macro name, owned; freed by `deinit`.
     name: []const u8,
+    /// Declared parameters in order; their names are owned and freed by `deinit`.
     params: std.ArrayList(MacroParam),
-    body_start: u32, // Instruction index where macro body starts
-    body_end: u32, // Instruction index where macro body ends
+    /// Instruction index where the macro body starts.
+    body_start: u32,
+    /// Instruction index one past the body's closing `RETURN`.
+    body_end: u32,
+    /// Whether the body reads `varargs`.
     catch_varargs: bool,
+    /// Whether the body reads `kwargs`.
     catch_kwargs: bool,
+    /// Allocator the name, parameter names, and parameter list are drawn from.
     allocator: std.mem.Allocator,
 
     const Self = @This();
 
+    /// Creates a macro record with no parameters and an empty body range.
+    ///
+    /// - `allocator`: Allocator the record's storage is drawn from.
+    /// - `name`: Macro name; ownership passes to the record, which frees it in `deinit`.
+    /// - Returns: The record; release with `deinit`.
     pub fn init(allocator: std.mem.Allocator, name: []const u8) Self {
         return Self{
             .name = name,
@@ -149,6 +174,7 @@ pub const MacroInfo = struct {
         };
     }
 
+    /// Frees the name, every parameter name, and the parameter list.
     pub fn deinit(self: *Self) void {
         // Free macro name
         self.allocator.free(self.name);
@@ -160,18 +186,27 @@ pub const MacroInfo = struct {
     }
 };
 
-/// Bytecode representation of a template
+/// A compiled template: instructions plus the pools they index.
 pub const Bytecode = struct {
+    /// Program, executed from index 0 to `END`.
     instructions: std.ArrayList(Instruction),
-    constants: std.ArrayList(*nodes.Expression), // Constant pool for expressions
-    strings: std.ArrayList([]const u8), // String constant pool
-    names: std.ArrayList([]const u8), // Variable/name constant pool
-    macros: std.ArrayList(MacroInfo), // Macro definitions
+    /// Constant pool of expressions, borrowed from the template AST.
+    constants: std.ArrayList(*nodes.Expression),
+    /// Interned string literals and output text, owned.
+    strings: std.ArrayList([]const u8),
+    /// Interned variable, attribute, filter, and test names, owned.
+    names: std.ArrayList([]const u8),
+    /// Macro definitions, owned.
+    macros: std.ArrayList(MacroInfo),
+    /// Allocator every pool and owned string is drawn from.
     allocator: std.mem.Allocator,
 
     const Self = @This();
 
-    /// Initialize a new bytecode
+    /// Creates an empty program.
+    ///
+    /// - `allocator`: Allocator every pool is drawn from.
+    /// - Returns: The empty bytecode; release with `deinit`.
     pub fn init(allocator: std.mem.Allocator) Self {
         return Self{
             .instructions = std.ArrayList(Instruction).empty,
@@ -183,7 +218,9 @@ pub const Bytecode = struct {
         };
     }
 
-    /// Deinitialize bytecode
+    /// Frees the pools, the owned strings and names, and every macro record.
+    ///
+    /// The constant expressions belong to the template AST and are left alone.
     pub fn deinit(self: *Self) void {
         // Constants are owned by template, don't free them
         self.constants.deinit(self.allocator);
@@ -205,19 +242,29 @@ pub const Bytecode = struct {
         self.instructions.deinit(self.allocator);
     }
 
-    /// Add an instruction
+    /// Appends an instruction to the program.
+    ///
+    /// - `opcode`: Operation to append.
+    /// - `operand`: Its argument.
+    /// - Returns: Nothing; fails only on allocation.
     pub fn addInstruction(self: *Self, opcode: Opcode, operand: u32) !void {
         try self.instructions.append(self.allocator, Instruction.init(opcode, operand));
     }
 
-    /// Add a constant expression to the constant pool
+    /// Appends an expression to the constant pool without deduplicating.
+    ///
+    /// - `constant`: Expression to record, borrowed; it must outlive the bytecode.
+    /// - Returns: The expression's index in `constants`; fails only on allocation.
     pub fn addConstant(self: *Self, constant: *nodes.Expression) !u32 {
         const index: u32 = @intCast(self.constants.items.len);
         try self.constants.append(self.allocator, constant);
         return index;
     }
 
-    /// Add a string to the string pool
+    /// Interns a string in the string pool, copying it on first sight.
+    ///
+    /// - `str`: String to intern, borrowed.
+    /// - Returns: Its index in `strings`, existing or new; fails only on allocation.
     pub fn addString(self: *Self, str: []const u8) !u32 {
         // Check if string already exists
         for (self.strings.items, 0..) |existing, i| {
@@ -232,7 +279,10 @@ pub const Bytecode = struct {
         return index;
     }
 
-    /// Add a name to the name pool
+    /// Interns a name in the name pool, copying it on first sight.
+    ///
+    /// - `name`: Name to intern, borrowed.
+    /// - Returns: Its index in `names`, existing or new; fails only on allocation.
     pub fn addName(self: *Self, name: []const u8) !u32 {
         // Check if name already exists
         for (self.names.items, 0..) |existing, i| {
@@ -247,14 +297,21 @@ pub const Bytecode = struct {
         return index;
     }
 
-    /// Add a macro definition
+    /// Appends a macro definition.
+    ///
+    /// - `macro_info`: Macro record; ownership passes to the bytecode on success
+    ///   and stays with the caller on failure.
+    /// - Returns: Its index in `macros`; fails only on allocation.
     pub fn addMacro(self: *Self, macro_info: MacroInfo) !u32 {
         const index: u32 = @intCast(self.macros.items.len);
         try self.macros.append(self.allocator, macro_info);
         return index;
     }
 
-    /// Get macro by name
+    /// Finds a macro by name.
+    ///
+    /// - `name`: Macro name to look up.
+    /// - Returns: The first macro with that name, borrowed from the bytecode; null when none.
     pub fn getMacro(self: *const Self, name: []const u8) ?*const MacroInfo {
         for (self.macros.items) |*macro_info| {
             if (std.mem.eql(u8, macro_info.name, name)) {
@@ -264,18 +321,28 @@ pub const Bytecode = struct {
         return null;
     }
 
-    /// Get current instruction index (for jumps)
+    /// Reports where the next instruction will land, for jump targets and patching.
+    ///
+    /// - Returns: The current instruction count.
     pub fn getCurrentIndex(self: *const Self) u32 {
         return @as(u32, @intCast(self.instructions.items.len));
     }
 };
 
-/// Bytecode cache entry
+/// Cached bytecode keyed by template name and source checksum.
 pub const BytecodeCacheEntry = struct {
+    /// Compiled program, owned.
     bytecode: Bytecode,
+    /// Name of the template it was compiled from, owned.
     template_name: []const u8,
-    checksum: u64, // Checksum of template source
+    /// `BytecodeGenerator.calculateChecksum` of the template source.
+    checksum: u64,
 
+    /// Frees the bytecode and name, then destroys the entry itself.
+    ///
+    /// The entry must have been created with `allocator.create`.
+    ///
+    /// - `allocator`: Allocator the entry and its name were drawn from.
     pub fn deinit(self: *BytecodeCacheEntry, allocator: std.mem.Allocator) void {
         self.bytecode.deinit();
         allocator.free(self.template_name);

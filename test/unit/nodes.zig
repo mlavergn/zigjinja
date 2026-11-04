@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const nodes = zigjinja.nodes;
 const value = zigjinja.value;
@@ -35,11 +34,11 @@ test "node literal initialization" {
     const boolean = nodes.BooleanLiteral.init(3, "test.jinja", true);
     const float = nodes.FloatLiteral.init(4, "test.jinja", 3.14);
 
-    try testing.expectEqualStrings("hello", string.value);
-    try testing.expectEqual(@as(usize, 1), string.base.lineno);
-    try testing.expectEqual(@as(i64, 42), integer.value);
-    try testing.expect(boolean.value);
-    try testing.expectEqual(@as(f64, 3.14), float.value);
+    try std.testing.expectEqualStrings("hello", string.value);
+    try std.testing.expectEqual(@as(usize, 1), string.base.lineno);
+    try std.testing.expectEqual(@as(i64, 42), integer.value);
+    try std.testing.expect(boolean.value);
+    try std.testing.expectEqual(@as(f64, 3.14), float.value);
 }
 
 test "node name expression eval" {
@@ -64,8 +63,8 @@ test "node name expression eval" {
     var result = try expression.eval(&ctx, allocator);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("hello", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("hello", result.string);
 }
 
 test "node binary expression eval" {
@@ -92,8 +91,8 @@ test "node binary expression eval" {
     var result = try expression.eval(&ctx, allocator);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .integer);
-    try testing.expectEqual(@as(i64, 15), result.integer);
+    try std.testing.expect(result == .integer);
+    try std.testing.expectEqual(@as(i64, 15), result.integer);
 }
 
 test "node statement initialization" {
@@ -118,14 +117,14 @@ test "node statement initialization" {
     );
     defer for_loop.deinit(allocator);
 
-    try testing.expectEqualStrings("test_template", template.name.?);
-    try testing.expectEqual(@as(usize, 2), output.base.base.lineno);
-    try testing.expectEqual(@as(usize, 3), if_statement.base.base.lineno);
-    try testing.expectEqual(@as(usize, 4), for_loop.base.base.lineno);
-    try testing.expectEqual(@as(usize, 0), template.body.items.len);
-    try testing.expectEqual(@as(usize, 0), output.nodes.items.len);
-    try testing.expectEqual(@as(usize, 0), if_statement.body.items.len);
-    try testing.expectEqual(@as(usize, 0), for_loop.body.items.len);
+    try std.testing.expectEqualStrings("test_template", template.name.?);
+    try std.testing.expectEqual(@as(usize, 2), output.base.base.lineno);
+    try std.testing.expectEqual(@as(usize, 3), if_statement.base.base.lineno);
+    try std.testing.expectEqual(@as(usize, 4), for_loop.base.base.lineno);
+    try std.testing.expectEqual(@as(usize, 0), template.body.items.len);
+    try std.testing.expectEqual(@as(usize, 0), output.nodes.items.len);
+    try std.testing.expectEqual(@as(usize, 0), if_statement.body.items.len);
+    try std.testing.expectEqual(@as(usize, 0), for_loop.body.items.len);
 }
 
 test "node block and macro initialization" {
@@ -138,10 +137,10 @@ test "node block and macro initialization" {
     var macro = try nodes.Macro.init(allocator, "test_macro", 2, "test.jinja");
     defer macro.deinit(allocator);
 
-    try testing.expectEqualStrings("content", block.name);
-    try testing.expectEqual(@as(usize, 1), block.base.base.lineno);
-    try testing.expectEqualStrings("test_macro", macro.name);
-    try testing.expectEqual(@as(usize, 2), macro.base.base.lineno);
-    try testing.expectEqual(@as(usize, 0), macro.args.items.len);
-    try testing.expectEqual(@as(usize, 0), macro.body.items.len);
+    try std.testing.expectEqualStrings("content", block.name);
+    try std.testing.expectEqual(@as(usize, 1), block.base.base.lineno);
+    try std.testing.expectEqualStrings("test_macro", macro.name);
+    try std.testing.expectEqual(@as(usize, 2), macro.base.base.lineno);
+    try std.testing.expectEqual(@as(usize, 0), macro.args.items.len);
+    try std.testing.expectEqual(@as(usize, 0), macro.body.items.len);
 }

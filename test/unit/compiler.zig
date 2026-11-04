@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const compiler = zigjinja.compiler;
@@ -37,8 +36,8 @@ test "visit string literal" {
     var result = try comp.visitExpression(&expr, &frame, &ctx);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("hello", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("hello", result.string);
 }
 
 test "visit integer literal" {
@@ -71,8 +70,8 @@ test "visit integer literal" {
     var result = try comp.visitExpression(&expr, &frame, &ctx);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .integer);
-    try testing.expect(result.integer == 42);
+    try std.testing.expect(result == .integer);
+    try std.testing.expect(result.integer == 42);
 }
 
 test "visit boolean literal" {
@@ -105,8 +104,8 @@ test "visit boolean literal" {
     var result = try comp.visitExpression(&expr, &frame, &ctx);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .boolean);
-    try testing.expect(result.boolean == true);
+    try std.testing.expect(result == .boolean);
+    try std.testing.expect(result.boolean == true);
 }
 
 test "visit name expression resolves variable" {
@@ -148,8 +147,8 @@ test "visit name expression resolves variable" {
     // visitExpression returns a deep copy - caller owns it and must clean it up
     defer result.deinit(allocator);
 
-    try testing.expect(result == .string);
-    try testing.expectEqualStrings("test_value", result.string);
+    try std.testing.expect(result == .string);
+    try std.testing.expectEqualStrings("test_value", result.string);
 }
 
 test "visit binary addition expression" {
@@ -196,8 +195,8 @@ test "visit binary addition expression" {
     var result = try comp.visitExpression(&expr, &frame, &ctx);
     defer result.deinit(allocator);
 
-    try testing.expect(result == .integer);
-    try testing.expect(result.integer == 30);
+    try std.testing.expect(result == .integer);
+    try std.testing.expect(result.integer == 30);
 }
 
 test "visit output statement with plain text" {
@@ -229,7 +228,7 @@ test "visit output statement with plain text" {
     const result = try comp.visitOutput(output, &frame, &ctx);
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("Hello", result);
+    try std.testing.expectEqualStrings("Hello", result);
 }
 
 test "renderWithOptions basic rendering" {
@@ -269,7 +268,7 @@ test "renderWithOptions basic rendering" {
     const result = try compiled.renderWithOptions(&ctx, allocator, .{});
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("Hello World!", result);
+    try std.testing.expectEqualStrings("Hello World!", result);
 }
 
 test "renderWithOptions with timeout succeeds for quick templates" {
@@ -304,7 +303,7 @@ test "renderWithOptions with timeout succeeds for quick templates" {
     });
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("Quick: 3", result);
+    try std.testing.expectEqualStrings("Quick: 3", result);
 }
 
 /// Render `source` with `options` through the bytecode VM and through the AST,
@@ -331,7 +330,7 @@ fn expectLimit(source: []const u8, options: environment.RenderOptions, expected:
         var ctx = try context.Context.init(&env, vars, "limits", allocator);
         defer ctx.deinit();
 
-        try testing.expectError(expected, compiled.renderWithOptions(&ctx, allocator, options));
+        try std.testing.expectError(expected, compiled.renderWithOptions(&ctx, allocator, options));
     }
 }
 
@@ -366,7 +365,7 @@ test "renderWithOptions leaves a render within its limits alone" {
 
     const result = try compiled.renderWithOptions(&ctx, allocator, .{ .timeout_ms = 10000, .max_depth = 32, .max_bytes = 1024 * 1024 });
     defer allocator.free(result);
-    try testing.expectEqualStrings("54321", result);
+    try std.testing.expectEqualStrings("54321", result);
 }
 
 /// Render `source` through `Runtime.renderString` with llama.cpp semantics

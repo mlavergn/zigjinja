@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -35,7 +34,7 @@ test "regression - assigned scoping in for loop" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("[1][2][3][4]42", result);
+    try std.testing.expectEqualStrings("[1][2][3][4]42", result);
 }
 
 test "regression - set after for loop" {
@@ -59,7 +58,7 @@ test "regression - set after for loop" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("[1][2][3][4]42", result);
+    try std.testing.expectEqualStrings("[1][2][3][4]42", result);
 }
 
 // ============================================================================
@@ -90,7 +89,7 @@ test "regression - partial conditional assignments" {
         const result = try rt.renderString(source, vars, "test");
         defer allocator.free(result);
 
-        try testing.expectEqualStrings("23", result);
+        try std.testing.expectEqualStrings("23", result);
     }
 
     // With b = true - should use inner set a
@@ -104,7 +103,7 @@ test "regression - partial conditional assignments" {
         const result = try rt.renderString(source, vars, "test");
         defer allocator.free(result);
 
-        try testing.expectEqualStrings("42", result);
+        try std.testing.expectEqualStrings("42", result);
     }
 }
 
@@ -127,7 +126,7 @@ test "regression - old macro loop scoping bug" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("123", result);
+    try std.testing.expectEqualStrings("123", result);
 }
 
 test "regression - else loop bug" {
@@ -164,7 +163,7 @@ test "regression - else loop bug" {
     defer allocator.free(result);
 
     // Should render the else block
-    try testing.expect(std.mem.find(u8, result, "012") != null);
+    try std.testing.expect(std.mem.find(u8, result, "012") != null);
 }
 
 test "regression - empty if" {
@@ -189,7 +188,7 @@ test "regression - empty if" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("42", result);
+    try std.testing.expectEqualStrings("42", result);
 }
 
 test "regression - variable reuse" {
@@ -231,7 +230,7 @@ test "regression - variable reuse" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("012", result);
+    try std.testing.expectEqualStrings("012", result);
 }
 
 test "regression - include cycle returns runtime error" {
@@ -256,7 +255,7 @@ test "regression - include cycle returns runtime error" {
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
-    try testing.expectError(error.RuntimeError, rt.renderString(main_source, vars, "main.jinja"));
+    try std.testing.expectError(error.RuntimeError, rt.renderString(main_source, vars, "main.jinja"));
 }
 
 test "regression - inheritance cycle returns runtime error" {
@@ -288,7 +287,7 @@ test "regression - inheritance cycle returns runtime error" {
     var vars = std.StringHashMap(value.Value).init(allocator);
     defer vars.deinit();
 
-    try testing.expectError(error.RuntimeError, rt.renderString(child_source, vars, "child.jinja"));
+    try std.testing.expectError(error.RuntimeError, rt.renderString(child_source, vars, "child.jinja"));
 }
 
 // ============================================================================
@@ -315,7 +314,7 @@ test "regression - whitespace control" {
     defer allocator.free(result);
 
     // No extra whitespace should be in output
-    try testing.expectEqualStrings("123", result);
+    try std.testing.expectEqualStrings("123", result);
 }
 
 test "regression - preserve internal whitespace" {
@@ -338,7 +337,7 @@ test "regression - preserve internal whitespace" {
     defer allocator.free(result);
 
     // Internal whitespace in strings should be preserved
-    try testing.expectEqualStrings("hello   world", result);
+    try std.testing.expectEqualStrings("hello   world", result);
 }
 
 // ============================================================================
@@ -364,7 +363,7 @@ test "regression - filter chaining" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("HELLO", result);
+    try std.testing.expectEqualStrings("HELLO", result);
 }
 
 // ============================================================================
@@ -392,7 +391,7 @@ test "regression - nested loop scoping" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("13142324", result);
+    try std.testing.expectEqualStrings("13142324", result);
 }
 
 // ============================================================================
@@ -418,7 +417,7 @@ test "regression - conditional in expression" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("yes", result);
+    try std.testing.expectEqualStrings("yes", result);
 }
 
 test "regression - conditional with undefined" {
@@ -440,7 +439,7 @@ test "regression - conditional with undefined" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("no", result);
+    try std.testing.expectEqualStrings("no", result);
 }
 
 // ============================================================================
@@ -467,7 +466,7 @@ test "regression - string escape sequences" {
     defer allocator.free(result);
 
     // Should render with actual newline
-    try testing.expect(std.mem.find(u8, result, "\n") != null);
+    try std.testing.expect(std.mem.find(u8, result, "\n") != null);
 }
 
 // ============================================================================
@@ -493,7 +492,7 @@ test "regression - integer division" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("3", result);
+    try std.testing.expectEqualStrings("3", result);
 }
 
 test "regression - modulo operator" {
@@ -515,7 +514,7 @@ test "regression - modulo operator" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("1", result);
+    try std.testing.expectEqualStrings("1", result);
 }
 
 test "regression - power operator" {
@@ -537,5 +536,5 @@ test "regression - power operator" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("256", result);
+    try std.testing.expectEqualStrings("256", result);
 }

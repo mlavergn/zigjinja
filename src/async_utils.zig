@@ -200,20 +200,32 @@ const environment = @import("environment.zig");
 /// Re-export Value type for convenience
 pub const Value = value_mod.Value;
 
-/// Re-export async-related types
+/// Re-export async-related types: the state of one async operation.
 pub const AsyncResult = value_mod.AsyncResult;
+/// Re-export of the callable value type, whose `is_async` marks it awaitable.
 pub const Callable = value_mod.Callable;
 
-/// Callback type for async operation completion
-/// Called when an async operation completes (successfully or with error)
+/// Callback type for async operation completion.
+///
+/// Called when an async operation completes (successfully or with error).
 pub const AsyncCallback = *const fn (result: AsyncResult) void;
 
-/// Execute an async filter with callback
+/// Runs a filter and delivers its outcome to `callback` as an `AsyncResult`.
+///
 /// This provides a callback-based interface for async filter execution,
 /// allowing integration with external event loops.
 ///
 /// For now, executes synchronously and calls callback immediately.
 /// Future: integrate with event loop for true async execution.
+///
+/// - `filter`: The filter to run; its synchronous `func` is called.
+/// - `allocator`: Allocator handed to the filter.
+/// - `val`: The filter's input.
+/// - `args`: The filter's arguments.
+/// - `ctx`: Render context handed to the filter, or null.
+/// - `env`: Environment handed to the filter, or null.
+/// - `callback`: Receives a resolved result holding the filter's output, or a
+///   failed one carrying the error's name.
 pub fn executeAsyncFilter(filter: filters.Filter, allocator: std.mem.Allocator, val: Value, args: []Value, ctx: ?*context.Context, env: ?*environment.Environment, callback: AsyncCallback) void {
     // Execute synchronously and call callback with result
     const result = filter.func(allocator, val, args, ctx, env) catch |err| {
@@ -228,8 +240,17 @@ pub fn executeAsyncFilter(filter: filters.Filter, allocator: std.mem.Allocator, 
     callback(success);
 }
 
-/// Execute an async test with callback
-/// Same pattern as executeAsyncFilter but for test functions.
+/// Runs a test and delivers its boolean outcome to `callback` as an `AsyncResult`.
+///
+/// Same pattern as executeAsyncFilter but for test functions: synchronous, and the
+/// callback is called before this returns.
+///
+/// - `test_fn`: The test to run.
+/// - `val`: The value under test.
+/// - `args`: The test's arguments.
+/// - `ctx`: Render context handed to the test, or null.
+/// - `env`: Environment handed to the test, or null.
+/// - `callback`: Receives a resolved result holding the boolean.
 pub fn executeAsyncTest(test_fn: *const fn (Value, []const Value, ?*context.Context, ?*environment.Environment) bool, val: Value, args: []const Value, ctx: ?*context.Context, env: ?*environment.Environment, callback: AsyncCallback) void {
     // Execute test synchronously
     const result = test_fn(val, args, ctx, env);
@@ -249,17 +270,20 @@ fn isCommonPrimitive(val: Value) bool {
     };
 }
 
-/// Async iterator wrapper
-/// Converts a regular iterator into an async iterator
+/// Namespace for Jinja2's `auto_await` family over zigjinja values.
+///
+/// Async iterator wrapper: converts a regular iterator into an async iterator.
 pub const AsyncIterator = struct {
     const Self = @This();
 
-    /// Check if a value is awaitable (can be awaited)
-    /// In Zig, this checks if the value represents an async operation
+    /// Reports whether a value is awaitable (can be awaited).
     ///
-    /// A value is awaitable if:
-    /// - It's an async_result that hasn't completed
-    /// - It's a callable marked as async
+    /// In Zig, this checks if the value represents an async operation.
+    /// A value is awaitable if it's an async_result that hasn't completed, or
+    /// a callable marked as async.
+    ///
+    /// - `val`: The value to inspect.
+    /// - Returns: True for a pending async result or an async callable.
     pub fn isAwaitable(val: Value) bool {
         // Fast path: common primitives are never awaitable
         if (isCommonPrimitive(val)) {
@@ -280,14 +304,19 @@ pub const AsyncIterator = struct {
         }
     }
 
-    /// Auto-await a value if it's awaitable, otherwise return as-is
-    /// Equivalent to Python's auto_await
+    /// Awaits a value if it's awaitable, otherwise returns it as-is.
     ///
-    /// This function will:
-    /// - Return non-awaitable values immediately
-    /// - Extract and return the resolved value from completed async_results
-    /// - Return pending async_results for caller to poll
-    /// - Handle async callable results
+    /// Equivalent to Python's auto_await. Nothing blocks: a non-awaitable value
+    /// comes back immediately, a completed async_result yields a deep copy of
+    /// its value (or `null` when it has none), and a pending one comes back
+    /// unchanged for the caller to poll. An async callable is not invoked: it
+    /// yields a new pending async_result that nothing will resolve.
+    ///
+    /// - `allocator`: Allocator the copy or the new pending result is drawn from.
+    /// - `val`: The value to await.
+    /// - Returns: `val` itself, a deep copy owned by the caller, or a new pending
+    ///   result owned by the caller; fails with `error.AsyncError` when `val` is
+    ///   a completed result that failed.
     pub fn autoAwait(allocator: std.mem.Allocator, val: Value) !Value {
         // Fast path: common primitives are never awaitable
         if (isCommonPrimitive(val)) {
@@ -339,8 +368,13 @@ pub const AsyncIterator = struct {
         }
     }
 
-    /// Auto-iterate - convert iterable to async iterator
-    /// Equivalent to Python's auto_aiter
+    /// Wraps a value as an `AsyncIterable`.
+    ///
+    /// Equivalent to Python's auto_aiter.
+    ///
+    /// - `allocator`: Allocator the iterable's items are copied with.
+    /// - `iterable`: The value to iterate, borrowed.
+    /// - Returns: The iterable, positioned at the start; never fails.
     pub fn autoAiter(allocator: std.mem.Allocator, iterable: Value) !AsyncIterable {
         // Create an async iterator from the iterable
         return AsyncIterable{
@@ -349,8 +383,14 @@ pub const AsyncIterator = struct {
         };
     }
 
-    /// Convert async iterable to list
-    /// Equivalent to Python's auto_to_list
+    /// Collects an async iterable's items.
+    ///
+    /// Equivalent to Python's auto_to_list, but the result is a dict keyed by
+    /// each item's index as a decimal string ("0", "1", …), not a list.
+    ///
+    /// - `allocator`: Allocator the copies and the dict are drawn from.
+    /// - `iterable`: The iterable to drain; copied, so the caller's is not advanced.
+    /// - Returns: The dict value, owned by the caller.
     pub fn autoToList(allocator: std.mem.Allocator, iterable: AsyncIterable) !Value {
         var list = std.ArrayList(Value).empty;
         errdefer {
@@ -384,15 +424,24 @@ pub const AsyncIterator = struct {
     }
 };
 
-/// Async iterable wrapper
+/// An iterator over a list, string, or dict that yields owned copies.
 pub const AsyncIterable = struct {
+    /// The value iterated, borrowed.
     value: Value,
+    /// Allocator each yielded item is drawn from.
     allocator: std.mem.Allocator,
+    /// Position of the next item.
     index: usize = 0,
 
     const Self = @This();
 
-    /// Get next item from async iterable
+    /// Yields the next item.
+    ///
+    /// A list yields a deep copy of each item, a string a one-byte string per
+    /// byte, and a dict a one-entry dict per key/value pair. Any other value
+    /// yields nothing.
+    ///
+    /// - Returns: The item, owned by the caller; null once exhausted.
     pub fn next(self: *Self) !?Value {
         // For now, handle sync iterables (lists, strings, dicts)
         switch (self.value) {
@@ -433,16 +482,21 @@ pub const AsyncIterable = struct {
         }
     }
 
-    /// Reset iterator to beginning
+    /// Rewinds the iterator to the beginning.
     pub fn reset(self: *Self) void {
         self.index = 0;
     }
 };
 
-/// Async variant decorator helper
-/// Used to mark functions as having async variants
+/// Async variant decorator helper.
+///
+/// Used to mark functions as having async variants.
 pub const AsyncVariant = struct {
-    /// Check if async should be used based on environment
+    /// Reports whether `env` asks for async execution.
+    ///
+    /// - `env`: Pointer to any struct; read for an `enable_async` or else an
+    ///   `is_async` field.
+    /// - Returns: That field's value, or false when it has neither.
     pub fn shouldUseAsync(env: anytype) bool {
         // Check if environment has async enabled
         if (@hasField(@TypeOf(env.*), "enable_async")) {
@@ -458,21 +512,31 @@ pub const AsyncVariant = struct {
 /// Global async ID counter for generating unique IDs
 var async_id_counter: u64 = 0;
 
-/// Generate a unique async operation ID
-/// Thread-safe using atomic operations
+/// Generates a unique async operation ID.
+///
+/// Thread-safe using atomic operations.
+///
+/// - Returns: The next ID from a process-wide counter, starting at 0.
 pub fn generateAsyncId() u64 {
     return @atomicRmw(u64, &async_id_counter, .Add, 1, .monotonic);
 }
 
-/// Async operation tracker
-/// Manages pending async operations and their results
+/// Async operation tracker.
+///
+/// Manages pending async operations and their results. The tracker owns every
+/// result it creates, and every value or message stored in one.
 pub const AsyncTracker = struct {
+    /// Every tracked operation, completed or not, by ID.
     pending: std.AutoHashMap(u64, *AsyncResult),
+    /// Allocator the results and their messages are drawn from.
     allocator: std.mem.Allocator,
 
     const Self = @This();
 
-    /// Initialize a new async tracker
+    /// Creates an empty tracker.
+    ///
+    /// - `allocator`: Allocator the results and their messages are drawn from.
+    /// - Returns: The tracker; release with `deinit`.
     pub fn init(allocator: std.mem.Allocator) Self {
         return Self{
             .pending = std.AutoHashMap(u64, *AsyncResult).init(allocator),
@@ -480,7 +544,7 @@ pub const AsyncTracker = struct {
         };
     }
 
-    /// Deinitialize the tracker and all pending results
+    /// Frees the tracker and every result still tracked, with their values.
     pub fn deinit(self: *Self) void {
         var iter = self.pending.iterator();
         while (iter.next()) |entry| {
@@ -490,7 +554,9 @@ pub const AsyncTracker = struct {
         self.pending.deinit();
     }
 
-    /// Create a new pending async operation
+    /// Creates and tracks a new pending operation.
+    ///
+    /// - Returns: The result, owned by the tracker; fails only on allocation.
     pub fn createPending(self: *Self) !*AsyncResult {
         const id = generateAsyncId();
         const result = try self.allocator.create(AsyncResult);
@@ -499,7 +565,11 @@ pub const AsyncTracker = struct {
         return result;
     }
 
-    /// Resolve an async operation with a value
+    /// Completes an operation with a value; an unknown ID is ignored.
+    ///
+    /// - `id`: The operation's ID.
+    /// - `val`: The value; ownership moves to the tracker.
+    /// - Returns: Nothing; never fails.
     pub fn resolve(self: *Self, id: u64, val: Value) !void {
         if (self.pending.get(id)) |result| {
             result.value = val;
@@ -507,7 +577,11 @@ pub const AsyncTracker = struct {
         }
     }
 
-    /// Reject an async operation with an error
+    /// Completes an operation with an error message; an unknown ID is ignored.
+    ///
+    /// - `id`: The operation's ID.
+    /// - `err_msg`: The message; copied.
+    /// - Returns: Nothing; fails only on allocation.
     pub fn reject(self: *Self, id: u64, err_msg: []const u8) !void {
         if (self.pending.get(id)) |result| {
             result.error_message = try self.allocator.dupe(u8, err_msg);
@@ -515,7 +589,10 @@ pub const AsyncTracker = struct {
         }
     }
 
-    /// Check if an operation is complete
+    /// Reports whether an operation is complete.
+    ///
+    /// - `id`: The operation's ID.
+    /// - Returns: True when it completed, or when the ID is not tracked.
     pub fn isComplete(self: *Self, id: u64) bool {
         if (self.pending.get(id)) |result| {
             return result.completed;
@@ -523,18 +600,29 @@ pub const AsyncTracker = struct {
         return true; // Not found = treat as complete
     }
 
-    /// Get result for a completed operation
+    /// Looks up an operation's result, completed or not.
+    ///
+    /// - `id`: The operation's ID.
+    /// - Returns: The result, owned by the tracker; null when the ID is not tracked.
     pub fn getResult(self: *Self, id: u64) ?*AsyncResult {
         return self.pending.get(id);
     }
 
-    /// Remove a completed operation from tracking
+    /// Stops tracking an operation.
+    ///
+    /// The result is not freed: fetch it with `getResult` first and free it, or
+    /// it leaks.
+    ///
+    /// - `id`: The operation's ID.
     pub fn remove(self: *Self, id: u64) void {
         _ = self.pending.remove(id);
     }
 
-    /// Wait for all pending operations to complete
-    /// Returns the number of completed operations
+    /// Counts the operations that have completed.
+    ///
+    /// Despite the name, nothing blocks or waits.
+    ///
+    /// - Returns: The number of completed operations.
     pub fn waitAll(self: *Self) usize {
         var completed: usize = 0;
         var iter = self.pending.iterator();
@@ -546,7 +634,9 @@ pub const AsyncTracker = struct {
         return completed;
     }
 
-    /// Get count of pending operations
+    /// Counts the operations not yet completed.
+    ///
+    /// - Returns: The number of pending operations.
     pub fn pendingCount(self: *Self) usize {
         var count: usize = 0;
         var iter = self.pending.iterator();
@@ -559,17 +649,26 @@ pub const AsyncTracker = struct {
     }
 };
 
-/// Async generator wrapper
-/// Allows iterating over async values
+/// Async generator wrapper.
+///
+/// Allows iterating over async values, awaiting each as it is reached.
 pub const AsyncGenerator = struct {
+    /// The values to yield; owned.
     items: std.ArrayList(Value),
+    /// Position of the next item.
     index: usize,
+    /// Allocator the items and awaited copies are drawn from.
     allocator: std.mem.Allocator,
+    /// Tracker the generator was created with; not read.
     tracker: ?*AsyncTracker,
 
     const Self = @This();
 
-    /// Initialize a new async generator
+    /// Creates an empty generator.
+    ///
+    /// - `allocator`: Allocator the items are drawn from.
+    /// - `tracker`: Tracker to associate, or null; borrowed.
+    /// - Returns: The generator; release with `deinit`.
     pub fn init(allocator: std.mem.Allocator, tracker: ?*AsyncTracker) Self {
         return Self{
             .items = std.ArrayList(Value).empty,
@@ -579,7 +678,7 @@ pub const AsyncGenerator = struct {
         };
     }
 
-    /// Deinitialize the generator
+    /// Frees the generator and every item it holds.
     pub fn deinit(self: *Self) void {
         for (self.items.items) |*item| {
             item.deinit(self.allocator);
@@ -587,12 +686,18 @@ pub const AsyncGenerator = struct {
         self.items.deinit();
     }
 
-    /// Add an item to the generator
+    /// Appends an item.
+    ///
+    /// - `val`: The item; ownership moves to the generator.
+    /// - Returns: Nothing; fails only on allocation.
     pub fn push(self: *Self, val: Value) !void {
         try self.items.append(val);
     }
 
-    /// Get the next item, awaiting if necessary
+    /// Yields the next item, awaiting it if necessary.
+    ///
+    /// - Returns: The item, borrowed from the generator, or the `autoAwait` result
+    ///   owned by the caller when it was awaitable; null once exhausted.
     pub fn next(self: *Self) !?Value {
         if (self.index >= self.items.items.len) {
             return null;
@@ -609,12 +714,16 @@ pub const AsyncGenerator = struct {
         return item;
     }
 
-    /// Reset to beginning
+    /// Rewinds the generator to the beginning.
     pub fn reset(self: *Self) void {
         self.index = 0;
     }
 
-    /// Convert to list, awaiting all items
+    /// Collects every item into a list, awaiting each awaitable one.
+    ///
+    /// Independent of the position `next` has reached.
+    ///
+    /// - Returns: A list value of deep copies, owned by the caller.
     pub fn toList(self: *Self) !Value {
         const list = try self.allocator.create(value_mod.List);
         list.* = value_mod.List.init(self.allocator);

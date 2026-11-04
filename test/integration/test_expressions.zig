@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -37,7 +36,7 @@ test "test expression is defined" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "yes") != null);
+    try std.testing.expect(std.mem.find(u8, result, "yes") != null);
 }
 
 test "test expression is undefined" {
@@ -59,7 +58,7 @@ test "test expression is undefined" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "yes") != null);
+    try std.testing.expect(std.mem.find(u8, result, "yes") != null);
 }
 
 test "test expression is even" {
@@ -84,7 +83,7 @@ test "test expression is even" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "even") != null);
+    try std.testing.expect(std.mem.find(u8, result, "even") != null);
 }
 
 test "test expression is odd" {
@@ -109,7 +108,7 @@ test "test expression is odd" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "odd") != null);
+    try std.testing.expect(std.mem.find(u8, result, "odd") != null);
 }
 
 test "test expression is divisibleby" {
@@ -134,7 +133,7 @@ test "test expression is divisibleby" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "yes") != null);
+    try std.testing.expect(std.mem.find(u8, result, "yes") != null);
 }
 
 test "test expression is equalto" {
@@ -159,7 +158,7 @@ test "test expression is equalto" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "yes") != null);
+    try std.testing.expect(std.mem.find(u8, result, "yes") != null);
 }
 
 test "test expression is string" {
@@ -185,7 +184,7 @@ test "test expression is string" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "yes") != null);
+    try std.testing.expect(std.mem.find(u8, result, "yes") != null);
 }
 
 test "test expression is number" {
@@ -210,7 +209,7 @@ test "test expression is number" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "yes") != null);
+    try std.testing.expect(std.mem.find(u8, result, "yes") != null);
 }
 
 test "test expression is empty" {
@@ -236,7 +235,7 @@ test "test expression is empty" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "yes") != null);
+    try std.testing.expect(std.mem.find(u8, result, "yes") != null);
 }
 
 test "test expression is in" {
@@ -272,7 +271,7 @@ test "test expression is in" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "yes") != null);
+    try std.testing.expect(std.mem.find(u8, result, "yes") != null);
 }
 
 test "test expression chain" {
@@ -298,7 +297,7 @@ test "test expression chain" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "yes") != null);
+    try std.testing.expect(std.mem.find(u8, result, "yes") != null);
 }
 
 test "test expression is filter" {
@@ -321,7 +320,7 @@ test "test expression is filter" {
     defer allocator.free(result);
 
     // Should detect that 'upper' is a filter
-    try testing.expect(std.mem.find(u8, result, "yes") != null);
+    try std.testing.expect(std.mem.find(u8, result, "yes") != null);
 }
 
 test "test expression is test" {
@@ -344,7 +343,7 @@ test "test expression is test" {
     defer allocator.free(result);
 
     // Should detect that 'defined' is a test
-    try testing.expect(std.mem.find(u8, result, "yes") != null);
+    try std.testing.expect(std.mem.find(u8, result, "yes") != null);
 }
 
 // ============================================================================
@@ -371,7 +370,7 @@ test "range global function in for loop" {
     defer allocator.free(result);
 
     // Should output: 01234
-    try testing.expectEqualStrings("01234", result);
+    try std.testing.expectEqualStrings("01234", result);
 }
 
 test "range global function with start and stop" {
@@ -394,7 +393,7 @@ test "range global function with start and stop" {
     defer allocator.free(result);
 
     // Should output: 2345
-    try testing.expectEqualStrings("2345", result);
+    try std.testing.expectEqualStrings("2345", result);
 }
 
 test "range global function with step" {
@@ -417,7 +416,7 @@ test "range global function with step" {
     defer allocator.free(result);
 
     // Should output: 0,2,4,6,8,
-    try testing.expectEqualStrings("0,2,4,6,8,", result);
+    try std.testing.expectEqualStrings("0,2,4,6,8,", result);
 }
 
 test "range global function with count filter" {
@@ -441,7 +440,7 @@ test "range global function with count filter" {
     defer allocator.free(result);
 
     // Should output: 5
-    try testing.expectEqualStrings("5", result);
+    try std.testing.expectEqualStrings("5", result);
 }
 
 test "lipsum global function generates text" {
@@ -464,6 +463,6 @@ test "lipsum global function generates text" {
     defer allocator.free(result);
 
     // Should contain lorem ipsum text
-    try testing.expect(result.len > 0);
-    try testing.expect(std.mem.find(u8, result, "lorem") != null);
+    try std.testing.expect(result.len > 0);
+    try std.testing.expect(std.mem.find(u8, result, "lorem") != null);
 }

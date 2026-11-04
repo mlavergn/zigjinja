@@ -3,9 +3,21 @@
 const std = @import("std");
 const value = @import("value.zig");
 
+/// Deepest array/object nesting `toValue` converts before refusing the input.
 pub const max_depth: usize = 256;
+/// Failures `toValue` adds to allocation errors.
 pub const ConversionError = error{InputTooDeep};
 
+/// Converts a parsed JSON tree into an owned Jinja `Value`.
+///
+/// Strings (and number strings) are duplicated, arrays become `List` and objects
+/// become `Dict`, so the result shares nothing with `input`. On failure everything
+/// converted so far is freed.
+///
+/// - `allocator`: Allocator every string, list and dict in the result is drawn from.
+/// - `input`: JSON tree to convert; borrowed.
+/// - Returns: An owned value the caller releases with `Value.deinit`; fails with
+///   `error.InputTooDeep` when containers nest `max_depth` deep, or on allocation.
 pub fn toValue(allocator: std.mem.Allocator, input: std.json.Value) (std.mem.Allocator.Error || ConversionError)!value.Value {
     return toValueAtDepth(allocator, input, 0);
 }
@@ -55,6 +67,9 @@ fn nestedArrayJson(allocator: std.mem.Allocator, depth: usize) ![]u8 {
     @memset(json[depth + 1 ..], ']');
     return json;
 }
+
+// -----------------------------------------------------------------------------
+// Unit Tests
 
 test "JSON conversion accepts the exact nesting boundary" {
     const allocator = std.testing.allocator;

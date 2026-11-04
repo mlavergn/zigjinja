@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -24,7 +23,7 @@ test "binary addition integers" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("8", result);
+    try std.testing.expectEqualStrings("8", result);
 }
 
 test "binary subtraction integers" {
@@ -46,7 +45,7 @@ test "binary subtraction integers" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("7", result);
+    try std.testing.expectEqualStrings("7", result);
 }
 
 test "binary multiplication integers" {
@@ -68,7 +67,7 @@ test "binary multiplication integers" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("20", result);
+    try std.testing.expectEqualStrings("20", result);
 }
 
 test "binary division floats" {
@@ -91,7 +90,7 @@ test "binary division floats" {
     defer allocator.free(result);
 
     // Should be approximately 3.333...
-    try testing.expect(std.mem.find(u8, result, "3.3") != null);
+    try std.testing.expect(std.mem.find(u8, result, "3.3") != null);
 }
 
 test "binary modulo integers" {
@@ -113,7 +112,7 @@ test "binary modulo integers" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("1", result);
+    try std.testing.expectEqualStrings("1", result);
 }
 
 test "binary power integers" {
@@ -135,7 +134,7 @@ test "binary power integers" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("8", result);
+    try std.testing.expectEqualStrings("8", result);
 }
 
 test "string concatenation" {
@@ -157,7 +156,7 @@ test "string concatenation" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("hello world", result);
+    try std.testing.expectEqualStrings("hello world", result);
 }
 
 test "string and number concatenation" {
@@ -179,7 +178,7 @@ test "string and number concatenation" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("Number: 42", result);
+    try std.testing.expectEqualStrings("Number: 42", result);
 }
 
 test "number and string concatenation" {
@@ -201,7 +200,7 @@ test "number and string concatenation" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("42 is the answer", result);
+    try std.testing.expectEqualStrings("42 is the answer", result);
 }
 
 test "comparison operators" {
@@ -223,7 +222,7 @@ test "comparison operators" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "logical operators" {
@@ -245,7 +244,7 @@ test "logical operators" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "operator precedence" {
@@ -268,7 +267,7 @@ test "operator precedence" {
     defer allocator.free(result);
 
     // Should be 2 + (3 * 4) = 14, not (2 + 3) * 4 = 20
-    try testing.expectEqualStrings("14", result);
+    try std.testing.expectEqualStrings("14", result);
 }
 
 test "mixed int float operations" {
@@ -291,5 +290,5 @@ test "mixed int float operations" {
     defer allocator.free(result);
 
     // Should be 8.5
-    try testing.expect(std.mem.find(u8, result, "8.5") != null);
+    try std.testing.expect(std.mem.find(u8, result, "8.5") != null);
 }

@@ -79,6 +79,17 @@ fn executeOutput(vm: anytype) !void {
     try vm.result.appendSlice(vm.allocator, string);
 }
 
+/// Runs a VM's program, awaiting async filter, test, and variable results.
+///
+/// `LOAD_VAR`, `APPLY_FILTER`, `APPLY_TEST`, and `OUTPUT` are handled here so
+/// awaitables resolve; every other opcode goes to the VM's synchronous
+/// dispatcher. Unlike the synchronous loop, this one never checks the render
+/// timeout between instructions.
+///
+/// - `vm`: Pointer to the `BytecodeVM` to run; its `result` buffer receives the output.
+/// - Returns: The rendered text, owned by the caller and drawn from the VM's
+///   allocator; fails with `error.RuntimeError` on an unknown filter or test, or
+///   with whatever an instruction raises.
 pub fn execute(vm: anytype) ![]const u8 {
     var program_counter: u32 = 0;
     while (program_counter < vm.bytecode.instructions.items.len) {

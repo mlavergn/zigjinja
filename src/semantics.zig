@@ -26,6 +26,7 @@ const token_binary_ops = blk: {
     break :blk operations;
 };
 
+/// Binary operators with shared semantics; the backing integer is the `BIN_OP` operand.
 pub const BinaryOp = enum(u4) {
     add,
     sub,
@@ -44,11 +45,19 @@ pub const BinaryOp = enum(u4) {
     or_op,
     in_op,
 
+    /// Decodes a `BIN_OP` operand.
+    ///
+    /// - `opcode`: Operand as emitted by the bytecode generator.
+    /// - Returns: The operator; null when the operand is out of range.
     pub inline fn fromOpcode(opcode: u32) ?BinaryOp {
         if (opcode > @backingInt(BinaryOp.in_op)) return null;
         return @fromBackingInt(@intCast(opcode));
     }
 
+    /// Maps a lexer token to the binary operator it spells.
+    ///
+    /// - `kind`: Operator token.
+    /// - Returns: The operator; null when the token is not a binary operator.
     pub fn fromTokenKind(kind: lexer.TokenKind) ?BinaryOp {
         return token_binary_ops[@backingInt(kind)];
     }
@@ -119,8 +128,7 @@ fn contains(allocator: std.mem.Allocator, needle: Value, haystack: Value) !bool 
     };
 }
 
-/// Evaluate one binary expression with identical allocation, coercion, and
-/// error behavior for every execution backend.
+// Numeric addition, list concatenation, and string concatenation of anything else.
 fn evalAdd(allocator: std.mem.Allocator, left: Value, right: Value) !Value {
     return switch (left) {
         .integer => |number| switch (right) {
@@ -218,8 +226,20 @@ fn evalComparison(allocator: std.mem.Allocator, left: Value, right: Value, op: B
     } };
 }
 
-/// Evaluate one binary expression with identical allocation, coercion, and
+/// Evaluates one binary expression with identical allocation, coercion, and
 /// error behavior for every execution backend.
+///
+/// Integer pairs stay integer except under `/`, and under `**` when the exponent
+/// is negative or the power overflows `i64`. `+` concatenates two lists and
+/// otherwise falls back to string concatenation; `and`/`or` yield booleans, not
+/// operands.
+///
+/// - `allocator`: Allocator a string or list result is drawn from.
+/// - `left`: Left operand, borrowed.
+/// - `right`: Right operand, borrowed.
+/// - `op`: Operator to apply.
+/// - Returns: The result, owned by the caller; fails with `error.TypeError` on
+///   unsupported operand types and `error.DivisionByZero` on a zero divisor.
 pub inline fn evalBinary(allocator: std.mem.Allocator, left: Value, right: Value, op: BinaryOp) !Value {
     return switch (op) {
         .add => evalAdd(allocator, left, right),
@@ -236,6 +256,13 @@ pub inline fn evalBinary(allocator: std.mem.Allocator, left: Value, right: Value
     };
 }
 
+/// Builds an undefined value that remembers the name it stands for.
+///
+/// - `allocator`: Allocator the name copy is drawn from.
+/// - `name`: Name the undefined reports, copied.
+/// - `behavior`: How the undefined reacts to use.
+/// - `logger`: Logger for accesses, borrowed; null for none.
+/// - Returns: The undefined value; the caller owns the name copy.
 pub fn undefinedValue(allocator: std.mem.Allocator, name: []const u8, behavior: value_mod.UndefinedBehavior, logger: ?*const value_mod.UndefinedLogger) !Value {
     return .{ .undefined = .{
         .name = try allocator.dupe(u8, name),
@@ -245,6 +272,19 @@ pub fn undefinedValue(allocator: std.mem.Allocator, name: []const u8, behavior: 
 }
 
 /// Shared Python-style subscript semantics for node, AST, and bytecode paths.
+///
+/// Lists and strings take negative indexes from the end; strings index by byte.
+/// A missing key, an out-of-range index, or an unsubscriptable object yields
+/// undefined rather than an error.
+///
+/// - `allocator`: Allocator the result is drawn from.
+/// - `object`: Value being subscripted, borrowed.
+/// - `index`: Subscript, borrowed; converted to an integer for lists and strings
+///   and to a string for dicts.
+/// - `default_behavior`: Undefined behavior for a missing item.
+/// - Returns: A deep copy of the item, owned by the caller; fails with
+///   `error.UndefinedError` when `object` is a strict undefined and
+///   `error.TypeError` when a list or string index is not an integer.
 pub fn getItem(allocator: std.mem.Allocator, object: Value, index: Value, default_behavior: value_mod.UndefinedBehavior) !Value {
     if (object == .undefined) {
         const undefined_value = object.undefined;
@@ -279,8 +319,16 @@ pub fn getItem(allocator: std.mem.Allocator, object: Value, index: Value, defaul
     };
 }
 
-/// Materialize Jinja iteration values with identical list, string, and mapping
-/// behavior for AST and bytecode execution. Mapping iteration yields keys.
+/// Materializes Jinja iteration values with identical list, string, and mapping
+/// behavior for AST and bytecode execution.
+///
+/// Mapping iteration yields keys; string iteration yields one-byte strings; any
+/// other value yields an empty list.
+///
+/// - `allocator`: Allocator the list and its items are drawn from.
+/// - `iterable`: Value to iterate, borrowed.
+/// - Returns: A new list of deep copies, owned by the caller (release with
+///   `List.deinit`, which also destroys it); fails only on allocation.
 pub fn collectIterationItems(allocator: std.mem.Allocator, iterable: Value) !*value_mod.List {
     const items = try allocator.create(value_mod.List);
     items.* = value_mod.List.init(allocator);
@@ -309,7 +357,14 @@ pub fn collectIterationItems(allocator: std.mem.Allocator, iterable: Value) !*va
     return items;
 }
 
-/// Build the public dictionary representation of a template context.
+/// Builds the public dictionary representation of a template context.
+///
+/// Holds the context's exported variables that resolve to something defined,
+/// plus an entry keyed by the context's name when it has one.
+///
+/// - `allocator`: Allocator the dictionary and its values are drawn from.
+/// - `ctx`: Context pointer exposing `name`, `exported_vars`, and `resolve`.
+/// - Returns: A dict value owned by the caller; fails only on allocation.
 pub fn contextToValue(allocator: std.mem.Allocator, ctx: anytype) !Value {
     const dictionary = try allocator.create(value_mod.Dict);
     dictionary.* = value_mod.Dict.init(allocator);
@@ -325,6 +380,9 @@ pub fn contextToValue(allocator: std.mem.Allocator, ctx: anytype) !Value {
     }
     return .{ .dict = dictionary };
 }
+
+// -----------------------------------------------------------------------------
+// Unit Tests
 
 test "mixed numeric semantics preserve fractions" {
     const result = try evalBinary(std.testing.allocator, .{ .integer = 42 }, .{ .float = 0.5 }, .add);

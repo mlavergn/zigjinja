@@ -59,6 +59,7 @@ pub fn nanoTimestamp() i128 {
 /// renders being measured. The `.awake` clock reads `CLOCK_UPTIME_RAW` and
 /// measures ~41.67ns on Apple Silicon.
 pub const Timer = struct {
+    /// Monotonic reading, in nanoseconds, that elapsed counts are measured from.
     start_time: i128,
 
     /// Begin measuring.

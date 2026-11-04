@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -24,7 +23,7 @@ test "test expression defined" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression empty" {
@@ -46,7 +45,7 @@ test "test expression empty" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression even" {
@@ -68,7 +67,7 @@ test "test expression even" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression odd" {
@@ -90,7 +89,7 @@ test "test expression odd" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression divisibleby" {
@@ -112,7 +111,7 @@ test "test expression divisibleby" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression equalto" {
@@ -134,7 +133,7 @@ test "test expression equalto" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression string" {
@@ -156,7 +155,7 @@ test "test expression string" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression number" {
@@ -178,7 +177,7 @@ test "test expression number" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression boolean" {
@@ -200,7 +199,7 @@ test "test expression boolean" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression integer" {
@@ -222,7 +221,7 @@ test "test expression integer" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression float" {
@@ -244,7 +243,7 @@ test "test expression float" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression mapping" {
@@ -274,7 +273,7 @@ test "test expression mapping" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression sequence" {
@@ -304,7 +303,7 @@ test "test expression sequence" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression iterable" {
@@ -326,7 +325,7 @@ test "test expression iterable" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression none" {
@@ -348,7 +347,7 @@ test "test expression none" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 // ============================================================================
@@ -375,7 +374,7 @@ test "test expression lt" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression lt false" {
@@ -398,7 +397,7 @@ test "test expression lt false" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("false", result);
+    try std.testing.expectEqualStrings("false", result);
 }
 
 test "test expression le" {
@@ -421,7 +420,7 @@ test "test expression le" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression le false" {
@@ -444,7 +443,7 @@ test "test expression le false" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("false", result);
+    try std.testing.expectEqualStrings("false", result);
 }
 
 test "test expression gt" {
@@ -467,7 +466,7 @@ test "test expression gt" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression gt false" {
@@ -490,7 +489,7 @@ test "test expression gt false" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("false", result);
+    try std.testing.expectEqualStrings("false", result);
 }
 
 test "test expression ge" {
@@ -513,7 +512,7 @@ test "test expression ge" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression ge false" {
@@ -536,7 +535,7 @@ test "test expression ge false" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("false", result);
+    try std.testing.expectEqualStrings("false", result);
 }
 
 test "test expression ne" {
@@ -559,7 +558,7 @@ test "test expression ne" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression ne false" {
@@ -582,7 +581,7 @@ test "test expression ne false" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("false", result);
+    try std.testing.expectEqualStrings("false", result);
 }
 
 test "test expression eq" {
@@ -605,7 +604,7 @@ test "test expression eq" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression lessthan alias" {
@@ -628,7 +627,7 @@ test "test expression lessthan alias" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression greaterthan alias" {
@@ -651,7 +650,7 @@ test "test expression greaterthan alias" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 // =============================================================================
@@ -684,7 +683,7 @@ test "test expression 42 is integer" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression 3.14 is float" {
@@ -705,7 +704,7 @@ test "test expression 3.14 is float" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression 42 is number" {
@@ -726,7 +725,7 @@ test "test expression 42 is number" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression string is string" {
@@ -747,7 +746,7 @@ test "test expression string is string" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 // Note: String/list/dict sequence/mapping tests have different behavior in zigjinja
@@ -776,7 +775,7 @@ test "test expression 2 is eq 2" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression 2 is ne 3" {
@@ -797,7 +796,7 @@ test "test expression 2 is ne 3" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression 2 is lt 3" {
@@ -818,7 +817,7 @@ test "test expression 2 is lt 3" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression 2 is le 2" {
@@ -839,7 +838,7 @@ test "test expression 2 is le 2" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression 2 is gt 1" {
@@ -860,7 +859,7 @@ test "test expression 2 is gt 1" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression 2 is ge 2" {
@@ -881,7 +880,7 @@ test "test expression 2 is ge 2" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 // =============================================================================
@@ -920,7 +919,7 @@ test "test expression upper" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression not upper" {
@@ -942,7 +941,7 @@ test "test expression not upper" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("false", result);
+    try std.testing.expectEqualStrings("false", result);
 }
 
 test "test expression lower" {
@@ -964,7 +963,7 @@ test "test expression lower" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("true", result);
 }
 
 test "test expression not lower" {
@@ -986,7 +985,7 @@ test "test expression not lower" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("false", result);
+    try std.testing.expectEqualStrings("false", result);
 }
 
 // =============================================================================

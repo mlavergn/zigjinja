@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const utils = zigjinja.utils;
 const value = zigjinja.value;
@@ -26,20 +25,20 @@ test "Cycler" {
 
     var val1 = cycler.next();
     defer val1.deinit(allocator);
-    try testing.expectEqualStrings("red", val1.string);
+    try std.testing.expectEqualStrings("red", val1.string);
 
     var val2 = cycler.next();
     defer val2.deinit(allocator);
-    try testing.expectEqualStrings("green", val2.string);
+    try std.testing.expectEqualStrings("green", val2.string);
 
     var val3 = cycler.next();
     defer val3.deinit(allocator);
-    try testing.expectEqualStrings("blue", val3.string);
+    try std.testing.expectEqualStrings("blue", val3.string);
 
     // Should cycle back
     var val4 = cycler.next();
     defer val4.deinit(allocator);
-    try testing.expectEqualStrings("red", val4.string);
+    try std.testing.expectEqualStrings("red", val4.string);
 }
 
 test "Cycler reset" {
@@ -62,7 +61,7 @@ test "Cycler reset" {
 
     var val = cycler.next();
     defer val.deinit(allocator);
-    try testing.expectEqual(@as(i64, 1), val.integer);
+    try std.testing.expectEqual(@as(i64, 1), val.integer);
 }
 
 test "Joiner" {
@@ -87,7 +86,7 @@ test "Joiner" {
     const result = try joiner.join(&values);
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("a, b, c", result);
+    try std.testing.expectEqualStrings("a, b, c", result);
 }
 
 test "Joiner empty" {
@@ -101,7 +100,7 @@ test "Joiner empty" {
     const result = try joiner.join(&.{});
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("", result);
+    try std.testing.expectEqualStrings("", result);
 }
 
 test "Namespace" {
@@ -118,12 +117,12 @@ test "Namespace" {
     // Note: Don't manually deinit y_val - the namespace owns it and will deinit it
 
     const x_val = ns.get("x").?;
-    try testing.expectEqual(@as(i64, 42), x_val.integer);
+    try std.testing.expectEqual(@as(i64, 42), x_val.integer);
 
     const y_val_result = ns.get("y").?;
-    try testing.expectEqualStrings("hello", y_val_result.string);
+    try std.testing.expectEqualStrings("hello", y_val_result.string);
 
-    try testing.expect(ns.get("z") == null);
+    try std.testing.expect(ns.get("z") == null);
 }
 
 test "Namespace toDict" {
@@ -140,12 +139,12 @@ test "Namespace toDict" {
     var dict_val = try ns.toDict();
     defer dict_val.deinit(allocator);
 
-    try testing.expect(dict_val == .dict);
+    try std.testing.expect(dict_val == .dict);
 
     const x_str = try allocator.dupe(u8, "x");
     defer allocator.free(x_str);
     const x_val = dict_val.dict.get(x_str).?;
-    try testing.expectEqual(@as(i64, 42), x_val.integer);
+    try std.testing.expectEqual(@as(i64, 42), x_val.integer);
 }
 
 test "generateLoremIpsum" {
@@ -156,7 +155,7 @@ test "generateLoremIpsum" {
     const text = try utils.generateLoremIpsum(allocator, 5);
     defer allocator.free(text);
 
-    try testing.expect(text.len > 0);
+    try std.testing.expect(text.len > 0);
     // Should contain some lorem words
-    try testing.expect(std.mem.find(u8, text, "lorem") != null or std.mem.find(u8, text, "ipsum") != null);
+    try std.testing.expect(std.mem.find(u8, text, "lorem") != null or std.mem.find(u8, text, "ipsum") != null);
 }

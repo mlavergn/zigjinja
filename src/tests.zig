@@ -77,9 +77,9 @@ const PassArg = @import("pass_arg.zig").PassArg;
 /// Re-export Value type for convenience
 pub const Value = value_mod.Value;
 
-/// Test function signature
-/// Takes value, args, optional context, optional environment, and returns boolean
+/// Test function signature.
 ///
+/// Takes value, args, optional context, optional environment, and returns boolean.
 /// Environment is passed based on `pass_arg` setting in Test definition:
 /// - `.none` - No special arguments (default)
 /// - `.context` - Pass current template context
@@ -111,9 +111,11 @@ pub const TestFn = *const fn (value: Value, args: []const Value, ctx: ?*anyopaqu
 /// For true async support, use the callback utilities in `async_utils.zig`.
 pub const AsyncTestFn = TestFn;
 
-/// Test definition
+/// A registered test: its name, implementation, and calling convention.
 pub const Test = struct {
+    /// Name the test is invoked by after `is`.
     name: []const u8,
+    /// Synchronous implementation.
     func: TestFn,
     /// Optional async test function (used when enable_async is true)
     async_func: ?AsyncTestFn = null,
@@ -126,6 +128,11 @@ pub const Test = struct {
 
     const Self = @This();
 
+    /// Creates a synchronous test with no pass argument.
+    ///
+    /// - `name`: Name the test is invoked by; borrowed, not copied.
+    /// - `func`: Implementation.
+    /// - Returns: The definition.
     pub fn init(name: []const u8, func: TestFn) Self {
         return Self{
             .name = name,
@@ -137,7 +144,12 @@ pub const Test = struct {
         };
     }
 
-    /// Create an async test
+    /// Creates a test with an async variant, used when async rendering is enabled.
+    ///
+    /// - `name`: Name the test is invoked by; borrowed, not copied.
+    /// - `func`: Synchronous implementation.
+    /// - `async_func`: Implementation used under async rendering.
+    /// - Returns: The definition, with `is_async` set.
     pub fn initAsync(name: []const u8, func: TestFn, async_func: AsyncTestFn) Self {
         return Self{
             .name = name,
@@ -149,7 +161,12 @@ pub const Test = struct {
         };
     }
 
-    /// Create a test with pass argument decorator
+    /// Creates a test that receives an extra argument ahead of its value.
+    ///
+    /// - `name`: Name the test is invoked by; borrowed, not copied.
+    /// - `func`: Implementation.
+    /// - `pass_arg`: What the caller passes it (context, eval_context, environment).
+    /// - Returns: The definition.
     pub fn withPassArg(name: []const u8, func: TestFn, pass_arg: PassArg) Self {
         return Self{
             .name = name,
@@ -161,7 +178,12 @@ pub const Test = struct {
         };
     }
 
-    /// Create a test marked as internal
+    /// Creates a test with an explicit internal flag.
+    ///
+    /// - `name`: Name the test is invoked by; borrowed, not copied.
+    /// - `func`: Implementation.
+    /// - `is_internal`: Whether the test is hidden from tracebacks.
+    /// - Returns: The definition.
     pub fn withInternal(name: []const u8, func: TestFn, is_internal: bool) Self {
         return Self{
             .name = name,
@@ -174,8 +196,10 @@ pub const Test = struct {
     }
 };
 
-/// Compile-time interned map for O(1) builtin test lookup
-/// This is a performance optimization for the most frequently used tests
+/// Compile-time interned map for O(1) builtin test lookup.
+///
+/// This is a performance optimization for the most frequently used tests. It
+/// holds the functions in `BuiltinTests`, not the environment's replacements.
 pub const BuiltinTestMap = std.StaticStringMap(TestFn).initComptime(.{
     .{ "defined", BuiltinTests.defined },
     .{ "undefined", BuiltinTests.undefined },
@@ -208,17 +232,30 @@ pub const BuiltinTestMap = std.StaticStringMap(TestFn).initComptime(.{
     .{ "ge", BuiltinTests.ge },
 });
 
-/// Fast path for looking up builtin tests
-/// Returns null if the test is not a builtin (requires dynamic lookup)
+/// Looks up a builtin test by name in the comptime map.
+///
+/// Sees only `BuiltinTestMap`, so it ignores an environment's own registrations,
+/// including the `iterable`, `sequence` and `sameas` the environment replaces.
+///
+/// - `name`: Test name as written after `is`.
+/// - Returns: The builtin implementation, or null when `name` is not a builtin
+///   (requires dynamic lookup).
 pub inline fn getBuiltinTest(name: []const u8) ?TestFn {
     return BuiltinTestMap.get(name);
 }
 
-/// Built-in tests
+/// Built-in tests, each a `TestFn`.
 pub const BuiltinTests = struct {
-    /// Check if value is defined (not the undefined type)
-    /// In Jinja2, `is defined` checks whether a variable exists, not whether it's truthy
-    /// A value of `false`, `0`, `""`, or `null` is still "defined"
+    /// Reports whether a value is defined, i.e. not the undefined type.
+    ///
+    /// In Jinja2, `is defined` checks whether a variable exists, not whether it's
+    /// truthy: a value of `false`, `0`, `""`, or `null` is still "defined".
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is not undefined.
     pub fn defined(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -232,8 +269,13 @@ pub const BuiltinTests = struct {
         };
     }
 
-    /// Check if value is undefined
-    /// Returns true only for undefined variables
+    /// Reports whether a value is undefined; true only for undefined variables.
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is undefined.
     pub fn @"undefined"(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -244,7 +286,13 @@ pub const BuiltinTests = struct {
         };
     }
 
-    /// Check if value equals another value
+    /// Reports whether a value equals another value.
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: The comparand, first; with none the test is false.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether the two compare equal; a comparison error counts as false.
     pub fn equalto(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = ctx;
         _ = env;
@@ -255,7 +303,13 @@ pub const BuiltinTests = struct {
         return val.isEqual(args[0]) catch false;
     }
 
-    /// Check if value is even (for numbers)
+    /// Reports whether a number is even.
+    ///
+    /// - `val`: Value under test, as an integer.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` converts to an integer and is even; false otherwise.
     pub fn even(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -264,7 +318,13 @@ pub const BuiltinTests = struct {
         return @rem(num, 2) == 0;
     }
 
-    /// Check if value is odd (for numbers)
+    /// Reports whether a number is odd.
+    ///
+    /// - `val`: Value under test, as an integer.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` converts to an integer whose remainder by 2 is 1; false otherwise.
     pub fn odd(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -273,7 +333,13 @@ pub const BuiltinTests = struct {
         return @rem(num, 2) == 1;
     }
 
-    /// Check if value is divisible by a number
+    /// Reports whether a number is divisible by another.
+    ///
+    /// - `val`: Value under test, as an integer.
+    /// - `args`: The divisor, first, as an integer; with none the test is false.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether both convert to integers and the divisor is non-zero and divides `val`.
     pub fn divisibleby(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = ctx;
         _ = env;
@@ -288,7 +354,13 @@ pub const BuiltinTests = struct {
         return @rem(num, divisor) == 0;
     }
 
-    /// Check if value is lowercase
+    /// Reports whether a value's string form has no uppercase ASCII letter.
+    ///
+    /// - `val`: Value under test, stringified.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether no character is uppercase; false when stringifying fails.
     pub fn lower(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -303,7 +375,13 @@ pub const BuiltinTests = struct {
         return true;
     }
 
-    /// Check if value is uppercase
+    /// Reports whether a value's string form has no lowercase ASCII letter.
+    ///
+    /// - `val`: Value under test, stringified.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether no character is lowercase; false when stringifying fails.
     pub fn upper(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -318,7 +396,13 @@ pub const BuiltinTests = struct {
         return true;
     }
 
-    /// Check if value is a string
+    /// Reports whether a value is a string.
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is a string; markup does not count.
     pub fn string(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -329,7 +413,13 @@ pub const BuiltinTests = struct {
         };
     }
 
-    /// Check if value is a number
+    /// Reports whether a value is a number (int or float).
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is an integer or a float.
     pub fn number(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -340,7 +430,13 @@ pub const BuiltinTests = struct {
         };
     }
 
-    /// Check if value is empty
+    /// Reports whether a value is empty.
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` has length zero or is falsy.
     pub fn empty(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -348,7 +444,13 @@ pub const BuiltinTests = struct {
         return val.length() == 0 or !(val.isTruthy() catch false);
     }
 
-    /// Check if value is none/null
+    /// Reports whether a value is none/null.
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is null or undefined.
     pub fn none(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -360,7 +462,13 @@ pub const BuiltinTests = struct {
         };
     }
 
-    /// Check if value is boolean
+    /// Reports whether a value is a boolean.
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is a boolean.
     pub fn boolean(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -371,7 +479,13 @@ pub const BuiltinTests = struct {
         };
     }
 
-    /// Check if value is false
+    /// Reports whether a value is the boolean false.
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is a boolean and false; other falsy values do not count.
     pub fn @"false"(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -382,7 +496,13 @@ pub const BuiltinTests = struct {
         };
     }
 
-    /// Check if value is true
+    /// Reports whether a value is the boolean true.
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is a boolean and true; other truthy values do not count.
     pub fn @"true"(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -393,7 +513,13 @@ pub const BuiltinTests = struct {
         };
     }
 
-    /// Check if value is integer
+    /// Reports whether a value is an integer.
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is an integer.
     pub fn integer(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -404,7 +530,13 @@ pub const BuiltinTests = struct {
         };
     }
 
-    /// Check if value is float
+    /// Reports whether a value is a float.
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is a float.
     pub fn float(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -415,7 +547,13 @@ pub const BuiltinTests = struct {
         };
     }
 
-    /// Check if value is a mapping (dict)
+    /// Reports whether a value is a mapping (dict).
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is a dict.
     pub fn mapping(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -426,7 +564,15 @@ pub const BuiltinTests = struct {
         };
     }
 
-    /// Check if value is a sequence (list)
+    /// Reports whether a value is a sequence (list).
+    ///
+    /// The environment registers its own `sequence` in place of this one.
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is a list.
     pub fn sequence(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -437,7 +583,15 @@ pub const BuiltinTests = struct {
         };
     }
 
-    /// Check if value is iterable (list, dict, or string)
+    /// Reports whether a value is iterable (list, dict, or string).
+    ///
+    /// The environment registers its own `iterable` in place of this one.
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is a list, dict, or string.
     pub fn iterable(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -448,7 +602,13 @@ pub const BuiltinTests = struct {
         };
     }
 
-    /// Check if value is callable (function, macro, or callable object)
+    /// Reports whether a value is callable (function, macro, or callable object).
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is a callable, or a dict carrying `__call__` or `_macro`.
     pub fn callable(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -481,7 +641,16 @@ pub const BuiltinTests = struct {
         }
     }
 
-    /// Check if value is same as another (object identity)
+    /// Reports whether a value is the same as another.
+    ///
+    /// Compares by equality, not object identity as Jinja2 does. The environment
+    /// registers its own `sameas` in place of this one.
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: The comparand, first; with none the test is false.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether the two compare equal; a comparison error counts as false.
     pub fn sameas(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = ctx;
         _ = env;
@@ -493,7 +662,13 @@ pub const BuiltinTests = struct {
         return val.isEqual(args[0]) catch false;
     }
 
-    /// Check if value is escaped (marked as safe HTML/XML)
+    /// Reports whether a value is escaped (marked as safe HTML/XML).
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is markup.
     pub fn escaped(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = args;
         _ = ctx;
@@ -505,7 +680,14 @@ pub const BuiltinTests = struct {
         };
     }
 
-    /// Check if value is in a sequence (test version of 'in' operator)
+    /// Reports whether a value is in a container (test version of the `in` operator).
+    ///
+    /// - `val`: Value to look for.
+    /// - `args`: The container, first: a list (element equality), dict (key), or string
+    ///   (substring); with none the test is false.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is found; false for any other container or when stringifying fails.
     pub fn in(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = ctx;
         _ = env;
@@ -536,8 +718,15 @@ pub const BuiltinTests = struct {
         };
     }
 
-    /// Check if a filter exists by name.
-    /// Environment-specific behavior is registered by Environment.
+    /// Reports whether a filter exists by name; always false here.
+    ///
+    /// Environment-specific behavior is registered by Environment, which replaces this.
+    ///
+    /// - `val`: Unused.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: False.
     pub fn filter(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = val;
         _ = args;
@@ -546,8 +735,15 @@ pub const BuiltinTests = struct {
         return false;
     }
 
-    /// Check if a test exists by name.
-    /// Environment-specific behavior is registered by Environment.
+    /// Reports whether a test exists by name; always false here.
+    ///
+    /// Environment-specific behavior is registered by Environment, which replaces this.
+    ///
+    /// - `val`: Unused.
+    /// - `args`: Unused.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: False.
     pub fn @"test"(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = val;
         _ = args;
@@ -560,10 +756,19 @@ pub const BuiltinTests = struct {
     // Comparison Tests (Jinja2 operator aliases)
     // ============================================================================
 
-    /// Less than test (matches Jinja2 operator.lt)
-    /// Usage: {{ 1 is lt 2 }} -> True
-    /// Usage: {{ 1 is lt(2) }} -> True
-    /// Usage: {{ 1 is lessthan 2 }} -> True
+    /// Reports whether a value is less than another (matches Jinja2 operator.lt).
+    ///
+    /// Compares as integers when both convert (a float truncates, so `1.5 is lt 1.9`
+    /// compares 1 with 1), else as floats when both convert, else bytewise when
+    /// both are strings; any other pairing is false.
+    ///
+    /// Usage: `{{ 1 is lt 2 }}`, `{{ 1 is lt(2) }}`, `{{ 1 is lessthan 2 }}` -> True.
+    ///
+    /// - `val`: Left operand.
+    /// - `args`: The right operand, first; with none the test is false.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is less than the operand.
     pub fn lt(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = ctx;
         _ = env;
@@ -597,9 +802,19 @@ pub const BuiltinTests = struct {
         }
     }
 
-    /// Less than or equal test (matches Jinja2 operator.le)
-    /// Usage: {{ 2 is le 2 }} -> True
-    /// Usage: {{ 2 is le(2) }} -> True
+    /// Reports whether a value is less than or equal to another (matches Jinja2 operator.le).
+    ///
+    /// Compares as integers when both convert (a float truncates, so `1.5 is lt 1.9`
+    /// compares 1 with 1), else as floats when both convert, else bytewise when
+    /// both are strings; any other pairing is false.
+    ///
+    /// Usage: `{{ 2 is le 2 }}`, `{{ 2 is le(2) }}` -> True.
+    ///
+    /// - `val`: Left operand.
+    /// - `args`: The right operand, first; with none the test is false.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is less than or equal to the operand.
     pub fn le(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = ctx;
         _ = env;
@@ -634,10 +849,19 @@ pub const BuiltinTests = struct {
         }
     }
 
-    /// Greater than test (matches Jinja2 operator.gt)
-    /// Usage: {{ 2 is gt 1 }} -> True
-    /// Usage: {{ 2 is gt(1) }} -> True
-    /// Usage: {{ 2 is greaterthan 1 }} -> True
+    /// Reports whether a value is greater than another (matches Jinja2 operator.gt).
+    ///
+    /// Compares as integers when both convert (a float truncates, so `1.5 is lt 1.9`
+    /// compares 1 with 1), else as floats when both convert, else bytewise when
+    /// both are strings; any other pairing is false.
+    ///
+    /// Usage: `{{ 2 is gt 1 }}`, `{{ 2 is gt(1) }}`, `{{ 2 is greaterthan 1 }}` -> True.
+    ///
+    /// - `val`: Left operand.
+    /// - `args`: The right operand, first; with none the test is false.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is greater than the operand.
     pub fn gt(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = ctx;
         _ = env;
@@ -671,9 +895,19 @@ pub const BuiltinTests = struct {
         }
     }
 
-    /// Greater than or equal test (matches Jinja2 operator.ge)
-    /// Usage: {{ 2 is ge 2 }} -> True
-    /// Usage: {{ 2 is ge(2) }} -> True
+    /// Reports whether a value is greater than or equal to another (matches Jinja2 operator.ge).
+    ///
+    /// Compares as integers when both convert (a float truncates, so `1.5 is lt 1.9`
+    /// compares 1 with 1), else as floats when both convert, else bytewise when
+    /// both are strings; any other pairing is false.
+    ///
+    /// Usage: `{{ 2 is ge 2 }}`, `{{ 2 is ge(2) }}` -> True.
+    ///
+    /// - `val`: Left operand.
+    /// - `args`: The right operand, first; with none the test is false.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether `val` is greater than or equal to the operand.
     pub fn ge(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = ctx;
         _ = env;
@@ -708,9 +942,15 @@ pub const BuiltinTests = struct {
         }
     }
 
-    /// Not equal test (matches Jinja2 operator.ne)
-    /// Usage: {{ 1 is ne 2 }} -> True
-    /// Usage: {{ 1 is ne(2) }} -> True
+    /// Reports whether a value differs from another (matches Jinja2 operator.ne).
+    ///
+    /// Usage: `{{ 1 is ne 2 }}`, `{{ 1 is ne(2) }}` -> True.
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: The comparand, first; with none the test is false.
+    /// - `ctx`: Unused.
+    /// - `env`: Unused.
+    /// - Returns: Whether the two do not compare equal; a comparison error counts as equal.
     pub fn ne(val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque) bool {
         _ = ctx;
         _ = env;

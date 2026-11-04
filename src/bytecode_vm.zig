@@ -45,25 +45,38 @@ fn normalizeSliceIndex(index: ?i64, length: i64, step: i64, is_start: bool) i64 
     }
 }
 
-/// Caller info for macro call blocks
+/// The `{% call %}` body handed to a macro invoked through the VM.
 pub const CallerInfo = struct {
-    start_pc: u32, // PC where caller body starts
-    end_pc: u32, // PC where caller body ends
+    /// Instruction index where the caller body starts.
+    start_pc: u32,
+    /// Instruction index where the caller body ends, exclusive.
+    end_pc: u32,
 };
 
-/// Bytecode VM/Interpreter - executes bytecode
+/// Stack machine that executes `Bytecode` against a render context.
+///
+/// Every value on the stack and in the variable maps is owned by the VM and
+/// drawn from `allocator`; reads hand out deep copies.
 pub const BytecodeVM = struct {
+    /// Allocator every value, buffer, and the rendered output are drawn from.
     allocator: std.mem.Allocator,
+    /// Program being run, borrowed.
     bytecode: *const Bytecode,
+    /// Operand stack of owned values.
     stack: std.ArrayList(value_mod.Value),
+    /// Top-level template variables; keys and values owned.
     variables: std.StringHashMap(value_mod.Value),
+    /// Rendered output of the top-level program.
     result: std.ArrayList(u8),
+    /// Render context variables resolve against, borrowed.
     context: *context.Context,
+    /// The context's environment: filters, tests, globals, undefined behavior.
     environment: *environment.Environment,
     /// Loop state stack for nested loops
     loop_stack: std.ArrayList(LoopState),
     /// Phase 6: Local variable slots (O(1) access by index)
-    locals: [MAX_LOCALS]?value_mod.Value,
+    locals: [max_locals]?value_mod.Value,
+    /// Number of local slots in use.
     locals_count: u8,
     /// Current loop index (0-based) for loop.cycle()
     loop_index0: i64 = 0,
@@ -89,22 +102,32 @@ pub const BytecodeVM = struct {
     const Value = value_mod.Value;
     const Context = @import("context.zig").Context;
     const Environment = @import("environment.zig").Environment;
-    const MAX_LOCALS = 64; // Maximum local variables per scope
-    const MAX_INLINE_ARGS = 8;
+    const max_locals = 64; // Maximum local variables per scope
+    const max_inline_args = 8;
 
     /// State for a single loop iteration
     pub const LoopState = struct {
-        iterable: Value, // The iterable value (OWNED - must be freed)
-        items: []const Value, // Items being iterated (reference into iterable)
-        index: usize, // Current iteration index
-        var_name: []const u8, // Loop variable name
-        loop_start_pc: u32, // PC of FOR_LOOP_START instruction
-        local_slot: u8, // Slot index for loop variable (Phase 6)
+        /// Materialized items as a list value, owned; freed when the loop ends.
+        iterable: Value,
+        /// Items being iterated, borrowed from `iterable`.
+        items: []const Value,
+        /// Zero-based index of the current item.
+        index: usize,
+        /// Loop target name, borrowed from the bytecode's name pool.
+        var_name: []const u8,
+        /// Instruction index just past `FOR_LOOP_START`.
+        loop_start_pc: u32,
+        /// Slot index for loop variable (Phase 6)
+        local_slot: u8,
+        /// Binding the loop target shadowed, restored when the loop ends.
         saved_variable: ?SavedVariable,
     };
 
+    /// A variable binding removed from a variable map, key and value still owned.
     pub const SavedVariable = struct {
+        /// Variable name, owned.
         key: []const u8,
+        /// Bound value, owned.
         value: Value,
     };
 
@@ -115,18 +138,32 @@ pub const BytecodeVM = struct {
         caller: ?CallerInfo, // Caller info if called with {% call %}
     };
 
+    /// Call arguments popped off the stack, stored inline up to eight and on the
+    /// heap beyond.
     pub const ArgBuffer = struct {
+        /// Allocator the heap storage and the arguments are freed with.
         allocator: std.mem.Allocator,
-        inline_items: [MAX_INLINE_ARGS]Value = undefined,
+        /// Storage for up to `max_inline_args` arguments.
+        inline_items: [max_inline_args]Value = undefined,
+        /// Storage for more than `max_inline_args` arguments, owned.
         heap_items: ?[]Value = null,
+        /// Number of arguments held.
         len: usize = 0,
 
+        /// Pops `count` values off the VM stack into a buffer, in push order.
+        ///
+        /// A missing stack value is taken as null. The buffer owns the popped
+        /// values and frees them in its `deinit`.
+        ///
+        /// - `vm`: VM whose stack is popped and whose allocator backs the buffer.
+        /// - `count`: Number of arguments to pop.
+        /// - Returns: The filled buffer; fails only on allocation.
         pub fn initFromStack(vm: *Self, count: usize) !ArgBuffer {
             var buffer = ArgBuffer{
                 .allocator = vm.allocator,
                 .len = count,
             };
-            const args = if (count <= MAX_INLINE_ARGS)
+            const args = if (count <= max_inline_args)
                 buffer.inline_items[0..count]
             else blk: {
                 buffer.heap_items = try vm.allocator.alloc(Value, count);
@@ -164,7 +201,7 @@ pub const BytecodeVM = struct {
 
     const BoolBuffer = struct {
         allocator: std.mem.Allocator,
-        inline_items: [MAX_INLINE_ARGS]bool = undefined,
+        inline_items: [max_inline_args]bool = undefined,
         heap_items: ?[]bool = null,
         len: usize = 0,
 
@@ -173,7 +210,7 @@ pub const BytecodeVM = struct {
                 .allocator = allocator,
                 .len = count,
             };
-            const items_slice = if (count <= MAX_INLINE_ARGS)
+            const items_slice = if (count <= max_inline_args)
                 buffer.inline_items[0..count]
             else blk: {
                 buffer.heap_items = try allocator.alloc(bool, count);
@@ -195,6 +232,11 @@ pub const BytecodeVM = struct {
         }
     };
 
+    /// Creates an empty heap list with room for `capacity` items.
+    ///
+    /// - `capacity`: Items to reserve space for; zero reserves nothing.
+    /// - Returns: The list, owned by the caller and drawn from the VM's
+    ///   allocator; fails only on allocation.
     pub fn createList(self: *Self, capacity: usize) !*value_mod.List {
         const list = try self.allocator.create(value_mod.List);
         list.* = value_mod.List.init(self.allocator);
@@ -207,7 +249,14 @@ pub const BytecodeVM = struct {
         return list;
     }
 
-    /// Initialize a new VM
+    /// Creates a VM ready to run `bytecode`.
+    ///
+    /// Starts the render timer when the context's `render_options` set a timeout.
+    ///
+    /// - `allocator`: Allocator every value, buffer, and the output are drawn from.
+    /// - `bytecode`: Program to run, borrowed; must outlive the VM.
+    /// - `ctx`: Render context, borrowed; must outlive the VM.
+    /// - Returns: The VM; release with `deinit`.
     pub fn init(allocator: std.mem.Allocator, bytecode: *const Bytecode, ctx: *Context) Self {
         return Self{
             .allocator = allocator,
@@ -226,7 +275,8 @@ pub const BytecodeVM = struct {
         };
     }
 
-    /// Deinitialize the VM
+    /// Frees every value the VM still owns: loop state, stack, variables, local
+    /// slots, macro frames, and any output not yet handed out.
     pub fn deinit(self: *Self) void {
         // Clean up loop stack (free any remaining iterables)
         for (self.loop_stack.items) |*state| {
@@ -297,11 +347,20 @@ pub const BytecodeVM = struct {
         frame.variables.deinit();
     }
 
+    /// Removes the binding a loop target is about to shadow.
+    ///
+    /// - `name`: Loop target name.
+    /// - Returns: The removed binding, now owned by the caller; null when `name`
+    ///   was unbound in the active variable map.
     pub fn saveLoopVariable(self: *Self, name: []const u8) ?SavedVariable {
         const old = self.activeVariableMap().fetchRemove(name) orelse return null;
         return .{ .key = old.key, .value = old.value };
     }
 
+    /// Drops the loop target's binding and puts back the one it shadowed.
+    ///
+    /// - `state`: Finished loop; its `saved_variable` moves back into the active
+    ///   variable map and is cleared.
     pub fn restoreLoopVariable(self: *Self, state: *LoopState) void {
         const variables = self.activeVariableMap();
         if (variables.fetchRemove(state.var_name)) |current| {
@@ -314,6 +373,12 @@ pub const BytecodeVM = struct {
         }
     }
 
+    /// Reads an attribute of the innermost loop.
+    ///
+    /// - `operand`: `GET_LOOP_VAR` operand: 0 the current item, then `index`,
+    ///   `index0`, `first`, `last`, `length`, `depth`, `depth0`.
+    /// - Returns: The attribute, owned by the caller; null outside a loop or for
+    ///   an unknown operand; fails only on allocation.
     pub fn loopVariable(self: *Self, operand: u32) !Value {
         if (self.loop_stack.items.len == 0) return .{ .null = {} };
         const state = &self.loop_stack.items[self.loop_stack.items.len - 1];
@@ -380,7 +445,7 @@ pub const BytecodeVM = struct {
             // Phase 6: Slot-based local variables (O(1) access)
             .LOAD_LOCAL => {
                 const slot: u8 = @intCast(instr.operand);
-                if (slot < MAX_LOCALS) {
+                if (slot < max_locals) {
                     if (self.locals[slot]) |val| {
                         // Deep copy since caller may modify/free
                         const copy = try val.deepCopy(self.allocator);
@@ -396,7 +461,7 @@ pub const BytecodeVM = struct {
                 const slot: u8 = @intCast(instr.operand);
                 const val = self.stack.pop() orelse Value{ .null = {} };
 
-                if (slot < MAX_LOCALS) {
+                if (slot < max_locals) {
                     // Free old value if exists
                     if (self.locals[slot]) |*old| {
                         old.deinit(self.allocator);
@@ -1201,6 +1266,14 @@ pub const BytecodeVM = struct {
         }
     }
 
+    /// Runs one instruction.
+    ///
+    /// - `instr`: Instruction to run.
+    /// - `pc`: Program counter, already past `instr`; jumps and loops rewrite it.
+    /// - `output`: Buffer rendered text is appended to.
+    /// - Returns: Whether execution should stop (`RETURN` or `END`); fails with
+    ///   `error.RuntimeError` on an opcode this dispatcher does not handle, or with
+    ///   whatever the instruction raises.
     pub inline fn executeInstruction(self: *Self, instr: Instruction, pc: *u32, output: *std.ArrayList(u8)) anyerror!bool {
         switch (instr.opcode) {
             .LOAD_STRING,
@@ -1296,13 +1369,24 @@ pub const BytecodeVM = struct {
         if (timer.elapsedMs() > limit) return exceptions.TemplateError.TimeoutError;
     }
 
-    /// Execute bytecode and return result string
+    /// Runs the whole program, checking the render timeout as it goes.
+    ///
+    /// - Returns: The rendered text, owned by the caller and drawn from the VM's
+    ///   allocator; fails with `error.TimeoutError` past `RenderOptions.timeout_ms`,
+    ///   or with whatever an instruction raises.
     pub fn execute(self: *Self) ![]const u8 {
         try self.executeRange(0, @intCast(self.bytecode.instructions.items.len), &self.result);
         return self.result.toOwnedSlice(self.allocator);
     }
 
-    /// Load a variable from context or local variables
+    /// Resolves a name for `LOAD_VAR`.
+    ///
+    /// Looks in the innermost macro frame, then the top-level variables, then the
+    /// context, then the environment globals.
+    ///
+    /// - `name`: Variable name.
+    /// - Returns: A deep copy of the value, owned by the caller; an undefined
+    ///   under the environment's undefined behavior when unbound.
     pub fn loadVariable(self: *Self, name: []const u8) !Value {
         // Check macro frame variables first (if in a macro)
         if (self.macro_frames.items.len > 0) {
@@ -1591,13 +1675,27 @@ pub const BytecodeVM = struct {
         };
     }
 
-    /// Execute binary operation
+    /// Applies a binary operator through the shared `semantics` rules.
+    ///
+    /// - `left`: Left operand, borrowed.
+    /// - `right`: Right operand, borrowed.
+    /// - `op`: `BIN_OP` operand encoding a `semantics.BinaryOp`.
+    /// - Returns: The result, owned by the caller; fails with `error.TypeError` on
+    ///   an unknown operator or unsupported operands, `error.DivisionByZero` on a
+    ///   zero divisor.
     pub fn executeBinOp(self: *Self, left: Value, right: Value, op: u32) !Value {
         const binary_op = semantics.BinaryOp.fromOpcode(op) orelse return exceptions.TemplateError.TypeError;
         return semantics.evalBinary(self.allocator, left, right, binary_op);
     }
 
-    /// Execute unary operation
+    /// Applies a unary operator.
+    ///
+    /// Negating a value that is not a number yields null; `not` treats a value
+    /// whose truthiness fails as false.
+    ///
+    /// - `val`: Operand, borrowed.
+    /// - `op`: `UNARY_OP` operand: 0 plus, 1 minus, 2 not; anything else copies `val`.
+    /// - Returns: The result, owned by the caller; fails only on allocation.
     pub fn executeUnaryOp(self: *Self, val: Value, op: u32) !Value {
         return switch (op) {
             0 => try val.deepCopy(self.allocator), // PLUS (no-op)
@@ -1616,7 +1714,13 @@ pub const BytecodeVM = struct {
         };
     }
 
-    /// Get attribute from object
+    /// Reads an attribute; only dict keys count as attributes here.
+    ///
+    /// - `obj`: Object to read from, borrowed.
+    /// - `attr_name`: Attribute name.
+    /// - Returns: A deep copy of the value, owned by the caller; an undefined
+    ///   under the environment's undefined behavior when absent or when `obj` is
+    ///   not a dict.
     pub fn getAttribute(self: *Self, obj: Value, attr_name: []const u8) !Value {
         return switch (obj) {
             .dict => |d| {
@@ -1641,18 +1745,30 @@ pub const BytecodeVM = struct {
         };
     }
 
-    /// Get item from object
+    /// Subscripts a value through the shared `semantics.getItem` rules.
+    ///
+    /// - `obj`: Object to subscript, borrowed.
+    /// - `key`: Subscript, borrowed.
+    /// - Returns: A deep copy of the item, owned by the caller; undefined when
+    ///   missing; fails as `semantics.getItem` does.
     pub fn getItem(self: *Self, obj: Value, key: Value) !Value {
         return semantics.getItem(self.allocator, obj, key, self.environment.undefined_behavior);
     }
 
-    /// Execute bytecode asynchronously
-    /// Properly handles async filters and tests when enable_async is true
-    /// Execute bytecode asynchronously while sharing the VM's owned state.
+    /// Runs the whole program, awaiting async filter, test, and variable results.
+    ///
+    /// Shares the VM's owned state with the synchronous path and properly handles
+    /// async filters and tests when `enable_async` is set.
+    ///
+    /// - Returns: The rendered text, owned by the caller; fails as `execute` does,
+    ///   except that the top-level loop never checks the timeout.
     pub fn executeAsync(self: *Self) ![]const u8 {
         return @import("bytecode_async.zig").execute(self);
     }
 };
+
+// -----------------------------------------------------------------------------
+// Unit Tests
 
 test "findMatchingLoopEnd skips nested loops and rejects malformed bytecode" {
     const nested = [_]Instruction{

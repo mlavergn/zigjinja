@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -38,7 +37,7 @@ test "filter chain basic" {
     defer allocator.free(result);
 
     // Should be "OLLEH" (upper then reverse)
-    try testing.expect(std.mem.find(u8, result, "OLLEH") != null);
+    try std.testing.expect(std.mem.find(u8, result, "OLLEH") != null);
 }
 
 test "filter chain with arguments" {
@@ -65,7 +64,7 @@ test "filter chain with arguments" {
     defer allocator.free(result);
 
     // Should be "HELLO ZIG" (replace then upper)
-    try testing.expect(std.mem.find(u8, result, "HELLO ZIG") != null);
+    try std.testing.expect(std.mem.find(u8, result, "HELLO ZIG") != null);
 }
 
 test "filter chain multiple filters" {
@@ -92,7 +91,7 @@ test "filter chain multiple filters" {
     defer allocator.free(result);
 
     // Should be "OLLEH" (trim, upper, reverse)
-    try testing.expect(std.mem.find(u8, result, "OLLEH") != null);
+    try std.testing.expect(std.mem.find(u8, result, "OLLEH") != null);
 }
 
 test "filter with default argument" {
@@ -121,7 +120,7 @@ test "filter with default argument" {
     defer allocator.free(result);
 
     // Should be "N/A" (default then upper)
-    try testing.expect(std.mem.find(u8, result, "N/A") != null);
+    try std.testing.expect(std.mem.find(u8, result, "N/A") != null);
 }
 
 test "filter error handling" {
@@ -150,7 +149,7 @@ test "filter error handling" {
     defer allocator.free(result);
 
     // Should use default value
-    try testing.expect(std.mem.find(u8, result, "safe") != null);
+    try std.testing.expect(std.mem.find(u8, result, "safe") != null);
 }
 
 test "filter with list operations" {
@@ -183,5 +182,5 @@ test "filter with list operations" {
     defer allocator.free(result);
 
     // Should show length as string
-    try testing.expect(std.mem.find(u8, result, "3") != null);
+    try std.testing.expect(std.mem.find(u8, result, "3") != null);
 }

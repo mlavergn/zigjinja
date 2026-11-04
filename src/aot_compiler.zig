@@ -22,12 +22,17 @@ const nodes = @import("nodes.zig");
 const lexer = @import("lexer.zig");
 const environment = @import("environment.zig");
 
-/// AOT Compiler - generates Zig source code from Jinja templates
+/// Generates Zig source code from Jinja templates.
 pub const AotCompiler = struct {
+    /// Allocator the parse, the output buffer, and the returned source are drawn from.
     allocator: std.mem.Allocator,
+    /// Generated source under construction; emptied by each `compile`.
     output: std.ArrayList(u8),
+    /// Indentation depth of the next generated line, in four-space steps.
     indent_level: usize,
+    /// Nesting depth of the `for` loop being generated.
     loop_depth: usize,
+    /// Counter for unique temporary names in the generated code.
     temp_var_counter: usize,
     /// Track declared local variables for scoping
     local_vars: std.StringHashMap(void),
@@ -37,6 +42,10 @@ pub const AotCompiler = struct {
     /// Error type for AOT compilation - explicit to support recursion
     pub const Error = error{OutOfMemory};
 
+    /// Creates a compiler with an empty output buffer.
+    ///
+    /// - `allocator`: Allocator every buffer and result is drawn from.
+    /// - Returns: The compiler; release with `deinit`.
     pub fn init(allocator: std.mem.Allocator) Self {
         return .{
             .allocator = allocator,
@@ -48,12 +57,22 @@ pub const AotCompiler = struct {
         };
     }
 
+    /// Frees the output buffer and the local-variable set.
     pub fn deinit(self: *Self) void {
         self.output.deinit(self.allocator);
         self.local_vars.deinit();
     }
 
-    /// Compile a template source to Zig code
+    /// Compiles template source to a Zig file exposing `render(ctx, writer)` and
+    /// `renderToString(ctx, allocator)`.
+    ///
+    /// The template is parsed under a temporary default environment, so custom
+    /// delimiters and filters of any other environment do not apply.
+    ///
+    /// - `source`: Jinja template source.
+    /// - `template_name`: Name used in parse errors and the generated header comment.
+    /// - Returns: The generated Zig source, owned by the caller; fails on a lex or
+    ///   parse error or on allocation.
     pub fn compile(self: *Self, source: []const u8, template_name: []const u8) ![]const u8 {
         // Create a temporary environment for parsing
         var env = environment.Environment.init(self.allocator);
@@ -1332,14 +1351,22 @@ pub const AotCompiler = struct {
     }
 };
 
-/// Compile a template to Zig source code
+/// Compiles a template to Zig source code with a one-shot `AotCompiler`.
+///
+/// - `allocator`: Allocator the work and the result are drawn from.
+/// - `source`: Jinja template source.
+/// - `name`: Template name used in parse errors and the generated header comment.
+/// - Returns: The generated Zig source, owned by the caller; fails on a lex or
+///   parse error or on allocation.
 pub fn compileToZig(allocator: std.mem.Allocator, source: []const u8, name: []const u8) ![]const u8 {
     var compiler = AotCompiler.init(allocator);
     defer compiler.deinit();
     return try compiler.compile(source, name);
 }
 
-// Tests
+// -----------------------------------------------------------------------------
+// Unit Tests
+
 test "AOT compile simple template" {
     const allocator = std.testing.allocator;
     const source = "Hello {{ name }}!";

@@ -25,6 +25,7 @@ threadlocal var cached_arena: ?std.heap.ArenaAllocator = null;
 threadlocal var cached_in_use: bool = false;
 
 /// A per-render arena scope. Obtain with `acquire`, free with `release`.
+///
 /// Not copyable while in use (the Allocator interface points into it).
 pub const ScopedArena = struct {
     const Self = @This();
@@ -98,10 +99,16 @@ pub const ScopedArena = struct {
     }
 };
 
-/// Acquire the thread-local render arena. If a render is already live on this
-/// thread (reentrant render, e.g. an extension rendering a template
-/// mid-render), falls back to a fresh arena on the caller's allocator so the
-/// cached arena is never corrupted.
+/// Acquires the thread-local render arena for one render.
+///
+/// If a render is already live on this thread (reentrant render, e.g. an
+/// extension rendering a template mid-render), falls back to a fresh arena on
+/// the caller's allocator so the cached arena is never corrupted.
+///
+/// - `backing`: Allocator the fallback arena is created on; the cached arena
+///   is always page-backed.
+/// - Returns: The scope, which the caller must `release`; fails only when the
+///   fallback arena cannot be allocated.
 pub fn acquire(backing: std.mem.Allocator) !ScopedArena {
     if (!cached_in_use) {
         if (cached_arena == null) {
@@ -115,8 +122,10 @@ pub fn acquire(backing: std.mem.Allocator) !ScopedArena {
     return .{ .ptr = ptr, .from_cache = false, .backing = backing };
 }
 
-/// Free the thread-local cached arena. Optional — the cache is retained for
-/// the thread's lifetime by design; call from tests or leak-sensitive hosts.
+/// Frees the thread-local cached arena.
+///
+/// Optional — the cache is retained for the thread's lifetime by design; call
+/// from tests or leak-sensitive hosts, never while a render is live.
 pub fn deinitThreadArena() void {
     if (cached_arena) |*a| {
         std.debug.assert(!cached_in_use);
@@ -125,8 +134,12 @@ pub fn deinitThreadArena() void {
     }
 }
 
-/// Arena allocator wrapper for render operations
+/// A self-contained arena plus output buffer for one render.
+///
+/// Arena allocator wrapper for render operations. Everything, the output
+/// buffer included, is freed together by `deinit`.
 pub const RenderArena = struct {
+    /// Arena every intermediate allocation and the output buffer are drawn from.
     arena: std.heap.ArenaAllocator,
 
     /// Output buffer (allocated on demand from the arena)
@@ -135,16 +148,25 @@ pub const RenderArena = struct {
     /// Statistics for diagnostics
     stats: Stats = .{},
 
+    /// Allocation counters for diagnostics; zeroed by `reset`.
     pub const Stats = struct {
+        /// Allocations made through the arena.
         allocations: u64 = 0,
+        /// Bytes requested through the arena.
         bytes_allocated: u64 = 0,
     };
 
     const Self = @This();
 
-    /// Initialize. `estimated_output_size` is retained for API compatibility
-    /// but no longer forces an eager backing-allocator chunk allocation — the
-    /// output buffer grows on demand from the arena.
+    /// Creates an empty arena over `backing`.
+    ///
+    /// `estimated_output_size` is retained for API compatibility but no longer
+    /// forces an eager backing-allocator chunk allocation — the output buffer
+    /// grows on demand from the arena.
+    ///
+    /// - `backing`: Allocator the arena's chunks are drawn from.
+    /// - `estimated_output_size`: Ignored.
+    /// - Returns: The arena; nothing is allocated until first use.
     pub fn init(backing: std.mem.Allocator, estimated_output_size: usize) Self {
         _ = estimated_output_size;
         return Self{
@@ -153,7 +175,10 @@ pub const RenderArena = struct {
         };
     }
 
-    /// Initialize with default size
+    /// Creates an empty arena over `backing` with the default size estimate.
+    ///
+    /// - `backing`: Allocator the arena's chunks are drawn from.
+    /// - Returns: The arena; nothing is allocated until first use.
     pub fn initDefault(backing: std.mem.Allocator) Self {
         return init(backing, 4096); // 4KB default
     }
@@ -164,28 +189,44 @@ pub const RenderArena = struct {
         self.arena.deinit();
     }
 
-    /// Get the arena allocator for intermediate allocations
+    /// Reports the arena allocator for intermediate allocations.
+    ///
+    /// - Returns: The allocator; valid until `deinit`, and its allocations are
+    ///   invalidated by `reset`.
     pub fn allocator(self: *Self) std.mem.Allocator {
         return self.arena.allocator();
     }
 
-    /// Append to output buffer
+    /// Appends `data` to the output buffer.
+    ///
+    /// - `data`: Bytes to copy in.
+    /// - Returns: Nothing; fails only on allocation.
     pub fn appendOutput(self: *Self, data: []const u8) !void {
         try self.output_buffer.appendSlice(self.arena.allocator(), data);
     }
 
-    /// Append a single byte
+    /// Appends one byte to the output buffer.
+    ///
+    /// - `byte`: The byte to append.
+    /// - Returns: Nothing; fails only on allocation.
     pub fn appendByte(self: *Self, byte: u8) !void {
         try self.output_buffer.append(self.arena.allocator(), byte);
     }
 
-    /// Get current output as slice (valid only while arena is alive)
+    /// Reports the output written so far.
+    ///
+    /// - Returns: The output, borrowed from the arena; valid only while the arena
+    ///   is alive and until the next append or `reset`.
     pub fn getOutputSlice(self: *const Self) []const u8 {
         return self.output_buffer.items;
     }
 
-    /// Copy final output to caller's allocator
-    /// This is the only allocation that escapes the arena
+    /// Copies the output to the caller's allocator.
+    ///
+    /// This is the only allocation that escapes the arena.
+    ///
+    /// - `final_allocator`: Allocator the copy is drawn from.
+    /// - Returns: The output, owned by the caller; fails only on allocation.
     pub fn getOutput(self: *Self, final_allocator: std.mem.Allocator) ![]u8 {
         return try final_allocator.dupe(u8, self.output_buffer.items);
     }
@@ -197,7 +238,14 @@ pub const RenderArena = struct {
         self.stats = .{};
     }
 
-    /// Estimate output size based on template characteristics
+    /// Estimates a render's output size from template characteristics.
+    ///
+    /// A heuristic: ~20 bytes per variable, ×10 when there is any loop, plus 20%.
+    ///
+    /// - `static_content_size`: Bytes of literal template text.
+    /// - `variable_count`: Number of output expressions.
+    /// - `loop_count`: Number of loops; only whether it is non-zero matters.
+    /// - Returns: The estimated output size in bytes.
     pub fn estimateOutputSize(static_content_size: usize, variable_count: usize, loop_count: usize) usize {
         var estimate: usize = static_content_size;
 
@@ -214,7 +262,9 @@ pub const RenderArena = struct {
     }
 };
 
-// Tests
+// -----------------------------------------------------------------------------
+// Unit Tests
+
 test "RenderArena basic usage" {
     const allocator = std.testing.allocator;
 

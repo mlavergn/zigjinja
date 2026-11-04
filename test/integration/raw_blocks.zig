@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -31,9 +30,9 @@ test "raw block" {
     defer allocator.free(result);
 
     // Raw content should be output as-is without processing
-    try testing.expect(std.mem.find(u8, result, "{{ variable }}") != null);
-    try testing.expect(std.mem.find(u8, result, "{% for item in items %}") != null);
-    try testing.expect(std.mem.find(u8, result, "{% endfor %}") != null);
+    try std.testing.expect(std.mem.find(u8, result, "{{ variable }}") != null);
+    try std.testing.expect(std.mem.find(u8, result, "{% for item in items %}") != null);
+    try std.testing.expect(std.mem.find(u8, result, "{% endfor %}") != null);
 }
 
 test "raw block with variables outside" {
@@ -64,8 +63,8 @@ test "raw block with variables outside" {
     defer allocator.free(result);
 
     // Variables outside raw block should be processed
-    try testing.expect(std.mem.find(u8, result, "Before: World") != null);
-    try testing.expect(std.mem.find(u8, result, "After: World") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Before: World") != null);
+    try std.testing.expect(std.mem.find(u8, result, "After: World") != null);
     // Variable inside raw block should be literal
-    try testing.expect(std.mem.find(u8, result, "{{ name }}") != null);
+    try std.testing.expect(std.mem.find(u8, result, "{{ name }}") != null);
 }

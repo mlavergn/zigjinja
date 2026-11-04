@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -33,7 +32,7 @@ test "async rendering basic" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Hello World!") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Hello World!") != null);
 }
 
 test "async disabled returns error" {
@@ -53,7 +52,7 @@ test "async disabled returns error" {
 
     // Should return error when async not enabled
     const result = rt.renderStringAsync("Hello", vars, "test");
-    try testing.expectError(error.AsyncNotEnabled, result);
+    try std.testing.expectError(error.AsyncNotEnabled, result);
 }
 
 test "async filter execution" {
@@ -88,7 +87,7 @@ test "async filter execution" {
     };
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "HELLO") != null);
+    try std.testing.expect(std.mem.find(u8, result, "HELLO") != null);
 }
 
 test "async test execution" {
@@ -123,7 +122,7 @@ test "async test execution" {
     };
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "yes") != null);
+    try std.testing.expect(std.mem.find(u8, result, "yes") != null);
 }
 
 test "async loader" {
@@ -148,7 +147,7 @@ test "async loader" {
     const result = try rt.renderString(template_source, vars, "test.jinja");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "Hello World!") != null);
+    try std.testing.expect(std.mem.find(u8, result, "Hello World!") != null);
 }
 
 test "async with filters and tests" {
@@ -183,7 +182,7 @@ test "async with filters and tests" {
     };
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "HELLO") != null);
+    try std.testing.expect(std.mem.find(u8, result, "HELLO") != null);
 }
 
 // ============================================================================
@@ -192,10 +191,10 @@ test "async with filters and tests" {
 
 test "async utils - isAwaitable with primitives" {
     // Test that primitive types are never awaitable
-    try testing.expect(!async_utils.AsyncIterator.isAwaitable(context.Value{ .integer = 42 }));
-    try testing.expect(!async_utils.AsyncIterator.isAwaitable(context.Value{ .float = 3.14 }));
-    try testing.expect(!async_utils.AsyncIterator.isAwaitable(context.Value{ .boolean = true }));
-    try testing.expect(!async_utils.AsyncIterator.isAwaitable(context.Value{ .null = {} }));
+    try std.testing.expect(!async_utils.AsyncIterator.isAwaitable(context.Value{ .integer = 42 }));
+    try std.testing.expect(!async_utils.AsyncIterator.isAwaitable(context.Value{ .float = 3.14 }));
+    try std.testing.expect(!async_utils.AsyncIterator.isAwaitable(context.Value{ .boolean = true }));
+    try std.testing.expect(!async_utils.AsyncIterator.isAwaitable(context.Value{ .null = {} }));
 }
 
 test "async utils - isAwaitable with async result" {
@@ -211,14 +210,14 @@ test "async utils - isAwaitable with async result" {
     const async_val = context.Value{ .async_result = pending };
 
     // Pending async result should be awaitable
-    try testing.expect(async_utils.AsyncIterator.isAwaitable(async_val));
+    try std.testing.expect(async_utils.AsyncIterator.isAwaitable(async_val));
 
     // Complete the async result
     pending.completed = true;
     pending.value = context.Value{ .integer = 42 };
 
     // Completed async result should NOT be awaitable
-    try testing.expect(!async_utils.AsyncIterator.isAwaitable(async_val));
+    try std.testing.expect(!async_utils.AsyncIterator.isAwaitable(async_val));
 }
 
 test "async utils - autoAwait with non-awaitable" {
@@ -230,7 +229,7 @@ test "async utils - autoAwait with non-awaitable" {
     const int_val = context.Value{ .integer = 42 };
     const result = try async_utils.AsyncIterator.autoAwait(allocator, int_val);
 
-    try testing.expectEqual(int_val.integer, result.integer);
+    try std.testing.expectEqual(int_val.integer, result.integer);
 }
 
 test "async utils - autoAwait with completed async result" {
@@ -251,7 +250,7 @@ test "async utils - autoAwait with completed async result" {
     defer result.deinit(allocator);
 
     // Should return the resolved value
-    try testing.expectEqual(@as(i64, 42), result.integer);
+    try std.testing.expectEqual(@as(i64, 42), result.integer);
 }
 
 test "async utils - async tracker" {
@@ -266,19 +265,19 @@ test "async utils - async tracker" {
     const pending = try tracker.createPending();
     const id = pending.id;
 
-    try testing.expect(!tracker.isComplete(id));
-    try testing.expectEqual(@as(usize, 1), tracker.pendingCount());
+    try std.testing.expect(!tracker.isComplete(id));
+    try std.testing.expectEqual(@as(usize, 1), tracker.pendingCount());
 
     // Resolve the operation
     try tracker.resolve(id, context.Value{ .integer = 100 });
 
-    try testing.expect(tracker.isComplete(id));
-    try testing.expectEqual(@as(usize, 0), tracker.pendingCount());
+    try std.testing.expect(tracker.isComplete(id));
+    try std.testing.expectEqual(@as(usize, 0), tracker.pendingCount());
 
     // Get the result
     const result = tracker.getResult(id);
-    try testing.expect(result != null);
-    try testing.expectEqual(@as(i64, 100), result.?.value.?.integer);
+    try std.testing.expect(result != null);
+    try std.testing.expectEqual(@as(i64, 100), result.?.value.?.integer);
 }
 
 test "async utils - async id generation" {
@@ -287,8 +286,8 @@ test "async utils - async id generation" {
     const id3 = async_utils.generateAsyncId();
 
     // IDs should be unique and incrementing
-    try testing.expect(id2 > id1);
-    try testing.expect(id3 > id2);
+    try std.testing.expect(id2 > id1);
+    try std.testing.expect(id3 > id2);
 }
 
 // ============================================================================
@@ -307,9 +306,9 @@ test "value - async result type" {
     var val = context.Value{ .async_result = pending };
     defer val.deinit(allocator);
 
-    try testing.expect(val.isAsync());
-    try testing.expect(!val.isAsyncComplete());
-    try testing.expect(val.getAsyncValue() == null);
+    try std.testing.expect(val.isAsync());
+    try std.testing.expect(!val.isAsyncComplete());
+    try std.testing.expect(val.getAsyncValue() == null);
 }
 
 test "value - callable type" {
@@ -327,8 +326,8 @@ test "value - callable type" {
     var val = context.Value{ .callable = callable };
     defer val.deinit(allocator);
 
-    try testing.expect(val.isCallable());
-    try testing.expect(val.isAsync()); // async callable
+    try std.testing.expect(val.isCallable());
+    try std.testing.expect(val.isAsync()); // async callable
 }
 
 test "value - async result to string" {
@@ -346,8 +345,8 @@ test "value - async result to string" {
     const str = try val.toString(allocator);
     defer allocator.free(str);
 
-    try testing.expect(std.mem.find(u8, str, "pending") != null);
-    try testing.expect(std.mem.find(u8, str, "123") != null);
+    try std.testing.expect(std.mem.find(u8, str, "pending") != null);
+    try std.testing.expect(std.mem.find(u8, str, "123") != null);
 }
 
 test "value - callable to string" {
@@ -368,8 +367,8 @@ test "value - callable to string" {
     const str = try val.toString(allocator);
     defer allocator.free(str);
 
-    try testing.expect(std.mem.find(u8, str, "filter") != null);
-    try testing.expect(std.mem.find(u8, str, "my_filter") != null);
+    try std.testing.expect(std.mem.find(u8, str, "filter") != null);
+    try std.testing.expect(std.mem.find(u8, str, "my_filter") != null);
 }
 
 // ============================================================================
@@ -408,8 +407,8 @@ test "environment - add async filter" {
 
     // Verify filter was registered
     const filter = env.getFilter("async_upper");
-    try testing.expect(filter != null);
-    try testing.expect(filter.?.is_async);
+    try std.testing.expect(filter != null);
+    try std.testing.expect(filter.?.is_async);
 }
 
 test "environment - add async test" {
@@ -434,6 +433,6 @@ test "environment - add async test" {
 
     // Verify test was registered
     const test_fn = env.getTest("async_defined");
-    try testing.expect(test_fn != null);
-    try testing.expect(test_fn.?.is_async);
+    try std.testing.expect(test_fn != null);
+    try std.testing.expect(test_fn.?.is_async);
 }

@@ -12,11 +12,14 @@
 
 const std = @import("std");
 
-/// Marker representing a found delimiter position
+/// A delimiter found in template source, and where.
 pub const Marker = struct {
+    /// Byte offset of the delimiter's first character.
     position: usize,
+    /// Which delimiter it is.
     kind: Kind,
 
+    /// The six two-byte delimiters, at their default spellings.
     pub const Kind = enum {
         variable_begin, // {{
         variable_end, // }}
@@ -28,15 +31,20 @@ pub const Marker = struct {
 };
 
 /// SIMD vector size (16 bytes)
-const VECTOR_SIZE = 16;
+const vector_size = 16;
 
-/// SIMD-accelerated scan for opening braces
-/// Returns the index of the first `{` character, or null if not found
+/// Finds the first `{` in `input`.
+///
+/// Scans a vector at a time once `input` is at least `vector_size` bytes; shorter
+/// input takes the scalar path.
+///
+/// - `input`: Bytes to scan.
+/// - Returns: The index of the first `{` character, or null if not found.
 pub fn findOpenBrace(input: []const u8) ?usize {
     if (input.len == 0) return null;
 
     // Use SIMD for large inputs
-    if (input.len >= VECTOR_SIZE) {
+    if (input.len >= vector_size) {
         return findOpenBraceSimd(input);
     }
 
@@ -44,18 +52,32 @@ pub fn findOpenBrace(input: []const u8) ?usize {
     return std.mem.findScalar(u8, input, '{');
 }
 
-/// SIMD-accelerated scan for closing braces
+/// Finds the first `}` in `input`.
+///
+/// Scans a vector at a time once `input` is at least `vector_size` bytes; shorter
+/// input takes the scalar path.
+///
+/// - `input`: Bytes to scan.
+/// - Returns: The index of the first `}` character, or null if not found.
 pub fn findCloseBrace(input: []const u8) ?usize {
     if (input.len == 0) return null;
 
-    if (input.len >= VECTOR_SIZE) {
+    if (input.len >= vector_size) {
         return findCloseBraceSimd(input);
     }
 
     return std.mem.findScalar(u8, input, '}');
 }
 
-/// Find all delimiter markers in the input using SIMD
+/// Finds every `{{`, `}}`, `{%`, `%}`, `{#` and `#}` in `input`.
+///
+/// Only the default delimiter spellings are recognised, and no context is tracked:
+/// a delimiter inside a string literal or a raw block is reported like any other.
+///
+/// - `allocator`: Allocator the marker slice is drawn from.
+/// - `input`: Template source to scan.
+/// - Returns: The markers sorted by position, owned by the caller; fails only on
+///   allocation.
 pub fn findDelimiters(allocator: std.mem.Allocator, input: []const u8) ![]Marker {
     var markers = std.ArrayList(Marker).empty;
     errdefer markers.deinit(allocator);
@@ -158,14 +180,14 @@ fn findCloseBraceFrom(input: []const u8, start: usize) ?usize {
 
 /// SIMD implementation for finding `{`
 fn findOpenBraceSimd(input: []const u8) ?usize {
-    const Vec = @Vector(VECTOR_SIZE, u8);
+    const Vec = @Vector(vector_size, u8);
     const target: Vec = @splat('{');
 
     var i: usize = 0;
 
     // Process full vectors
-    while (i + VECTOR_SIZE <= input.len) {
-        const chunk: Vec = input[i..][0..VECTOR_SIZE].*;
+    while (i + vector_size <= input.len) {
+        const chunk: Vec = input[i..][0..vector_size].*;
         const matches = chunk == target;
 
         // Convert bool vector to integer mask
@@ -174,7 +196,7 @@ fn findOpenBraceSimd(input: []const u8) ?usize {
             // Find first set bit (position of first match)
             return i + @ctz(mask);
         }
-        i += VECTOR_SIZE;
+        i += vector_size;
     }
 
     // Handle remaining bytes with scalar
@@ -188,20 +210,20 @@ fn findOpenBraceSimd(input: []const u8) ?usize {
 
 /// SIMD implementation for finding `}`
 fn findCloseBraceSimd(input: []const u8) ?usize {
-    const Vec = @Vector(VECTOR_SIZE, u8);
+    const Vec = @Vector(vector_size, u8);
     const target: Vec = @splat('}');
 
     var i: usize = 0;
 
-    while (i + VECTOR_SIZE <= input.len) {
-        const chunk: Vec = input[i..][0..VECTOR_SIZE].*;
+    while (i + vector_size <= input.len) {
+        const chunk: Vec = input[i..][0..vector_size].*;
         const matches = chunk == target;
 
         const mask: u16 = @bitCast(matches);
         if (mask != 0) {
             return i + @ctz(mask);
         }
-        i += VECTOR_SIZE;
+        i += vector_size;
     }
 
     while (i < input.len) {
@@ -212,13 +234,15 @@ fn findCloseBraceSimd(input: []const u8) ?usize {
     return null;
 }
 
-/// SIMD-accelerated check if string contains any special HTML characters
-/// Returns true if ANY of: <, >, &, ", ' are found
+/// Reports whether `input` holds any character HTML escaping would rewrite.
+///
+/// - `input`: Bytes to scan.
+/// - Returns: True if any of `<`, `>`, `&`, `"`, `'` is present.
 pub fn containsHtmlSpecial(input: []const u8) bool {
     if (input.len == 0) return false;
 
     // Use SIMD for larger inputs
-    if (input.len >= VECTOR_SIZE) {
+    if (input.len >= vector_size) {
         return containsHtmlSpecialSimd(input);
     }
 
@@ -232,7 +256,7 @@ pub fn containsHtmlSpecial(input: []const u8) bool {
 }
 
 fn containsHtmlSpecialSimd(input: []const u8) bool {
-    const Vec = @Vector(VECTOR_SIZE, u8);
+    const Vec = @Vector(vector_size, u8);
     const lt: Vec = @splat('<');
     const gt: Vec = @splat('>');
     const amp: Vec = @splat('&');
@@ -241,8 +265,8 @@ fn containsHtmlSpecialSimd(input: []const u8) bool {
 
     var i: usize = 0;
 
-    while (i + VECTOR_SIZE <= input.len) {
-        const chunk: Vec = input[i..][0..VECTOR_SIZE].*;
+    while (i + vector_size <= input.len) {
+        const chunk: Vec = input[i..][0..vector_size].*;
 
         // Check for any special characters
         const lt_match = chunk == lt;
@@ -256,7 +280,7 @@ fn containsHtmlSpecialSimd(input: []const u8) bool {
 
         if (any_match) return true;
 
-        i += VECTOR_SIZE;
+        i += vector_size;
     }
 
     // Handle remaining bytes
@@ -271,7 +295,11 @@ fn containsHtmlSpecialSimd(input: []const u8) bool {
     return false;
 }
 
-/// Check if string needs case conversion (has any lowercase chars)
+/// Reports whether `input` has any ASCII lowercase letter, i.e. whether
+/// uppercasing it would change it.
+///
+/// - `input`: Bytes to scan.
+/// - Returns: True if any byte is `a`–`z`.
 pub fn hasLowercase(input: []const u8) bool {
     for (input) |c| {
         if (std.ascii.isLower(c)) return true;
@@ -279,7 +307,11 @@ pub fn hasLowercase(input: []const u8) bool {
     return false;
 }
 
-/// Check if string needs case conversion (has any uppercase chars)
+/// Reports whether `input` has any ASCII uppercase letter, i.e. whether
+/// lowercasing it would change it.
+///
+/// - `input`: Bytes to scan.
+/// - Returns: True if any byte is `A`–`Z`.
 pub fn hasUppercase(input: []const u8) bool {
     for (input) |c| {
         if (std.ascii.isUpper(c)) return true;
@@ -287,7 +319,9 @@ pub fn hasUppercase(input: []const u8) bool {
     return false;
 }
 
-// Tests
+// -----------------------------------------------------------------------------
+// Unit Tests
+
 test "findOpenBrace scalar" {
     try std.testing.expectEqual(@as(?usize, 0), findOpenBrace("{"));
     try std.testing.expectEqual(@as(?usize, 5), findOpenBrace("hello{world"));

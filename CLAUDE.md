@@ -11,7 +11,7 @@ This is `zigjinja` — a Jinja2-compatible template engine in pure Zig, modeled 
 
 ## Toolchain
 
-Zig **0.17.0**, declared as `minimum_zig_version` in `build.zig.zon` and what is installed. The port from 0.16.0 is complete: every build step passes, **795 tests across 100 steps** are green, and `bench-check` still gates.
+Zig **0.17.0**, declared as `minimum_zig_version` in `build.zig.zon` and what is installed. The port from 0.16.0 is complete: every build step passes, **805 tests across 100 steps** are green, and `bench-check` still gates.
 
 Two decisions from that migration constrain how you write new code here:
 
@@ -54,11 +54,27 @@ Formatting and linting, both of which gate:
 ```sh
 make format                     # zig fmt build.zig, ZIG_DIRS (src cli web test), build.zig.zon
 make format-check               # report without writing
-make lint                       # zlintpre + zlint -c ../styleguide -S --deny-warnings, fails on findings and warnings
+make lint                       # zlint -c ../styleguide -S --deny-warnings, fails on findings and warnings
 make validate                   # clean -> format -> lint -> build -> test -> bench -> demos
+make doc                        # zig build docs: autodoc into zig-out/docs
 ```
 
-`format`, `lint` and `validate` come from `../styleguide/Makefile.in`; a new source directory goes in `ZIG_DIRS` in the Makefile. `zlintpre`'s exit status reports whether it could read the files, not what it found, so `make lint` checks its summary line instead. The tree is clean under both; keep it that way rather than adding suppressions.
+`format`, `lint` and `validate` come from `../styleguide/Makefile.in`; a new source directory goes in `ZIG_DIRS` in the Makefile. The tree is clean under both; keep it that way rather than adding suppressions.
+
+## Style
+
+`../styleguide/ZIGSTYLE.md` governs, and the linter checks only part of it. What the linter cannot see, and the tree now holds to:
+
+- **Every `pub` declaration, and every field of a public struct, has a `///` comment (E.1)**: what it does, not how; then a blank `///`, one `` - `name`: `` bullet per parameter and a `- Returns:` line for anything not `void`. Every file under `src/`, `cli/` and `web/` opens with a `//!`. The autodoc from `make doc` is built from these, so a new public function without them is unfinished.
+- No namespace shorteners (B.4.a): `std.testing.expect`, never `const testing = std.testing`. Tests too.
+- Tests sit below the `// ---` / `// Unit Tests` divider (E.4.a); private constants are snake_case (C.2).
+
+These rules are deliberately not applied, each because the published API or the hot path depends on it. Do not "fix" them in passing:
+
+- **`src/` is not restructured to the barrel, one-struct-per-file, and struct-as-namespace rules (B.1, B.2, B.4.b, C.1).** `root.zig` is the published module path, its files import their siblings directly, and several hold more than one public type or a free function (`compiler.compile`, `json_value.toValue`). Callers bind those paths: llamazig reaches `jinja.provenance.active`, `jinja.compiler.compile`, `jinja.json_value.toValue` and more. `cli/` and `web/` do follow these rules.
+- **The public `SCREAMING_CASE` constants and snake_case public enum variants stay**: `defaults.zig`'s `BLOCK_START_STRING` family, `sandbox.zig`'s `UNSAFE_*` lists, `ValuePool.TRUE`, `NodeType`'s `.for_loop`/`.filter_block`, `BinaryOp`'s `.floor_div`, `Value`'s `.test_fn`. C.2 would rename them, which breaks every outside caller. The owner chose to keep them (November 2026). New public names follow C.2.
+- **`src/` has no scoped loggers and no `@src()` entry tracing (D.3.a).** One trace per call on the render path is exactly the cost `bench-check` exists to catch. `cli/` and `web/` log.
+- **The library takes no `std.Io` (D.1.a)**; see *Toolchain* above. Changing that is an open decision for the owner.
 
 There is no `-Dtest-filter`. **A single test file is the narrowest unit you can run**, via its own step or by pointing `zig test` at the file. Adding a new step is the way to narrow further.
 

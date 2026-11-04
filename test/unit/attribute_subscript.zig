@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -46,7 +45,7 @@ test "dict attribute access" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("Alice", result);
+    try std.testing.expectEqualStrings("Alice", result);
 }
 
 test "list subscript access" {
@@ -80,7 +79,7 @@ test "list subscript access" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("first", result);
+    try std.testing.expectEqualStrings("first", result);
 }
 
 test "dict subscript access" {
@@ -113,7 +112,7 @@ test "dict subscript access" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("Bob", result);
+    try std.testing.expectEqualStrings("Bob", result);
 }
 
 test "string subscript access" {
@@ -138,7 +137,7 @@ test "string subscript access" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("H", result);
+    try std.testing.expectEqualStrings("H", result);
 }
 
 test "chained attribute and subscript access" {
@@ -178,5 +177,5 @@ test "chained attribute and subscript access" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expectEqualStrings("item1", result);
+    try std.testing.expectEqualStrings("item1", result);
 }

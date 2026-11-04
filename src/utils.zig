@@ -47,20 +47,29 @@ pub const Value = value_mod.Value;
 // Performance Optimization Utilities
 // ============================================================================
 
-/// Small string buffer size for stack allocation optimization
-/// Strings smaller than this can be allocated on the stack
+/// Longest string `SmallString` stores inline rather than on the heap.
 pub const SMALL_STRING_SIZE = 64;
 
-/// Small buffer for stack-allocated strings
+/// String copy that lives inline when it fits in `SMALL_STRING_SIZE` bytes and on
+/// the heap otherwise.
 pub const SmallString = struct {
+    /// Inline storage, valid up to `len` when `overflow` is null.
     buffer: [SMALL_STRING_SIZE]u8,
+    /// Length of the string, wherever it lives.
     len: usize,
-    overflow: ?[]const u8, // Heap allocation for larger strings
+    /// Owned heap copy for strings longer than `SMALL_STRING_SIZE`; null when inline.
+    overflow: ?[]const u8,
+    /// Allocator `overflow` is drawn from.
     allocator: std.mem.Allocator,
 
     const Self = @This();
 
-    /// Create a small string from a slice
+    /// Copies `str`, inline when it fits and to the heap otherwise.
+    ///
+    /// - `allocator`: Allocator a heap copy is drawn from.
+    /// - `str`: Content to copy; borrowed.
+    /// - Returns: The copy; release it with `deinit`. Fails only on allocation, which
+    ///   only a string longer than `SMALL_STRING_SIZE` needs.
     pub fn init(allocator: std.mem.Allocator, str: []const u8) !Self {
         if (str.len <= SMALL_STRING_SIZE) {
             var result = Self{
@@ -81,7 +90,10 @@ pub const SmallString = struct {
         }
     }
 
-    /// Get the string slice
+    /// Exposes the stored content.
+    ///
+    /// - Returns: The content, borrowed; an inline string's view points into this
+    ///   value and moves with it.
     pub inline fn slice(self: *const Self) []const u8 {
         if (self.overflow) |s| {
             return s;
@@ -89,7 +101,7 @@ pub const SmallString = struct {
         return self.buffer[0..self.len];
     }
 
-    /// Free overflow memory if allocated
+    /// Frees the heap copy, if any.
     pub fn deinit(self: *Self) void {
         if (self.overflow) |s| {
             self.allocator.free(s);
@@ -98,44 +110,59 @@ pub const SmallString = struct {
     }
 };
 
-/// Arena allocator wrapper for temporary allocations during rendering
-/// Use this for allocations that will all be freed at once after rendering
+/// Arena for temporary render allocations that are all freed at once.
+///
+/// Distinct from `render_arena.zig`'s thread-local arena, which the engine's render
+/// path actually uses.
 pub const RenderArena = struct {
+    /// Arena every allocation is drawn from.
     arena: std.heap.ArenaAllocator,
 
     const Self = @This();
 
-    /// Initialize a new render arena
+    /// Creates an empty arena over `backing_allocator`.
+    ///
+    /// - `backing_allocator`: Allocator the arena's pages come from.
+    /// - Returns: The arena; release it with `deinit`.
     pub fn init(backing_allocator: std.mem.Allocator) Self {
         return Self{
             .arena = std.heap.ArenaAllocator.init(backing_allocator),
         };
     }
 
-    /// Get the arena allocator
+    /// Exposes the arena as an allocator.
+    ///
+    /// - Returns: An allocator whose frees are deferred to `reset` or `deinit`.
     pub inline fn allocator(self: *Self) std.mem.Allocator {
         return self.arena.allocator();
     }
 
-    /// Reset the arena (free all allocations at once)
+    /// Frees every allocation at once, keeping the pages for reuse.
     pub fn reset(self: *Self) void {
         _ = self.arena.reset(.retain_capacity);
     }
 
-    /// Deinitialize the arena
+    /// Returns every page to the backing allocator.
     pub fn deinit(self: *Self) void {
         self.arena.deinit();
     }
 };
 
-/// Fixed buffer allocator for small temporary allocations
-/// Use when you know the maximum size needed
+/// Allocator over a 4 KiB inline buffer, for temporaries of known small size.
 pub const FixedTempBuffer = struct {
-    buffer: [4096]u8, // 4KB stack buffer
+    /// Inline storage the allocator hands out.
+    buffer: [4096]u8,
+    /// Bump allocator over `buffer`.
     fba: std.heap.FixedBufferAllocator,
 
     const Self = @This();
 
+    /// Creates the buffer with its allocator pointed at `buffer`.
+    ///
+    /// The allocator records the address of `buffer` in this function's frame, so
+    /// the returned copy's `fba` does not point at the copy's own `buffer`.
+    ///
+    /// - Returns: The buffer by value.
     pub fn init() Self {
         var result = Self{
             .buffer = undefined,
@@ -145,23 +172,34 @@ pub const FixedTempBuffer = struct {
         return result;
     }
 
+    /// Exposes the buffer as an allocator.
+    ///
+    /// - Returns: An allocator that fails with `error.OutOfMemory` once the 4 KiB are used.
     pub inline fn allocator(self: *Self) std.mem.Allocator {
         return self.fba.allocator();
     }
 
+    /// Frees every allocation at once.
     pub fn reset(self: *Self) void {
         self.fba.reset();
     }
 };
 
-/// String interning pool for frequently used strings
-/// Reduces memory usage by sharing string instances
+/// Interning pool that shares one copy of each distinct string.
+///
+/// Distinct from `string_pool.zig`'s index-based `StringPool`.
 pub const StringPool = struct {
+    /// Interned copies, keyed and valued by the same owned slice.
     strings: std.StringHashMap([]const u8),
+    /// Allocator the copies and table are drawn from.
     allocator: std.mem.Allocator,
 
     const Self = @This();
 
+    /// Creates an empty pool.
+    ///
+    /// - `allocator`: Allocator the copies and table are drawn from.
+    /// - Returns: The pool; release it with `deinit`.
     pub fn init(allocator: std.mem.Allocator) Self {
         return Self{
             .strings = std.StringHashMap([]const u8).init(allocator),
@@ -169,7 +207,10 @@ pub const StringPool = struct {
         };
     }
 
-    /// Intern a string - returns existing copy if available
+    /// Interns `str`, returning the existing copy when one is held.
+    ///
+    /// - `str`: Content to intern; borrowed.
+    /// - Returns: The pooled copy, borrowed from the pool until `deinit`; fails only on allocation.
     pub fn intern(self: *Self, str: []const u8) ![]const u8 {
         if (self.strings.get(str)) |existing| {
             return existing;
@@ -179,6 +220,7 @@ pub const StringPool = struct {
         return copy;
     }
 
+    /// Frees every interned copy and the table.
     pub fn deinit(self: *Self) void {
         var iter = self.strings.iterator();
         while (iter.next()) |entry| {
@@ -188,17 +230,22 @@ pub const StringPool = struct {
     }
 };
 
-/// Filter chain executor with arena allocator optimization
-/// Uses arena allocator for intermediate values, only cloning final result
-/// This significantly reduces allocation overhead for chained filters like:
-/// {{ value | upper | trim | escape }}
+/// Applies a chain of filters with intermediates in an arena.
+///
+/// Only the final result is copied out, which reduces allocation overhead for
+/// chained filters like `{{ value | upper | trim | escape }}`.
 pub const FilterChainExecutor = struct {
+    /// Arena intermediate values are drawn from; reset after each successful chain.
     arena: std.heap.ArenaAllocator,
+    /// Allocator the final result is copied into.
     backing_allocator: std.mem.Allocator,
 
     const Self = @This();
 
-    /// Initialize a new filter chain executor
+    /// Creates an executor over `backing_allocator`.
+    ///
+    /// - `backing_allocator`: Allocator for the arena's pages and the final results.
+    /// - Returns: The executor; release it with `deinit`.
     pub fn init(backing_allocator: std.mem.Allocator) Self {
         return Self{
             .arena = std.heap.ArenaAllocator.init(backing_allocator),
@@ -206,9 +253,18 @@ pub const FilterChainExecutor = struct {
         };
     }
 
-    /// Execute a chain of filters efficiently using arena allocation
-    /// Intermediate results are allocated in the arena and freed all at once
-    /// The final result is cloned to the backing allocator for caller ownership
+    /// Applies argument-less filters to `initial_value` in order.
+    ///
+    /// Intermediate results are allocated in the arena and freed all at once; the
+    /// final result is cloned to the backing allocator for caller ownership. An
+    /// async filter's async variant runs when `env.enable_async` is set.
+    ///
+    /// - `env`: Environment providing `getFilter` and `enable_async`.
+    /// - `initial_value`: Input to the first filter; borrowed and deep-copied.
+    /// - `filter_names`: Filter names, applied first to last.
+    /// - `ctx`: Render context passed through to every filter.
+    /// - Returns: The final value, owned by the caller; fails with
+    ///   `error.FilterNotFound` for an unregistered name, or with any filter's error.
     pub fn execute(self: *Self, env: anytype, initial_value: Value, filter_names: []const []const u8, ctx: ?*anyopaque) !Value {
         const arena_alloc = self.arena.allocator();
         var current = try initial_value.deepCopy(arena_alloc);
@@ -245,8 +301,16 @@ pub const FilterChainExecutor = struct {
         return final_result;
     }
 
-    /// Execute filter chain with arguments
-    /// For filters that take arguments (e.g., truncate(30))
+    /// Applies filters with positional arguments (e.g. `truncate(30)`) to `initial_value` in order.
+    ///
+    /// Same allocation and async behaviour as `execute`.
+    ///
+    /// - `env`: Environment providing `getFilter` and `enable_async`.
+    /// - `initial_value`: Input to the first filter; borrowed and deep-copied.
+    /// - `filter_calls`: Filter names with their arguments, applied first to last.
+    /// - `ctx`: Render context passed through to every filter.
+    /// - Returns: The final value, owned by the caller; fails with
+    ///   `error.FilterNotFound` for an unregistered name, or with any filter's error.
     pub fn executeWithArgs(self: *Self, env: anytype, initial_value: Value, filter_calls: []const FilterCall, ctx: ?*anyopaque) !Value {
         const arena_alloc = self.arena.allocator();
         var current = try initial_value.deepCopy(arena_alloc);
@@ -282,14 +346,17 @@ pub const FilterChainExecutor = struct {
         return final_result;
     }
 
+    /// Frees the arena and everything still in it.
     pub fn deinit(self: *Self) void {
         self.arena.deinit();
     }
 };
 
-/// Filter call descriptor for filter chain execution
+/// One filter application in a chain run by `FilterChainExecutor.executeWithArgs`.
 pub const FilterCall = struct {
+    /// Registered filter name.
     name: []const u8,
+    /// Positional arguments passed to the filter; borrowed.
     args: []Value,
 };
 
@@ -297,13 +364,22 @@ pub const FilterCall = struct {
 // Inlined Hot Path Functions
 // ============================================================================
 
-/// Fast string equality check (uses memcmp for larger strings)
+/// Compares two strings byte for byte.
+///
+/// - `a`: First string.
+/// - `b`: Second string.
+/// - Returns: True when both have the same length and bytes.
 pub inline fn fastStringEqual(a: []const u8, b: []const u8) bool {
     return std.mem.eql(u8, a, b);
 }
 
-/// Fast integer to string conversion for small positive integers
-/// Uses a lookup table for common values
+/// Formats `n` in decimal.
+///
+/// Uses a lookup table for 0..99 and `print` otherwise; both paths allocate.
+///
+/// - `allocator`: Allocator the string is drawn from.
+/// - `n`: Integer to format.
+/// - Returns: The decimal text, owned by the caller; fails only on allocation.
 pub inline fn fastIntToString(allocator: std.mem.Allocator, n: i64) ![]const u8 {
     // Use lookup table for small positive integers (0-99)
     if (n >= 0 and n < 100) {
@@ -324,22 +400,33 @@ pub inline fn fastIntToString(allocator: std.mem.Allocator, n: i64) ![]const u8 
     return allocator.print("{d}", .{n});
 }
 
-/// Fast boolean to string conversion
+/// Writes a boolean as Python does, without allocating.
+///
+/// - `b`: Truth value.
+/// - Returns: Static `"True"` or `"False"`.
 pub inline fn fastBoolToString(b: bool) []const u8 {
     return if (b) "True" else "False";
 }
 
+/// What extra argument a filter or test receives; see `pass_arg.zig`.
 pub const PassArg = @import("pass_arg.zig").PassArg;
 
-/// Internal code marker
-/// Functions marked as internal should not appear in tracebacks
+/// Marker for code that should not appear in tracebacks.
+///
+/// Nothing consults it: `isInternal` answers false for every type.
 pub const InternalCode = struct {
-    /// Mark a function as internal (for traceback filtering)
+    /// Mark a function as internal (for traceback filtering).
     pub const mark = struct {
+        /// Flag the marker carries.
         pub const internal = true;
     };
 
-    /// Check if a function should be considered internal
+    /// Reports whether `T` should be treated as internal for traceback filtering.
+    ///
+    /// Zig cannot tag functions the way Python decorators do, so this is a stub.
+    ///
+    /// - `T`: Type to classify; ignored.
+    /// - Returns: Always false.
     pub fn isInternal(comptime T: type) bool {
         _ = T;
         // In Zig, we can't mark functions at runtime like Python decorators
@@ -348,15 +435,25 @@ pub const InternalCode = struct {
     }
 };
 
-/// Cycler - cycles through values
+/// Cycles through a fixed list of values, wrapping at the end.
+///
+/// The `cycler()` template global builds a dict instead; this is the Zig-side form.
 pub const Cycler = struct {
+    /// Owned deep copies of the values, in cycle order.
     values: std.ArrayList(Value),
+    /// Position of the value `next` returns next.
     index: usize,
+    /// Allocator the copies and the list are drawn from.
     allocator: std.mem.Allocator,
 
     const Self = @This();
 
-    /// Initialize a new cycler with values
+    /// Creates a cycler over deep copies of `values`.
+    ///
+    /// - `allocator`: Allocator the copies are drawn from.
+    /// - `values`: Values to cycle; borrowed and deep-copied.
+    /// - Returns: The cycler, positioned at the first value; release it with `deinit`.
+    ///   Fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, values: []const Value) !Self {
         // Use same pattern as bytecode.zig - create ArrayList directly
         var cycler = Self{
@@ -376,7 +473,7 @@ pub const Cycler = struct {
         return cycler;
     }
 
-    /// Deinitialize the cycler
+    /// Frees every held value and the list.
     pub fn deinit(self: *Self) void {
         for (self.values.items) |*val| {
             val.deinit(self.allocator);
@@ -384,7 +481,10 @@ pub const Cycler = struct {
         self.values.deinit(self.allocator);
     }
 
-    /// Get the next value (cycles)
+    /// Returns the current value and advances, wrapping after the last.
+    ///
+    /// - Returns: A deep copy owned by the caller; null when the cycler is empty or
+    ///   the copy fails to allocate.
     pub fn next(self: *Self) Value {
         if (self.values.items.len == 0) {
             return Value{ .null = {} };
@@ -397,20 +497,28 @@ pub const Cycler = struct {
         return val.deepCopy(self.allocator) catch Value{ .null = {} };
     }
 
-    /// Reset to the beginning
+    /// Rewinds to the first value.
     pub fn reset(self: *Self) void {
         self.index = 0;
     }
 };
 
-/// Joiner - joins values with a separator
+/// Joins values with a fixed separator.
+///
+/// The `joiner()` template global builds a dict instead; this is the Zig-side form.
 pub const Joiner = struct {
+    /// Owned copy of the separator.
     separator: []const u8,
+    /// Allocator the separator and joined strings are drawn from.
     allocator: std.mem.Allocator,
 
     const Self = @This();
 
-    /// Initialize a new joiner with separator
+    /// Creates a joiner with its own copy of `separator`.
+    ///
+    /// - `allocator`: Allocator the separator copy and results are drawn from.
+    /// - `separator`: Text written between values; borrowed and copied.
+    /// - Returns: The joiner; release it with `deinit`. Fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, separator: []const u8) !Self {
         return Self{
             .separator = try allocator.dupe(u8, separator),
@@ -418,12 +526,16 @@ pub const Joiner = struct {
         };
     }
 
-    /// Deinitialize the joiner
+    /// Frees the separator copy.
     pub fn deinit(self: *Self) void {
         self.allocator.free(self.separator);
     }
 
-    /// Join values with the separator
+    /// Joins the string forms of `values` with the separator.
+    ///
+    /// - `values`: Values to join; borrowed.
+    /// - Returns: The joined text, owned by the caller and freed with the joiner's
+    ///   allocator; fails when a value has no string form, or on allocation.
     pub fn join(self: *Self, values: []const Value) ![]const u8 {
         if (values.len == 0) {
             return try self.allocator.dupe(u8, "");
@@ -446,14 +558,21 @@ pub const Joiner = struct {
     }
 };
 
-/// Namespace - provides a namespace for variables
+/// Mutable bag of named values.
+///
+/// The `namespace()` template global builds a dict instead; this is the Zig-side form.
 pub const Namespace = struct {
+    /// Owned keys mapped to owned values.
     vars: std.StringHashMap(Value),
+    /// Allocator keys, values and `toDict` results are drawn from.
     allocator: std.mem.Allocator,
 
     const Self = @This();
 
-    /// Initialize a new namespace
+    /// Creates an empty namespace.
+    ///
+    /// - `allocator`: Allocator keys and values are drawn from.
+    /// - Returns: The namespace; release it with `deinit`.
     pub fn init(allocator: std.mem.Allocator) Self {
         return Self{
             .vars = std.StringHashMap(Value).init(allocator),
@@ -461,7 +580,7 @@ pub const Namespace = struct {
         };
     }
 
-    /// Deinitialize the namespace
+    /// Frees every key and value and the table.
     pub fn deinit(self: *Self) void {
         var iter = self.vars.iterator();
         while (iter.next()) |entry| {
@@ -471,8 +590,13 @@ pub const Namespace = struct {
         self.vars.deinit();
     }
 
-    /// Set a variable in the namespace
-    /// Optimized to avoid unnecessary string duplication if key already exists
+    /// Binds `name` to `value`, freeing any value it replaces.
+    ///
+    /// An existing key is reused rather than copied again.
+    ///
+    /// - `name`: Variable name; borrowed and copied when new.
+    /// - `value`: Value to store; ownership passes to the namespace.
+    /// - Returns: Nothing; fails only on allocation, leaving `value` with the caller.
     pub inline fn set(self: *Self, name: []const u8, value: Value) !void {
         // Check if key already exists to avoid unnecessary duplication
         if (self.vars.getEntry(name)) |entry| {
@@ -487,12 +611,17 @@ pub const Namespace = struct {
         }
     }
 
-    /// Get a variable from the namespace
+    /// Looks up a variable.
+    ///
+    /// - `name`: Variable name.
+    /// - Returns: The value, borrowed from the namespace; null when unbound.
     pub fn get(self: *Self, name: []const u8) ?Value {
         return self.vars.get(name);
     }
 
-    /// Convert namespace to a dict Value
+    /// Copies the namespace into a new dict value.
+    ///
+    /// - Returns: A `.dict` holding deep copies, owned by the caller; fails only on allocation.
     pub fn toDict(self: *Self) !Value {
         const Dict = value_mod.Dict;
         const dict = try self.allocator.create(Dict);
@@ -516,7 +645,7 @@ pub const Namespace = struct {
 // Global Functions (Jinja2 parity: range, dict, lipsum, cycler, joiner, namespace)
 // ============================================================================
 
-/// Global function error type
+/// Errors the template globals in this file can return.
 pub const GlobalError = std.mem.Allocator.Error || error{
     RuntimeError,
     UndefinedError,
@@ -525,14 +654,21 @@ pub const GlobalError = std.mem.Allocator.Error || error{
     NotCallable,
 };
 
-/// range([start,] stop[, step]) -> list of integers
+/// Implements the `range([start,] stop[, step])` template global.
 ///
-/// Returns a list containing an arithmetic progression of integers.
-/// - range(stop) returns [0, 1, ..., stop-1]
-/// - range(start, stop) returns [start, start+1, ..., stop-1]
-/// - range(start, stop, step) returns [start, start+step, start+2*step, ...]
+/// Builds a list containing an arithmetic progression of integers:
+/// `range(stop)` is `[0, 1, ..., stop-1]`, `range(start, stop)` is
+/// `[start, ..., stop-1]`, and `range(start, stop, step)` is
+/// `[start, start+step, ...]` up to but excluding `stop`. Float arguments are
+/// truncated to integers.
 ///
-/// This is the global function available in Jinja templates as `range()`.
+/// - `allocator`: Allocator the list is drawn from.
+/// - `args`: One to three integer or float arguments.
+/// - `ctx`: Render context; ignored.
+/// - `env`: Environment; ignored.
+/// - Returns: An owned `.list` of integers; fails with `error.InvalidArgument` for
+///   no or more than three arguments or a zero step, `error.TypeError` for a
+///   non-numeric argument, or on allocation.
 pub fn rangeGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;
@@ -615,10 +751,9 @@ pub fn rangeGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque
     return Value{ .list = list };
 }
 
-/// dict(**kwargs) -> dictionary
+/// Implements the `dict(**kwargs)` template global.
 ///
-/// Creates a new dictionary from keyword arguments.
-/// In templates: dict(foo='bar', baz=123) -> {'foo': 'bar', 'baz': 123}
+/// In templates: `dict(foo='bar', baz=123)` is `{'foo': 'bar', 'baz': 123}`.
 ///
 /// Note: In the current implementation, dict() receives positional arguments
 /// since keyword arguments are passed as a separate dict. The implementation
@@ -627,7 +762,11 @@ pub fn rangeGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque
 /// - Single dict arg: returns a copy of that dict (for dict(existing_dict))
 /// - Multiple args: treats as key-value pairs (for programmatic use)
 ///
-/// This is the global function available in Jinja templates as `dict()`.
+/// - `allocator`: Allocator the dict and its copies are drawn from.
+/// - `args`: Positional arguments; only a single dict argument is read.
+/// - `ctx`: Render context; ignored.
+/// - `env`: Environment; ignored.
+/// - Returns: An owned `.dict`; fails only on allocation.
 pub fn dictGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;
@@ -657,15 +796,19 @@ pub fn dictGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque,
     return Value{ .dict = dict };
 }
 
-/// lipsum(n=5, html=True, min=20, max=100) -> text
+/// Implements the `lipsum(n=5, html=True, min=20, max=100)` template global.
 ///
-/// Generates lorem ipsum text for layout testing.
-/// - n: Number of paragraphs (default: 5)
-/// - html: Whether to wrap in HTML paragraphs (default: true)
-/// - min: Minimum words per paragraph (default: 20)
-/// - max: Maximum words per paragraph (default: 100)
+/// Generates lorem ipsum text for layout testing, read positionally:
+/// `n` paragraphs (default 5), wrapped in `<p>` when `html` (default true).
+/// Every paragraph has the same, deterministic `(min + max) / 2` words
+/// (defaults 20 and 100). An argument of the wrong type, or a non-positive
+/// count, takes its default.
 ///
-/// This is the global function available in Jinja templates as `lipsum()`.
+/// - `allocator`: Allocator the text is drawn from.
+/// - `args`: Up to four positional arguments: `n`, `html`, `min`, `max`.
+/// - `ctx`: Render context; ignored.
+/// - `env`: Environment; ignored.
+/// - Returns: An owned `.string`; fails only on allocation.
 pub fn lipsumGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;
@@ -729,7 +872,11 @@ pub fn lipsumGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaqu
     return Value{ .string = output };
 }
 
-/// Generate Lorem Ipsum text
+/// Generates `words` words of lorem ipsum, cycling the vocabulary deterministically.
+///
+/// - `allocator`: Allocator the text is drawn from.
+/// - `words`: Number of space-separated words.
+/// - Returns: The text, owned by the caller; empty for zero words. Fails only on allocation.
 pub fn generateLoremIpsum(allocator: std.mem.Allocator, words: usize) ![]const u8 {
     const lorem_words = [_][]const u8{
         "lorem",      "ipsum",        "dolor",   "sit",     "amet",      "consectetur",
@@ -757,10 +904,10 @@ pub fn generateLoremIpsum(allocator: std.mem.Allocator, words: usize) ![]const u
     return try result.toOwnedSlice(allocator);
 }
 
-/// raise_exception(message) -> raises TemplateRuntimeError
+/// Implements the `raise_exception(message)` template global, which always fails.
 ///
-/// Raises a TemplateRuntimeError with the given message.
-/// This is commonly used in chat templates to validate template inputs.
+/// This is commonly used in chat templates to validate template inputs. The
+/// message is not kept.
 ///
 /// Example:
 ///   {{ raise_exception("Invalid input: messages must alternate") }}
@@ -768,6 +915,12 @@ pub fn generateLoremIpsum(allocator: std.mem.Allocator, words: usize) ![]const u
 /// This is the global function available in Jinja templates as `raise_exception()`.
 /// Note: This is not a standard Jinja2 function, but is commonly used in
 /// HuggingFace chat templates for validation.
+///
+/// - `allocator`: Ignored.
+/// - `args`: The message; ignored.
+/// - `ctx`: Render context; ignored.
+/// - `env`: Environment; ignored.
+/// - Returns: Never a value; always fails with `error.RuntimeError`.
 pub fn raiseExceptionGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;
@@ -784,10 +937,12 @@ pub fn raiseExceptionGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*
     return error.RuntimeError;
 }
 
-/// cycler(*items) -> Cycler object
+/// Implements the `cycler(*items)` template global.
 ///
-/// Creates a cycler object that cycles through the given items.
-/// Returns a callable object with .next() and .reset() methods.
+/// Builds a dict tagged `_type: "cycler"` holding deep copies of the items in
+/// `_items` and the position in `_pos`. Nothing in the engine reads those fields
+/// yet, so `.next()` and `.reset()` are not implemented and the example below
+/// describes Jinja2, not this engine.
 ///
 /// Example:
 ///   {% set row_class = cycler("odd", "even") %}
@@ -795,7 +950,12 @@ pub fn raiseExceptionGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*
 ///   {{ row_class.next() }}  -> "even"
 ///   {{ row_class.next() }}  -> "odd"
 ///
-/// This is the global function available in Jinja templates as `cycler()`.
+/// - `allocator`: Allocator the dict and copies are drawn from.
+/// - `args`: Items to cycle through; borrowed and deep-copied.
+/// - `ctx`: Render context; ignored.
+/// - `env`: Environment; ignored.
+/// - Returns: An owned `.dict`; fails with `error.InvalidArgument` when `args` is
+///   empty, or on allocation.
 pub fn cyclerGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;
@@ -829,16 +989,21 @@ pub fn cyclerGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaqu
     return Value{ .dict = dict };
 }
 
-/// joiner(sep=", ") -> Joiner object
+/// Implements the `joiner(sep=", ")` template global.
 ///
-/// Creates a joiner object that returns empty string on first call
-/// and the separator on subsequent calls.
+/// Builds a dict tagged `_type: "joiner"` holding `_sep` and `_used: false`.
+/// Nothing in the engine reads those fields yet, so the result is not callable
+/// and the example below describes Jinja2, not this engine.
 ///
 /// Example:
 ///   {% set make_comma = joiner() %}
 ///   {% for item in items %}{{ make_comma() }}{{ item }}{% endfor %}
 ///
-/// This is the global function available in Jinja templates as `joiner()`.
+/// - `allocator`: Allocator the dict is drawn from.
+/// - `args`: An optional string separator; any other first argument keeps `", "`.
+/// - `ctx`: Render context; ignored.
+/// - `env`: Environment; ignored.
+/// - Returns: An owned `.dict`; fails only on allocation.
 pub fn joinerGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;
@@ -864,10 +1029,12 @@ pub fn joinerGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaqu
     return Value{ .dict = dict };
 }
 
-/// namespace(**kwargs) -> Namespace object
+/// Implements the `namespace(**kwargs)` template global.
 ///
-/// Creates a namespace object that can hold arbitrary attributes.
-/// Variables can be assigned to and read from a namespace.
+/// Builds a dict tagged `_type: "namespace"` that templates can assign
+/// attributes to and read them from. A single dict argument seeds it with deep
+/// copies of its entries. Under `llama_cpp_semantics` the dict is marked
+/// `shared`, so copies of it alias one mapping.
 ///
 /// Example:
 ///   {% set ns = namespace(count=0) %}
@@ -876,7 +1043,11 @@ pub fn joinerGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaqu
 ///   {% endfor %}
 ///   {{ ns.count }}
 ///
-/// This is the global function available in Jinja templates as `namespace()`.
+/// - `allocator`: Allocator the dict and copies are drawn from.
+/// - `args`: Optionally a single dict of initial attributes; borrowed.
+/// - `ctx`: Render context; ignored.
+/// - `env`: The `Environment`, or null; read only for `llama_cpp_semantics`.
+/// - Returns: An owned `.dict`; fails only on allocation.
 pub fn namespaceGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
 
@@ -907,7 +1078,7 @@ pub fn namespaceGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyop
     return Value{ .dict = dict };
 }
 
-/// strftime_now(format_string) -> formatted current date/time
+/// Implements the `strftime_now(format)` template global.
 ///
 /// Formats the current local time according to the provided format string;
 /// the zone is resolved as the C library resolves it (localtime.zig).
@@ -926,13 +1097,28 @@ pub fn namespaceGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyop
 /// - %A - Full weekday name (Sunday, Monday, etc.)
 /// - %j - Day of year as zero-padded decimal (001-366)
 /// - %w - Weekday as decimal (0=Sunday, 6=Saturday)
+/// - %y - Year without century (00-99)
+/// - %I - Hour (12-hour) as zero-padded decimal (01-12)
+/// - %p - AM or PM
+/// - %h - Same as %b
+/// - %n, %t - Newline, tab
 /// - %% - Literal %
+///
+/// Any other specifier is written through unchanged, `%` included.
 ///
 /// Example:
 ///   {{ strftime_now("%d %b %Y") }}  -> "01 Jan 2026"
 ///   {{ strftime_now("%Y-%m-%d %H:%M:%S") }}  -> "2026-01-01 12:30:45"
 ///
-/// This is for HuggingFace template compatibility.
+/// This is for HuggingFace template compatibility. The clock is `time.timestamp`,
+/// so `time.fixed_timestamp` pins it.
+///
+/// - `allocator`: Allocator the output (and the zone lookup) draws from.
+/// - `args`: The format string first; further arguments are ignored.
+/// - `ctx`: Render context; ignored.
+/// - `env`: Environment; ignored.
+/// - Returns: An owned `.string`; fails with `error.InvalidArgument` when no format
+///   is given, `error.TypeError` when it is not a string, or on allocation.
 pub fn strftimeNowGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;

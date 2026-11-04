@@ -135,11 +135,17 @@ pub const TokenKind = enum {
     IS,
 };
 
-/// Token with position information
+/// One lexeme with its source position.
+///
+/// Tokens own nothing: `value` and `filename` borrow from the lexer's inputs.
 pub const Token = struct {
+    /// What the lexeme is.
     kind: TokenKind,
+    /// The lexeme's text, borrowed from the source; a string token keeps its quotes.
     value: []const u8,
+    /// Opening delimiter carried a `-` (`{%-`): strip whitespace before the tag.
     trim_left: bool = false,
+    /// Closing delimiter carried a `-` (`-%}`): strip whitespace after the tag.
     trim_right: bool = false,
     /// Line number where this token appears (1-indexed)
     lineno: usize,
@@ -160,6 +166,7 @@ pub const Token = struct {
         };
     }
 
+    /// Prints the token's kind, text and position to stderr, for debugging.
     pub fn log(self: *const Self) void {
         var repr = self.value;
         if (std.mem.eql(u8, "\n", repr)) {
@@ -173,13 +180,22 @@ pub const Token = struct {
     }
 };
 
-/// Token stream for iterating over tokens
+/// Forward cursor over a token slice.
+///
+/// The stream does not own `tokens`; whoever produced the slice frees it
+/// (`Lexer.tokenize` hands it to the caller).
 pub const TokenStream = struct {
+    /// Tokens in source order; borrowed.
     tokens: []const Token,
+    /// Index of the current token; equals `tokens.len` once exhausted.
     cursor: usize,
 
     const Self = @This();
 
+    /// Creates a stream positioned at the first token.
+    ///
+    /// - `tokens`: Tokens to iterate; borrowed and must outlive the stream.
+    /// - Returns: The stream.
     pub fn init(tokens: []const Token) Self {
         return Self{
             .tokens = tokens,
@@ -187,6 +203,9 @@ pub const TokenStream = struct {
         };
     }
 
+    /// Reads the current token without advancing.
+    ///
+    /// - Returns: The current token, or null once the stream is exhausted.
     pub fn current(self: *const Self) ?Token {
         if (self.cursor < self.tokens.len) {
             return self.tokens[self.cursor];
@@ -194,6 +213,9 @@ pub const TokenStream = struct {
         return null;
     }
 
+    /// Consumes the current token.
+    ///
+    /// - Returns: The token consumed, or null once the stream is exhausted.
     pub fn next(self: *Self) ?Token {
         if (self.cursor < self.tokens.len) {
             const token = self.tokens[self.cursor];
@@ -203,6 +225,10 @@ pub const TokenStream = struct {
         return null;
     }
 
+    /// Looks ahead without advancing.
+    ///
+    /// - `offset`: Distance from the current token; 0 is the current token.
+    /// - Returns: The token at that distance, or null past the end.
     pub fn peek(self: *const Self, offset: usize) ?Token {
         const idx = self.cursor + offset;
         if (idx < self.tokens.len) {
@@ -211,6 +237,9 @@ pub const TokenStream = struct {
         return null;
     }
 
+    /// Whether any token remains to be consumed.
+    ///
+    /// - Returns: True while the cursor is before the end.
     pub fn hasNext(self: *const Self) bool {
         return self.cursor < self.tokens.len;
     }
@@ -263,7 +292,10 @@ const soft_keywords = std.StaticStringMap(void).initComptime(.{
     .{"extends"}, .{"include"}, .{"macro"}, .{"continue"}, .{"break"},
 });
 
-/// Jinja2-compatible lexer
+/// Jinja2-compatible lexer: turns template source into tokens.
+///
+/// Every token borrows its text from `source`, so the source must outlive the
+/// tokens. The lexer itself allocates nothing.
 pub const Lexer = struct {
     /// Source code to tokenize
     source: []const u8,
@@ -277,13 +309,21 @@ pub const Lexer = struct {
     column: usize,
 
     // Configurable delimiters
+    /// Opens a statement tag; `{%` by default.
     block_start: []const u8,
+    /// Closes a statement tag; `%}` by default.
     block_end: []const u8,
+    /// Opens an expression tag; `{{` by default.
     variable_start: []const u8,
+    /// Closes an expression tag; `}}` by default.
     variable_end: []const u8,
+    /// Opens a comment; `{#` by default.
     comment_start: []const u8,
+    /// Closes a comment; `#}` by default.
     comment_end: []const u8,
+    /// Prefix that makes a line a statement, or null when line statements are off.
     line_statement_prefix: ?[]const u8,
+    /// Prefix that makes the rest of a line a comment, or null when off.
     line_comment_prefix: ?[]const u8,
     /// Drop the first newline after a block or comment tag.
     trim_blocks: bool = false,
@@ -299,6 +339,7 @@ pub const Lexer = struct {
     last_kind: TokenKind = .EOF,
 
     // State
+    /// Which kind of region the cursor is in.
     state: LexerState,
 
     const Self = @This();
@@ -311,7 +352,13 @@ pub const Lexer = struct {
         in_raw,
     };
 
-    /// Initialize lexer with environment
+    /// Creates a lexer configured from `env`'s delimiters, line prefixes and,
+    /// when present, `trim_blocks` and `lstrip_blocks`.
+    ///
+    /// - `env`: Pointer to an environment-shaped struct; read once, not retained.
+    /// - `source`: Template source; borrowed by every token produced.
+    /// - `filename`: Name stamped on every token for error reporting, or null.
+    /// - Returns: The lexer, positioned at the start of `source`.
     pub fn init(env: anytype, source: []const u8, filename: ?[]const u8) Self {
         return Self{
             .source = source,
@@ -333,7 +380,12 @@ pub const Lexer = struct {
         };
     }
 
-    /// Initialize lexer with defaults (backward compatibility)
+    /// Creates a lexer with Jinja2's default delimiters and no line prefixes
+    /// (backward compatibility).
+    ///
+    /// - `source`: Template source; borrowed by every token produced.
+    /// - `path`: Name stamped on every token; empty means none.
+    /// - Returns: The lexer, positioned at the start of `source`.
     pub fn initDefault(source: []const u8, path: []const u8) Self {
         return Self{
             .source = source,
@@ -422,7 +474,14 @@ pub const Lexer = struct {
         if (last.value.len == 0) _ = tokens.pop();
     }
 
-    /// Tokenize the entire source into a token stream
+    /// Tokenizes the rest of the source into a stream.
+    ///
+    /// Whitespace control is applied here: `-` trims, `trim_blocks` and
+    /// `lstrip_blocks` reshape or drop the neighbouring data tokens.
+    ///
+    /// - `allocator`: Allocator the token slice is drawn from.
+    /// - Returns: A stream whose `tokens` slice the caller frees with `allocator`;
+    ///   token text borrows from `source`. Fails only on allocation.
     pub fn tokenize(self: *Self, allocator: std.mem.Allocator) !TokenStream {
         var tokens = std.ArrayList(Token).empty;
         defer tokens.deinit(allocator);
@@ -453,7 +512,7 @@ pub const Lexer = struct {
         return TokenStream.init(tokens_slice);
     }
 
-    /// Get the next token
+    /// Cursor and column just past a line's leading whitespace.
     const PrefixPosition = struct { cursor: usize, column: usize };
 
     fn linePrefixPosition(self: *const Self) PrefixPosition {
@@ -647,7 +706,13 @@ pub const Lexer = struct {
         return Token.init(.DATA, self.source[char_start..self.cursor], start_line, start_column, self.filename);
     }
 
-    /// Get the next token
+    /// Scans one token from the cursor and advances past it.
+    ///
+    /// Whitespace control is not applied; `tokenize` does that.
+    ///
+    /// - `allocator`: Unused; kept for API compatibility.
+    /// - Returns: The token, its text borrowed from `source`; an `.EOF` token once
+    ///   the source is exhausted.
     pub fn nextToken(self: *Self, allocator: std.mem.Allocator) !Token {
         _ = allocator;
         if (self.cursor >= self.source.len) {
@@ -990,7 +1055,9 @@ pub const Lexer = struct {
         return self.source[self.cursor];
     }
 
-    /// Check if there are more tokens
+    /// Whether any source remains to be scanned.
+    ///
+    /// - Returns: True while the cursor is before the end of `source`.
     pub fn hasNext(self: *const Self) bool {
         return self.cursor < self.source.len;
     }

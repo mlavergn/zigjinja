@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const loaders = zigjinja.loaders;
 const exceptions = zigjinja.exceptions;
@@ -13,8 +12,8 @@ test "loader filesystem loader init" {
     var loader = try loaders.FileSystemLoader.init(allocator, &searchpath);
     defer loader.deinit();
 
-    try testing.expect(loader.searchpath.len == 1);
-    try testing.expectEqualStrings("test/templates", loader.searchpath[0]);
+    try std.testing.expect(loader.searchpath.len == 1);
+    try std.testing.expectEqualStrings("test/templates", loader.searchpath[0]);
 }
 
 test "loader filesystem loader load existing file" {
@@ -39,7 +38,7 @@ test "loader filesystem loader load existing file" {
     const content = try loader.getLoader().load("test.jinja");
     defer allocator.free(content);
 
-    try testing.expectEqualStrings("Hello {{ name }}!", content);
+    try std.testing.expectEqualStrings("Hello {{ name }}!", content);
 }
 
 test "loader filesystem loader load non-existent file" {
@@ -52,7 +51,7 @@ test "loader filesystem loader load non-existent file" {
     defer loader.deinit();
 
     const result = loader.getLoader().load("nonexistent.jinja");
-    try testing.expectError(exceptions.TemplateError.TemplateNotFound, result);
+    try std.testing.expectError(exceptions.TemplateError.TemplateNotFound, result);
 }
 
 test "loader dict loader init" {
@@ -71,7 +70,7 @@ test "loader dict loader init" {
     const content = try loader.getLoader().load("test.jinja");
     defer allocator.free(content);
 
-    try testing.expectEqualStrings("Hello {{ name }}!", content);
+    try std.testing.expectEqualStrings("Hello {{ name }}!", content);
 }
 
 test "loader dict loader load non-existent" {
@@ -86,7 +85,7 @@ test "loader dict loader load non-existent" {
     defer loader.deinit();
 
     const result = loader.getLoader().load("nonexistent.jinja");
-    try testing.expectError(exceptions.TemplateError.TemplateNotFound, result);
+    try std.testing.expectError(exceptions.TemplateError.TemplateNotFound, result);
 }
 
 test "loader function loader" {
@@ -113,7 +112,7 @@ test "loader function loader" {
     const content = try loader.getLoader().load("test.jinja");
     defer allocator.free(content);
 
-    try testing.expectEqualStrings("Hello {{ name }}!", content);
+    try std.testing.expectEqualStrings("Hello {{ name }}!", content);
 }
 
 test "loader function loader not found" {
@@ -133,7 +132,7 @@ test "loader function loader not found" {
     defer loader.deinit();
 
     const result = loader.getLoader().load("nonexistent.jinja");
-    try testing.expectError(exceptions.TemplateError.TemplateNotFound, result);
+    try std.testing.expectError(exceptions.TemplateError.TemplateNotFound, result);
 }
 
 test "loader function loader with uptodate from result" {
@@ -169,7 +168,7 @@ test "loader function loader with uptodate from result" {
     defer allocator.free(content);
 
     // Now check uptodate - should use the cached function
-    try testing.expect(loader.getLoader().uptodate("test.jinja", 0));
+    try std.testing.expect(loader.getLoader().uptodate("test.jinja", 0));
 }
 
 test "loader function loader with legacy uptodate" {
@@ -201,7 +200,7 @@ test "loader function loader with legacy uptodate" {
     var loader = loaders.FunctionLoader.initWithLegacyUptodate(allocator, loadFn, legacyUptodateFn);
     defer loader.deinit();
 
-    try testing.expect(loader.getLoader().uptodate("test.jinja", 0));
+    try std.testing.expect(loader.getLoader().uptodate("test.jinja", 0));
 }
 
 test "loader function loader with filename" {
@@ -229,7 +228,7 @@ test "loader function loader with filename" {
     const content = try loader.getLoader().load("test.jinja");
     defer allocator.free(content);
 
-    try testing.expectEqualStrings("Hello {{ name }}!", content);
+    try std.testing.expectEqualStrings("Hello {{ name }}!", content);
 }
 
 test "loader package loader" {
@@ -251,14 +250,14 @@ test "loader package loader" {
     var loader = try loaders.PackageLoader.init(allocator, "test", "test_package", "pkg_templates");
     defer loader.deinit();
 
-    try testing.expectEqualStrings("test_package", loader.package_name);
-    try testing.expectEqualStrings("test", loader.package_path);
-    try testing.expectEqualStrings("pkg_templates", loader.resource_path);
+    try std.testing.expectEqualStrings("test_package", loader.package_name);
+    try std.testing.expectEqualStrings("test", loader.package_path);
+    try std.testing.expectEqualStrings("pkg_templates", loader.resource_path);
 
     // Test loading a template
     const content = try loader.getLoader().load("hello.jinja");
     defer allocator.free(content);
-    try testing.expectEqualStrings("Hello from package!", content);
+    try std.testing.expectEqualStrings("Hello from package!", content);
 }
 
 test "loader package loader list templates" {
@@ -292,7 +291,7 @@ test "loader package loader list templates" {
         allocator.free(templates);
     }
 
-    try testing.expect(templates.len == 2);
+    try std.testing.expect(templates.len == 2);
 }
 
 test "loader module loader" {
@@ -321,13 +320,13 @@ test "loader module loader" {
     var loader = try loaders.ModuleLoader.init(allocator, &paths);
     defer loader.deinit();
 
-    try testing.expect(loader.paths.len == 1);
-    try testing.expectEqualStrings(test_dir, loader.paths[0]);
+    try std.testing.expect(loader.paths.len == 1);
+    try std.testing.expectEqualStrings(test_dir, loader.paths[0]);
 
     // Test loading a template by name (loader uses SHA1 hash internally)
     const content = try loader.getLoader().load("index.html");
     defer allocator.free(content);
-    try testing.expectEqualStrings("Precompiled template content", content);
+    try std.testing.expectEqualStrings("Precompiled template content", content);
 }
 
 test "loader module loader get_template_key" {
@@ -336,17 +335,17 @@ test "loader module loader get_template_key" {
     const key2 = loaders.ModuleLoader.getTemplateKey("index.html");
 
     // Same input should produce same key
-    try testing.expectEqualStrings(&key1, &key2);
+    try std.testing.expectEqualStrings(&key1, &key2);
 
     // Key should start with "tmpl_"
-    try testing.expect(std.mem.startsWith(u8, &key1, "tmpl_"));
+    try std.testing.expect(std.mem.startsWith(u8, &key1, "tmpl_"));
 
     // Key should be 45 chars: "tmpl_" (5) + 40 hex chars (SHA1)
-    try testing.expect(key1.len == 45);
+    try std.testing.expect(key1.len == 45);
 
     // Different inputs should produce different keys
     const key3 = loaders.ModuleLoader.getTemplateKey("about.html");
-    try testing.expect(!std.mem.eql(u8, &key1, &key3));
+    try std.testing.expect(!std.mem.eql(u8, &key1, &key3));
 }
 
 test "loader module loader get_module_filename" {
@@ -354,10 +353,10 @@ test "loader module loader get_module_filename" {
     const filename = loaders.ModuleLoader.getModuleFilename("index.html");
 
     // Filename should end with .zig
-    try testing.expect(std.mem.endsWith(u8, &filename, ".zig"));
+    try std.testing.expect(std.mem.endsWith(u8, &filename, ".zig"));
 
     // Filename should be 49 chars: "tmpl_" (5) + 40 hex + ".zig" (4)
-    try testing.expect(filename.len == 49);
+    try std.testing.expect(filename.len == 49);
 }
 
 test "loader module loader register template" {
@@ -376,13 +375,13 @@ test "loader module loader register template" {
     // Load the registered template
     const content = try loader.getLoader().load("greeting.html");
     defer allocator.free(content);
-    try testing.expectEqualStrings("Hello, World!", content);
+    try std.testing.expectEqualStrings("Hello, World!", content);
 }
 
 test "loader module loader has_source_access" {
     // ModuleLoader should indicate it cannot provide source access
     // (it loads precompiled templates)
-    try testing.expect(loaders.ModuleLoader.has_source_access == false);
+    try std.testing.expect(loaders.ModuleLoader.has_source_access == false);
 }
 
 test "loader choice loader" {
@@ -412,7 +411,7 @@ test "loader choice loader" {
     const content = try choice_loader.getLoader().load("test.jinja");
     defer allocator.free(content);
 
-    try testing.expectEqualStrings("Hello from dict!", content);
+    try std.testing.expectEqualStrings("Hello from dict!", content);
 }
 
 test "loader choice loader fallback" {
@@ -441,7 +440,7 @@ test "loader choice loader fallback" {
     const content = try choice_loader.getLoader().load("fallback.jinja");
     defer allocator.free(content);
 
-    try testing.expectEqualStrings("Fallback content", content);
+    try std.testing.expectEqualStrings("Fallback content", content);
 }
 
 test "loader filesystem loader rejects oversized template" {
@@ -466,5 +465,5 @@ test "loader filesystem loader rejects oversized template" {
     defer loader.deinit();
 
     const result = loader.getLoader().load("huge.jinja");
-    try testing.expectError(exceptions.TemplateError.RuntimeError, result);
+    try std.testing.expectError(exceptions.TemplateError.RuntimeError, result);
 }

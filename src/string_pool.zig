@@ -8,19 +8,24 @@
 
 const std = @import("std");
 
-/// String pool for interning template literals
-/// All strings are stored once and referenced by index
+/// Interning table for template literals.
+///
+/// Each distinct string is copied once and named by a stable `u32` index; the
+/// pool owns every copy until `deinit`.
 pub const StringPool = struct {
-    /// Map from string content to index
+    /// Map from string content to index; keys borrow the copies in `storage`.
     strings: std.array_hash_map.String(u32),
-    /// Storage for all interned strings
+    /// Owned copies of every interned string, in index order.
     storage: std.ArrayList([]const u8),
-    /// Allocator for string storage
+    /// Allocator the copies and both tables are drawn from.
     allocator: std.mem.Allocator,
 
     const Self = @This();
 
-    /// Initialize a new string pool
+    /// Creates an empty pool; allocates nothing until the first `intern`.
+    ///
+    /// - `allocator`: Allocator the copies and tables are drawn from.
+    /// - Returns: The empty pool; release it with `deinit`.
     pub fn init(allocator: std.mem.Allocator) Self {
         return .{
             .strings = .empty,
@@ -29,7 +34,7 @@ pub const StringPool = struct {
         };
     }
 
-    /// Deinitialize the string pool
+    /// Frees every interned copy and both tables, invalidating all slices `get` returned.
     pub fn deinit(self: *Self) void {
         // Free all stored strings
         for (self.storage.items) |s| {
@@ -39,8 +44,13 @@ pub const StringPool = struct {
         self.strings.deinit(self.allocator);
     }
 
-    /// Intern a string - returns index for later retrieval
-    /// If string already exists, returns existing index (no allocation)
+    /// Interns `s`, returning its index.
+    ///
+    /// A string already in the pool returns its existing index without allocating;
+    /// a new one is copied, so `s` need not outlive the call.
+    ///
+    /// - `s`: Content to intern; borrowed.
+    /// - Returns: The index naming the content; fails only on allocation.
     pub fn intern(self: *Self, s: []const u8) !u32 {
         // Check if already interned
         if (self.strings.get(s)) |idx| {
@@ -58,27 +68,40 @@ pub const StringPool = struct {
         return idx;
     }
 
-    /// Get string by index (O(1) lookup)
+    /// Looks up interned content by index in O(1).
+    ///
+    /// - `idx`: An index `intern` returned; out of range is safety-checked illegal behaviour.
+    /// - Returns: The content, borrowed from the pool and valid until `deinit`.
     pub fn get(self: *const Self, idx: u32) []const u8 {
         return self.storage.items[idx];
     }
 
-    /// Check if a string is already interned
+    /// Reports whether `s` has been interned.
+    ///
+    /// - `s`: Content to look for.
+    /// - Returns: True when the pool holds equal content.
     pub fn contains(self: *const Self, s: []const u8) bool {
         return self.strings.contains(s);
     }
 
-    /// Get the index of an existing string (returns null if not found)
+    /// Finds the index of already-interned content without interning it.
+    ///
+    /// - `s`: Content to look for.
+    /// - Returns: Its index, or null when it was never interned.
     pub fn indexOf(self: *const Self, s: []const u8) ?u32 {
         return self.strings.get(s);
     }
 
-    /// Number of interned strings
+    /// Counts the distinct strings interned.
+    ///
+    /// - Returns: The number of entries, which is also the next index `intern` hands out.
     pub fn count(self: *const Self) usize {
         return self.storage.items.len;
     }
 
-    /// Total bytes stored
+    /// Sums the length of every interned string.
+    ///
+    /// - Returns: Content bytes held, excluding table overhead.
     pub fn totalBytes(self: *const Self) usize {
         var total: usize = 0;
         for (self.storage.items) |s| {
@@ -88,17 +111,27 @@ pub const StringPool = struct {
     }
 };
 
-/// Interned string reference - zero-copy string that references pool
+/// Zero-copy reference to a string held in a `StringPool`.
 pub const InternedString = struct {
+    /// Pool the string lives in; must outlive this reference.
     pool: *const StringPool,
+    /// Index of the string within `pool`.
     index: u32,
 
-    /// Get the actual string slice (no allocation)
+    /// Resolves the reference to its content without allocating.
+    ///
+    /// - Returns: The content, borrowed from the pool.
     pub fn slice(self: InternedString) []const u8 {
         return self.pool.get(self.index);
     }
 
-    /// Compare two interned strings (fast - pointer comparison if same pool)
+    /// Compares two references by content.
+    ///
+    /// References into the same pool compare by index, since interning makes equal
+    /// content share one index; across pools the bytes are compared.
+    ///
+    /// - `other`: Reference to compare against.
+    /// - Returns: True when both name equal content.
     pub fn eql(self: InternedString, other: InternedString) bool {
         if (self.pool == other.pool) {
             // Same pool - can compare indices directly
@@ -109,7 +142,9 @@ pub const InternedString = struct {
     }
 };
 
-// Tests
+// -----------------------------------------------------------------------------
+// Unit Tests
+
 test "StringPool basic operations" {
     const allocator = std.testing.allocator;
 

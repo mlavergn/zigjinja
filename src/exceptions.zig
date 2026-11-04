@@ -61,7 +61,7 @@
 
 const std = @import("std");
 
-/// Base error type for all template-related errors
+/// Base error type for all template-related errors.
 ///
 /// This error union contains all possible errors that can occur during template
 /// parsing, compilation, or rendering. Use pattern matching to handle specific errors.
@@ -129,6 +129,9 @@ pub const TemplateStackEntry = struct {
 
     const Self = @This();
 
+    /// Frees the entry's strings, which it owns.
+    ///
+    /// - `allocator`: The allocator the strings were drawn from.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         allocator.free(self.name);
         if (self.filename) |f| {
@@ -168,7 +171,13 @@ pub const ErrorContext = struct {
 
     const Self = @This();
 
-    /// Initialize a new error context
+    /// Creates an error context with no source snippet, column, or stack.
+    ///
+    /// - `allocator`: Allocator the copies are drawn from; pass the same one to `deinit`.
+    /// - `message`: What went wrong; copied.
+    /// - `filename`: Template the error is in, or null; copied.
+    /// - `lineno`: 1-based line of the error, or null.
+    /// - Returns: The context, owning copies of its strings; release with `deinit`.
     pub fn init(allocator: std.mem.Allocator, message: []const u8, filename: ?[]const u8, lineno: ?usize) !Self {
         return Self{
             .message = try allocator.dupe(u8, message),
@@ -181,7 +190,15 @@ pub const ErrorContext = struct {
         };
     }
 
-    /// Initialize with source snippet
+    /// Creates an error context carrying a source snippet.
+    ///
+    /// - `allocator`: Allocator the copies are drawn from; pass the same one to `deinit`.
+    /// - `message`: What went wrong; copied.
+    /// - `filename`: Template the error is in, or null; copied.
+    /// - `lineno`: 1-based line of the error, or null.
+    /// - `source`: Source snippet around the error; copied.
+    /// - `column`: 1-based column of the error, or null.
+    /// - Returns: The context, owning copies of its strings; release with `deinit`.
     pub fn initWithSource(allocator: std.mem.Allocator, message: []const u8, filename: ?[]const u8, lineno: ?usize, source: []const u8, column: ?usize) !Self {
         return Self{
             .message = try allocator.dupe(u8, message),
@@ -194,7 +211,14 @@ pub const ErrorContext = struct {
         };
     }
 
-    /// Initialize with template stack
+    /// Creates an error context with a template call stack.
+    ///
+    /// - `allocator`: Allocator the copies are drawn from; pass the same one to `deinit`.
+    /// - `message`: What went wrong; copied.
+    /// - `filename`: Template the error is in, or null; copied.
+    /// - `lineno`: 1-based line of the error, or null.
+    /// - `template_stack`: Call chain leading to the error; ownership moves to the context.
+    /// - Returns: The context, owning copies of its strings and the stack; release with `deinit`.
     pub fn initWithStack(allocator: std.mem.Allocator, message: []const u8, filename: ?[]const u8, lineno: ?usize, template_stack: std.ArrayList(TemplateStackEntry)) !Self {
         return Self{
             .message = try allocator.dupe(u8, message),
@@ -207,12 +231,23 @@ pub const ErrorContext = struct {
         };
     }
 
-    /// Chain this error with a cause
+    /// Chains this error with the error that caused it.
+    ///
+    /// The cause is borrowed: `deinit` does not free it.
+    ///
+    /// - `cause`: The underlying error; must outlive this context.
     pub fn withCause(self: *Self, cause: *ErrorContext) void {
         self.cause = cause;
     }
 
-    /// Add a template stack entry
+    /// Appends an entry to the template call stack.
+    ///
+    /// - `allocator`: Allocator the entry's copies and the stack are drawn from.
+    /// - `name`: Template name; copied.
+    /// - `filename`: File the template was called from, or null; copied.
+    /// - `lineno`: Line it was called from, or null.
+    /// - `block_name`: Enclosing block, or null; copied.
+    /// - Returns: Nothing; fails only on allocation, leaving the stack unchanged.
     pub fn addStackEntry(self: *Self, allocator: std.mem.Allocator, name: []const u8, filename: ?[]const u8, lineno: ?usize, block_name: ?[]const u8) !void {
         const name_copy = try allocator.dupe(u8, name);
         errdefer allocator.free(name_copy);
@@ -231,7 +266,11 @@ pub const ErrorContext = struct {
         });
     }
 
-    /// Deinitialize and free allocated memory
+    /// Frees the context's strings and stack entries.
+    ///
+    /// `cause` is not freed, as it may be owned elsewhere.
+    ///
+    /// - `allocator`: The allocator the context was built with.
     pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
         allocator.free(self.message);
         if (self.filename) |f| {
@@ -250,7 +289,15 @@ pub const ErrorContext = struct {
         // Note: cause is not freed here as it may be owned elsewhere
     }
 
-    /// Format the error context as a string
+    /// Writes the error as text: the call stack, then `file:line:col: message`, the
+    /// snippet, and any cause chain.
+    ///
+    /// Uses the pre-0.15 `format` signature, so `{f}` does not reach it; call it directly.
+    ///
+    /// - `fmt`: Ignored format string.
+    /// - `options`: Ignored format options.
+    /// - `writer`: Destination with a `print` method.
+    /// - Returns: Nothing; fails with whatever `writer` fails with.
     pub fn format(self: Self, comptime fmt: []const u8, options: std.fmt.FormatOptions, writer: anytype) !void {
         _ = fmt;
         _ = options;
@@ -303,7 +350,10 @@ pub const ErrorContext = struct {
         }
     }
 
-    /// Format error as a full traceback string
+    /// Formats the error, call stack and cause chain included, as one string.
+    ///
+    /// - `allocator`: Allocator the string is drawn from.
+    /// - Returns: The traceback, owned by the caller.
     pub fn formatTraceback(self: Self, allocator: std.mem.Allocator) ![]const u8 {
         var buf = std.ArrayList(u8).empty;
         defer buf.deinit(allocator);
@@ -315,46 +365,83 @@ pub const ErrorContext = struct {
     }
 };
 
-/// Syntax error with context
+/// A template syntax error with its location.
 pub const SyntaxError = struct {
+    /// Where and what went wrong; owned.
     context: ErrorContext,
 
+    /// Creates a syntax error.
+    ///
+    /// - `allocator`: Allocator the context's copies are drawn from; pass the same one to `deinit`.
+    /// - `message`: What went wrong; copied.
+    /// - `filename`: Template the error is in, or null; copied.
+    /// - `lineno`: 1-based line of the error, or null.
+    /// - Returns: The error; release with `deinit`.
     pub fn init(allocator: std.mem.Allocator, message: []const u8, filename: ?[]const u8, lineno: ?usize) !SyntaxError {
         return SyntaxError{
             .context = try ErrorContext.init(allocator, message, filename, lineno),
         };
     }
 
+    /// Creates a syntax error carrying a source snippet.
+    ///
+    /// - `allocator`: Allocator the context's copies are drawn from; pass the same one to `deinit`.
+    /// - `message`: What went wrong; copied.
+    /// - `filename`: Template the error is in, or null; copied.
+    /// - `lineno`: 1-based line of the error, or null.
+    /// - `source`: Source snippet around the error; copied.
+    /// - `column`: 1-based column of the error, or null.
+    /// - Returns: The error; release with `deinit`.
     pub fn initWithSource(allocator: std.mem.Allocator, message: []const u8, filename: ?[]const u8, lineno: ?usize, source: []const u8, column: ?usize) !SyntaxError {
         return SyntaxError{
             .context = try ErrorContext.initWithSource(allocator, message, filename, lineno, source, column),
         };
     }
 
+    /// Frees the error's context and strings.
+    ///
+    /// - `allocator`: The allocator the error was built with.
     pub fn deinit(self: *SyntaxError, allocator: std.mem.Allocator) void {
         self.context.deinit(allocator);
     }
 };
 
-/// Runtime error with context
+/// An error raised while rendering, with its location.
 pub const RuntimeError = struct {
+    /// Where and what went wrong; owned.
     context: ErrorContext,
 
+    /// Creates a runtime error.
+    ///
+    /// - `allocator`: Allocator the context's copies are drawn from; pass the same one to `deinit`.
+    /// - `message`: What went wrong; copied.
+    /// - `filename`: Template the error is in, or null; copied.
+    /// - `lineno`: 1-based line of the error, or null.
+    /// - Returns: The error; release with `deinit`.
     pub fn init(allocator: std.mem.Allocator, message: []const u8, filename: ?[]const u8, lineno: ?usize) !RuntimeError {
         return RuntimeError{
             .context = try ErrorContext.init(allocator, message, filename, lineno),
         };
     }
 
+    /// Frees the error's context and strings.
+    ///
+    /// - `allocator`: The allocator the error was built with.
     pub fn deinit(self: *RuntimeError, allocator: std.mem.Allocator) void {
         self.context.deinit(allocator);
     }
 };
 
-/// Template not found error
+/// A template a loader could not find.
 pub const TemplateNotFoundError = struct {
+    /// Where and what went wrong; owned.
     context: ErrorContext,
 
+    /// Creates the error, with the message "Template '<name>' not found".
+    ///
+    /// - `allocator`: Allocator the context's copies are drawn from; pass the same one to `deinit`.
+    /// - `template_name`: Name that was looked up.
+    /// - Returns: The error; release with `deinit`.
     pub fn init(allocator: std.mem.Allocator, template_name: []const u8) !TemplateNotFoundError {
         const message = try allocator.print("Template '{s}' not found", .{template_name});
         errdefer allocator.free(message);
@@ -363,16 +450,28 @@ pub const TemplateNotFoundError = struct {
         };
     }
 
+    /// Frees the error's context and strings.
+    ///
+    /// - `allocator`: The allocator the error was built with.
     pub fn deinit(self: *TemplateNotFoundError, allocator: std.mem.Allocator) void {
         self.context.deinit(allocator);
     }
 };
 
-/// Undefined variable error
+/// A variable that was read while undefined.
 pub const UndefinedError = struct {
+    /// Where and what went wrong; owned.
     context: ErrorContext,
+    /// Name of the undefined variable; owned.
     variable_name: []const u8,
 
+    /// Creates the error, with the message "Undefined variable: '<name>'".
+    ///
+    /// - `allocator`: Allocator the context's copies are drawn from; pass the same one to `deinit`.
+    /// - `variable_name`: Name that was undefined; copied.
+    /// - `filename`: Template the error is in, or null; copied.
+    /// - `lineno`: 1-based line of the error, or null.
+    /// - Returns: The error; release with `deinit`.
     pub fn init(allocator: std.mem.Allocator, variable_name: []const u8, filename: ?[]const u8, lineno: ?usize) !UndefinedError {
         const message = try allocator.print("Undefined variable: '{s}'", .{variable_name});
         errdefer allocator.free(message);
@@ -382,17 +481,30 @@ pub const UndefinedError = struct {
         };
     }
 
+    /// Frees the error's context and strings.
+    ///
+    /// - `allocator`: The allocator the error was built with.
     pub fn deinit(self: *UndefinedError, allocator: std.mem.Allocator) void {
         self.context.deinit(allocator);
         allocator.free(self.variable_name);
     }
 };
 
-/// Security error (sandbox violation)
+/// A sandbox violation.
 pub const SecurityError = struct {
+    /// Where and what went wrong; owned.
     context: ErrorContext,
+    /// Kind of violation, such as an unsafe attribute; owned.
     violation_type: []const u8,
 
+    /// Creates the error, with the message "Security violation (<type>): <message>".
+    ///
+    /// - `allocator`: Allocator the context's copies are drawn from; pass the same one to `deinit`.
+    /// - `violation_type`: Kind of violation; copied.
+    /// - `message`: What was attempted.
+    /// - `filename`: Template the error is in, or null; copied.
+    /// - `lineno`: 1-based line of the error, or null.
+    /// - Returns: The error; release with `deinit`.
     pub fn init(allocator: std.mem.Allocator, violation_type: []const u8, message: []const u8, filename: ?[]const u8, lineno: ?usize) !SecurityError {
         const full_message = try allocator.print("Security violation ({s}): {s}", .{ violation_type, message });
         errdefer allocator.free(full_message);
@@ -402,6 +514,16 @@ pub const SecurityError = struct {
         };
     }
 
+    /// Creates the error with a source snippet.
+    ///
+    /// - `allocator`: Allocator the context's copies are drawn from; pass the same one to `deinit`.
+    /// - `violation_type`: Kind of violation; copied.
+    /// - `message`: What was attempted.
+    /// - `filename`: Template the error is in, or null; copied.
+    /// - `lineno`: 1-based line of the error, or null.
+    /// - `source`: Source snippet around the error; copied.
+    /// - `column`: 1-based column of the error, or null.
+    /// - Returns: The error; release with `deinit`.
     pub fn initWithSource(allocator: std.mem.Allocator, violation_type: []const u8, message: []const u8, filename: ?[]const u8, lineno: ?usize, source: []const u8, column: ?usize) !SecurityError {
         const full_message = try allocator.print("Security violation ({s}): {s}", .{ violation_type, message });
         errdefer allocator.free(full_message);
@@ -411,17 +533,29 @@ pub const SecurityError = struct {
         };
     }
 
+    /// Frees the error's context and strings.
+    ///
+    /// - `allocator`: The allocator the error was built with.
     pub fn deinit(self: *SecurityError, allocator: std.mem.Allocator) void {
         self.context.deinit(allocator);
         allocator.free(self.violation_type);
     }
 };
 
-/// Template assertion error
+/// A template assertion that failed.
 pub const TemplateAssertionError = struct {
+    /// Where and what went wrong; owned.
     context: ErrorContext,
+    /// The assertion's own message; owned.
     assertion_message: []const u8,
 
+    /// Creates the error, with the message "Template assertion failed: <message>".
+    ///
+    /// - `allocator`: Allocator the context's copies are drawn from; pass the same one to `deinit`.
+    /// - `assertion_message`: The assertion's message; copied.
+    /// - `filename`: Template the error is in, or null; copied.
+    /// - `lineno`: 1-based line of the error, or null.
+    /// - Returns: The error; release with `deinit`.
     pub fn init(allocator: std.mem.Allocator, assertion_message: []const u8, filename: ?[]const u8, lineno: ?usize) !TemplateAssertionError {
         const message = try allocator.print("Template assertion failed: {s}", .{assertion_message});
         errdefer allocator.free(message);
@@ -431,6 +565,15 @@ pub const TemplateAssertionError = struct {
         };
     }
 
+    /// Creates the error with a source snippet.
+    ///
+    /// - `allocator`: Allocator the context's copies are drawn from; pass the same one to `deinit`.
+    /// - `assertion_message`: The assertion's message; copied.
+    /// - `filename`: Template the error is in, or null; copied.
+    /// - `lineno`: 1-based line of the error, or null.
+    /// - `source`: Source snippet around the error; copied.
+    /// - `column`: 1-based column of the error, or null.
+    /// - Returns: The error; release with `deinit`.
     pub fn initWithSource(allocator: std.mem.Allocator, assertion_message: []const u8, filename: ?[]const u8, lineno: ?usize, source: []const u8, column: ?usize) !TemplateAssertionError {
         const message = try allocator.print("Template assertion failed: {s}", .{assertion_message});
         errdefer allocator.free(message);
@@ -440,13 +583,22 @@ pub const TemplateAssertionError = struct {
         };
     }
 
+    /// Frees the error's context and strings.
+    ///
+    /// - `allocator`: The allocator the error was built with.
     pub fn deinit(self: *TemplateAssertionError, allocator: std.mem.Allocator) void {
         self.context.deinit(allocator);
         allocator.free(self.assertion_message);
     }
 };
 
-/// Helper function to extract a source snippet around a line
+/// Extracts the lines around `lineno` from `source`.
+///
+/// - `allocator`: Allocator the snippet is drawn from.
+/// - `source`: Whole template source.
+/// - `lineno`: 1-based line to centre on; must be greater than `context_lines`.
+/// - `context_lines`: Lines to include on each side.
+/// - Returns: The lines joined with `\n`, owned by the caller.
 pub fn extractSourceSnippet(allocator: std.mem.Allocator, source: []const u8, lineno: usize, context_lines: usize) ![]const u8 {
     var lines = std.ArrayList([]const u8).empty;
     defer lines.deinit(allocator);
@@ -477,7 +629,11 @@ pub fn extractSourceSnippet(allocator: std.mem.Allocator, source: []const u8, li
     return try std.mem.join(allocator, "\n", lines.items);
 }
 
-/// Helper function to find column number in a line
+/// Finds the 1-based column of a byte offset.
+///
+/// - `source`: Whole template source.
+/// - `position`: Byte offset; clamped to the end of `source`.
+/// - Returns: The column, counted in bytes from the start of the line.
 pub fn findColumn(source: []const u8, position: usize) usize {
     var col: usize = 1;
     var i: usize = 0;
@@ -491,7 +647,11 @@ pub fn findColumn(source: []const u8, position: usize) usize {
     return col;
 }
 
-/// Helper function to find line number from position
+/// Finds the 1-based line of a byte offset.
+///
+/// - `source`: Whole template source.
+/// - `position`: Byte offset; clamped to the end of `source`.
+/// - Returns: The line number.
 pub fn findLineNumber(source: []const u8, position: usize) usize {
     var line: usize = 1;
     var i: usize = 0;
@@ -507,42 +667,79 @@ pub fn findLineNumber(source: []const u8, position: usize) usize {
 // Common Error Message Helpers
 // ============================================================================
 
-/// Create a "unexpected token" error message
+/// Builds an "unexpected token" message: "Expected <expected>, got '<got>'".
+///
+/// - `allocator`: Allocator the message is drawn from.
+/// - `expected`: What the parser wanted.
+/// - `got`: The token it found.
+/// - Returns: The message, owned by the caller.
 pub fn unexpectedTokenMessage(allocator: std.mem.Allocator, expected: []const u8, got: []const u8) ![]const u8 {
     return try allocator.print("Expected {s}, got '{s}'", .{ expected, got });
 }
 
-/// Create an "undefined variable" error message
+/// Builds an "undefined variable" message: "'<name>' is undefined".
+///
+/// - `allocator`: Allocator the message is drawn from.
+/// - `name`: The variable's name.
+/// - Returns: The message, owned by the caller.
 pub fn undefinedVariableMessage(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
     return try allocator.print("'{s}' is undefined", .{name});
 }
 
-/// Create a "filter not found" error message
+/// Builds a "filter not found" message: "No filter named '<name>'".
+///
+/// - `allocator`: Allocator the message is drawn from.
+/// - `name`: The filter's name.
+/// - Returns: The message, owned by the caller.
 pub fn filterNotFoundMessage(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
     return try allocator.print("No filter named '{s}'", .{name});
 }
 
-/// Create a "test not found" error message
+/// Builds a "test not found" message: "No test named '<name>'".
+///
+/// - `allocator`: Allocator the message is drawn from.
+/// - `name`: The test's name.
+/// - Returns: The message, owned by the caller.
 pub fn testNotFoundMessage(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
     return try allocator.print("No test named '{s}'", .{name});
 }
 
-/// Create a "type error" error message
+/// Builds a type-error message: "<operation> requires <expected>, got <got>".
+///
+/// - `allocator`: Allocator the message is drawn from.
+/// - `operation`: The operation that failed.
+/// - `expected`: The type it requires.
+/// - `got`: The type it was given.
+/// - Returns: The message, owned by the caller.
 pub fn typeErrorMessage(allocator: std.mem.Allocator, operation: []const u8, expected: []const u8, got: []const u8) ![]const u8 {
     return try allocator.print("{s} requires {s}, got {s}", .{ operation, expected, got });
 }
 
-/// Create a "block not found" error message
+/// Builds a "block not found" message: "Block '<name>' not found".
+///
+/// - `allocator`: Allocator the message is drawn from.
+/// - `name`: The block's name.
+/// - Returns: The message, owned by the caller.
 pub fn blockNotFoundMessage(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
     return try allocator.print("Block '{s}' not found", .{name});
 }
 
-/// Create a "macro not found" error message
+/// Builds a "macro not found" message: "Macro '<name>' not found".
+///
+/// - `allocator`: Allocator the message is drawn from.
+/// - `name`: The macro's name.
+/// - Returns: The message, owned by the caller.
 pub fn macroNotFoundMessage(allocator: std.mem.Allocator, name: []const u8) ![]const u8 {
     return try allocator.print("Macro '{s}' not found", .{name});
 }
 
-/// Create a "wrong argument count" error message
+/// Builds a wrong-argument-count message: "<name>() takes <expected> argument(s), <got> given".
+///
+/// - `allocator`: Allocator the message is drawn from.
+/// - `name`: The callable's name.
+/// - `expected`: Arguments it takes.
+/// - `got`: Arguments it was given.
+/// - Returns: The message, owned by the caller.
 pub fn wrongArgumentCountMessage(allocator: std.mem.Allocator, name: []const u8, expected: usize, got: usize) ![]const u8 {
     return try allocator.print("{s}() takes {d} argument(s), {d} given", .{ name, expected, got });
 }

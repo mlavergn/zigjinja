@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const runtime = zigjinja.runtime;
@@ -28,7 +27,7 @@ test "filter block" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "HELLO WORLD") != null);
+    try std.testing.expect(std.mem.find(u8, result, "HELLO WORLD") != null);
 }
 
 test "filter block with trim" {
@@ -54,5 +53,5 @@ test "filter block with trim" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try testing.expect(std.mem.find(u8, result, "hello world") != null);
+    try std.testing.expect(std.mem.find(u8, result, "hello world") != null);
 }

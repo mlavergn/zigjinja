@@ -29,31 +29,49 @@ const time = @import("time.zig");
 /// Use this to identify performance bottlenecks and track optimization progress.
 pub const RenderDiagnostics = struct {
     // Timing breakdown (nanoseconds)
+    /// Time spent parsing, in nanoseconds.
     parse_ns: u64 = 0,
+    /// Time spent compiling, in nanoseconds.
     compile_ns: u64 = 0,
+    /// Time spent rendering, in nanoseconds.
     render_ns: u64 = 0,
 
     // Allocation tracking
+    /// Allocations recorded.
     total_allocations: u64 = 0,
+    /// Bytes allocated, cumulative, frees not subtracted.
     total_bytes_allocated: u64 = 0,
+    /// Largest `current_memory` seen.
     peak_memory: u64 = 0,
+    /// Bytes outstanding (allocated minus freed).
     current_memory: u64 = 0,
 
     // Operation counts
+    /// Variable lookups performed.
     variable_lookups: u64 = 0,
+    /// Filters applied.
     filter_calls: u64 = 0,
+    /// Loop bodies executed.
     loop_iterations: u64 = 0,
+    /// Scopes pushed.
     scope_creations: u64 = 0,
+    /// Values copied.
     value_copies: u64 = 0,
+    /// Child contexts derived.
     context_derives: u64 = 0,
 
     // Bytecode stats (if used)
+    /// VM instructions executed.
     bytecode_instructions_executed: u64 = 0,
+    /// Whether the template compiled to bytecode.
     bytecode_generated: bool = false,
 
     // Internal timing state
+    /// Running parse timer, set between `startParse` and `endParse`.
     _parse_start: ?time.Timer = null,
+    /// Running compile timer, set between `startCompile` and `endCompile`.
     _compile_start: ?time.Timer = null,
+    /// Running render timer, set between `startRender` and `endRender`.
     _render_start: ?time.Timer = null,
 
     const Self = @This();
@@ -132,7 +150,9 @@ pub const RenderDiagnostics = struct {
         self.bytecode_instructions_executed += 1;
     }
 
-    /// Record an allocation
+    /// Records an allocation, raising `peak_memory` as needed.
+    ///
+    /// - `bytes`: Size of the allocation.
     pub fn recordAllocation(self: *Self, bytes: usize) void {
         self.total_allocations += 1;
         self.total_bytes_allocated += bytes;
@@ -140,7 +160,9 @@ pub const RenderDiagnostics = struct {
         self.peak_memory = @max(self.peak_memory, self.current_memory);
     }
 
-    /// Record a deallocation
+    /// Records a deallocation; `current_memory` saturates at zero.
+    ///
+    /// - `bytes`: Size of the freed block.
     pub fn recordDeallocation(self: *Self, bytes: usize) void {
         if (self.current_memory >= bytes) {
             self.current_memory -= bytes;
@@ -149,7 +171,13 @@ pub const RenderDiagnostics = struct {
         }
     }
 
-    /// Update allocation stats from a CountingAllocator
+    /// Overwrites the allocation figures with a `CountingAllocator`'s.
+    ///
+    /// `current_memory` is left as it was.
+    ///
+    /// - `alloc_count`: Allocations made.
+    /// - `total_bytes`: Bytes allocated, cumulative.
+    /// - `peak_bytes`: Peak bytes outstanding.
     pub fn updateFromAllocator(self: *Self, alloc_count: u64, total_bytes: u64, peak_bytes: u64) void {
         self.total_allocations = alloc_count;
         self.total_bytes_allocated = total_bytes;
@@ -161,23 +189,29 @@ pub const RenderDiagnostics = struct {
         self.* = Self{};
     }
 
-    /// Get total time across all phases
+    /// Reports the time spent across all three phases.
+    ///
+    /// - Returns: Parse plus compile plus render, in nanoseconds.
     pub fn totalTimeNs(self: *const Self) u64 {
         return self.parse_ns + self.compile_ns + self.render_ns;
     }
 
-    /// Get total time in microseconds
+    /// Reports the time spent across all three phases in microseconds.
+    ///
+    /// - Returns: `totalTimeNs` in microseconds, fractional.
     pub fn totalTimeUs(self: *const Self) f64 {
         return @as(f64, @floatFromInt(self.totalTimeNs())) / 1000.0;
     }
 
-    /// Calculate per-iteration overhead (if loop iterations > 0)
+    /// Reports render time divided by loop iterations.
+    ///
+    /// - Returns: Microseconds per iteration; null when no iteration was recorded.
     pub fn perIterationOverheadUs(self: *const Self) ?f64 {
         if (self.loop_iterations == 0) return null;
         return @as(f64, @floatFromInt(self.render_ns)) / @as(f64, @floatFromInt(self.loop_iterations)) / 1000.0;
     }
 
-    /// Print a formatted diagnostic report
+    /// Prints a formatted diagnostic report to standard error.
     pub fn report(self: *const Self) void {
         std.debug.print(
             \\
@@ -239,7 +273,9 @@ pub const RenderDiagnostics = struct {
         , .{});
     }
 
-    /// Print a compact one-line summary
+    /// Prints a compact one-line summary to standard error.
+    ///
+    /// - `name`: Label the line starts with.
     pub fn reportCompact(self: *const Self, name: []const u8) void {
         std.debug.print(
             "{s}: {d:.2}µs total | {d} allocs | {d} KB peak | loops:{d} vars:{d} filters:{d}\n",
@@ -255,7 +291,12 @@ pub const RenderDiagnostics = struct {
         );
     }
 
-    /// Export as JSON-compatible struct for logging
+    /// Serialises the diagnostics as a JSON object, for logging.
+    ///
+    /// Timings are in microseconds; memory figures are in bytes.
+    ///
+    /// - `allocator`: Allocator the document is drawn from.
+    /// - Returns: The JSON document, owned by the caller; fails only on allocation.
     pub fn toJson(self: *const Self, allocator: std.mem.Allocator) ![]const u8 {
         return try allocator.print(
             \\{{"timing":{{"parse_us":{d:.2},"compile_us":{d:.2},"render_us":{d:.2},"total_us":{d:.2}}},"memory":{{"allocations":{d},"bytes":{d},"peak":{d}}},"operations":{{"var_lookups":{d},"filter_calls":{d},"loop_iters":{d},"scope_creates":{d},"value_copies":{d},"ctx_derives":{d}}},"bytecode":{{"generated":{s},"instructions":{d}}}}}
@@ -282,17 +323,22 @@ pub const RenderDiagnostics = struct {
 /// Thread-local diagnostics for concurrent profiling
 pub threadlocal var current_diagnostics: ?*RenderDiagnostics = null;
 
-/// Set the current thread-local diagnostics
+/// Installs `diag` as this thread's active diagnostics.
+///
+/// - `diag`: Diagnostics the module-level `record*` helpers write to; must
+///   outlive the installation.
 pub fn setDiagnostics(diag: *RenderDiagnostics) void {
     current_diagnostics = diag;
 }
 
-/// Clear the current thread-local diagnostics
+/// Uninstalls this thread's active diagnostics.
 pub fn clearDiagnostics() void {
     current_diagnostics = null;
 }
 
-/// Get the current thread-local diagnostics (if set)
+/// Reports this thread's active diagnostics.
+///
+/// - Returns: The installed diagnostics, borrowed; null when none is set.
 pub fn getDiagnostics() ?*RenderDiagnostics {
     return current_diagnostics;
 }
@@ -346,7 +392,9 @@ pub inline fn recordBytecodeInstruction() void {
     }
 }
 
-// Tests
+// -----------------------------------------------------------------------------
+// Unit Tests
+
 test "RenderDiagnostics basic operations" {
     var diag = RenderDiagnostics{};
 

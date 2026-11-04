@@ -1,5 +1,4 @@
 const std = @import("std");
-const testing = std.testing;
 const zigjinja = @import("zigjinja");
 const environment = zigjinja.environment;
 const parser = zigjinja.parser;
@@ -27,19 +26,19 @@ test "autoescape block parses correctly with true" {
     }
 
     // Should have one autoescape statement
-    try testing.expect(template.body.items.len == 1);
+    try std.testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
-    try testing.expect(stmt.tag == .autoescape);
+    try std.testing.expect(stmt.tag == .autoescape);
 
     // Cast to Autoescape to check internals
     const autoescape_stmt: *nodes.Autoescape = @ptrCast(@alignCast(stmt));
 
     // Check that the enabled expression is a boolean literal (true)
-    try testing.expect(autoescape_stmt.enabled == .boolean_literal);
-    try testing.expect(autoescape_stmt.enabled.boolean_literal.value == true);
+    try std.testing.expect(autoescape_stmt.enabled == .boolean_literal);
+    try std.testing.expect(autoescape_stmt.enabled.boolean_literal.value == true);
 
     // Check that body has content
-    try testing.expect(autoescape_stmt.body.items.len == 1);
+    try std.testing.expect(autoescape_stmt.body.items.len == 1);
 }
 
 test "autoescape block parses correctly with false" {
@@ -62,13 +61,13 @@ test "autoescape block parses correctly with false" {
         allocator.destroy(template);
     }
 
-    try testing.expect(template.body.items.len == 1);
+    try std.testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
-    try testing.expect(stmt.tag == .autoescape);
+    try std.testing.expect(stmt.tag == .autoescape);
 
     const autoescape_stmt: *nodes.Autoescape = @ptrCast(@alignCast(stmt));
-    try testing.expect(autoescape_stmt.enabled == .boolean_literal);
-    try testing.expect(autoescape_stmt.enabled.boolean_literal.value == false);
+    try std.testing.expect(autoescape_stmt.enabled == .boolean_literal);
+    try std.testing.expect(autoescape_stmt.enabled.boolean_literal.value == false);
 }
 
 test "autoescape block parses with expression output inside" {
@@ -91,15 +90,15 @@ test "autoescape block parses with expression output inside" {
         allocator.destroy(template);
     }
 
-    try testing.expect(template.body.items.len == 1);
+    try std.testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
-    try testing.expect(stmt.tag == .autoescape);
+    try std.testing.expect(stmt.tag == .autoescape);
 
     const autoescape_stmt: *nodes.Autoescape = @ptrCast(@alignCast(stmt));
 
     // Body should have the {{ name }} expression output
-    try testing.expect(autoescape_stmt.body.items.len == 1);
-    try testing.expect(autoescape_stmt.body.items[0].tag == .output);
+    try std.testing.expect(autoescape_stmt.body.items.len == 1);
+    try std.testing.expect(autoescape_stmt.body.items[0].tag == .output);
 }
 
 test "autoescape block parses with mixed content" {
@@ -122,12 +121,12 @@ test "autoescape block parses with mixed content" {
         allocator.destroy(template);
     }
 
-    try testing.expect(template.body.items.len == 1);
+    try std.testing.expect(template.body.items.len == 1);
     const stmt = template.body.items[0];
-    try testing.expect(stmt.tag == .autoescape);
+    try std.testing.expect(stmt.tag == .autoescape);
 
     const autoescape_stmt: *nodes.Autoescape = @ptrCast(@alignCast(stmt));
 
     // Body should have: "Hello ", {{ name }}, "!"
-    try testing.expect(autoescape_stmt.body.items.len == 3);
+    try std.testing.expect(autoescape_stmt.body.items.len == 3);
 }

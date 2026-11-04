@@ -1,3 +1,4 @@
+//! The playground page and its vendored markdown renderer, embedded in the binary.
 const std = @import("std");
 
 /// The static assets the demo serves, embedded rather than read from disk.
@@ -34,11 +35,15 @@ pub const Page = struct {
     /// Named here rather than spelled at the response site so the page and its
     /// type cannot drift apart, and stated with a charset because a browser that
     /// guesses one will occasionally guess wrong.
+    ///
+    /// - Returns: The `Content-Type` value for `html`, a static string.
     pub fn contentType() []const u8 {
         return "text/html; charset=utf-8";
     }
 
     /// Reports the content type the renderer is served with.
+    ///
+    /// - Returns: The `Content-Type` value for `marked`, a static string.
     pub fn scriptContentType() []const u8 {
         return "text/javascript; charset=utf-8";
     }

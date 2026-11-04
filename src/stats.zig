@@ -67,7 +67,7 @@ pub const Stats = struct {
     /// The operations applied to each original, by its address.
     ops: std.AutoHashMapUnmanaged(usize, std.StringHashMapUnmanaged(void)) = .empty,
 
-    /// Create an empty record.
+    /// Creates an empty record.
     ///
     /// - `backing`: The allocator for the record's own memory.
     /// - Returns: The record; release it with `deinit`.
@@ -75,7 +75,7 @@ pub const Stats = struct {
         return .{ .arena = std.heap.ArenaAllocator.init(backing) };
     }
 
-    /// Free the record.
+    /// Frees the record and everything it recorded.
     pub fn deinit(self: *Self) void {
         self.arena.deinit();
     }
@@ -84,6 +84,7 @@ pub const Stats = struct {
     ///
     /// - `copy`: The value a read produced.
     /// - `of`: The value it was read from.
+    /// - Returns: Nothing; fails with `error.OutOfMemory` when the record cannot grow.
     pub fn alias(self: *Self, copy: value_mod.Value, of: value_mod.Value) std.mem.Allocator.Error!void {
         const c = address(copy) orelse return;
         const o = address(of) orelse return;
@@ -94,6 +95,7 @@ pub const Stats = struct {
     /// Mark `v` used: llama.cpp's `stats_t::mark_used(v)`.
     ///
     /// - `v`: The value the render used.
+    /// - Returns: Nothing; fails with `error.OutOfMemory` when the record cannot grow.
     pub fn markUsed(self: *Self, v: value_mod.Value) std.mem.Allocator.Error!void {
         const a = address(v) orelse return;
         try self.used.put(self.arena.allocator(), self.original(a), {});
@@ -103,6 +105,7 @@ pub const Stats = struct {
     /// `stats_t::mark_used(v, true)`.
     ///
     /// - `v`: The value the render used, all the way down.
+    /// - Returns: Nothing; fails with `error.OutOfMemory` when the record cannot grow.
     pub fn markUsedDeep(self: *Self, v: value_mod.Value) std.mem.Allocator.Error!void {
         try self.markUsed(v);
         switch (v) {
@@ -120,6 +123,7 @@ pub const Stats = struct {
     ///
     /// - `v`: The value operated on.
     /// - `name`: The operation; copied into the record.
+    /// - Returns: Nothing; fails with `error.OutOfMemory` when the record cannot grow.
     pub fn addOp(self: *Self, v: value_mod.Value, name: []const u8) std.mem.Allocator.Error!void {
         const a = address(v) orelse return;
         const allocator = self.arena.allocator();
@@ -162,6 +166,8 @@ pub const Stats = struct {
     /// `markUsed` on the active record, if any.
     ///
     /// - `v`: The value the render used.
+    /// - Returns: Nothing; fails with `error.OutOfMemory` when the active record cannot
+    ///   grow, never when none is installed.
     pub inline fn activeUsed(v: value_mod.Value) std.mem.Allocator.Error!void {
         if (active) |record| {
             @branchHint(.unlikely);
@@ -172,6 +178,8 @@ pub const Stats = struct {
     /// `markUsedDeep` on the active record, if any.
     ///
     /// - `v`: The value the render used, all the way down.
+    /// - Returns: Nothing; fails with `error.OutOfMemory` when the active record cannot
+    ///   grow, never when none is installed.
     pub inline fn activeUsedDeep(v: value_mod.Value) std.mem.Allocator.Error!void {
         if (active) |record| {
             @branchHint(.unlikely);
@@ -183,6 +191,8 @@ pub const Stats = struct {
     ///
     /// - `v`: The value operated on.
     /// - `name`: The operation.
+    /// - Returns: Nothing; fails with `error.OutOfMemory` when the active record cannot
+    ///   grow, never when none is installed.
     pub inline fn activeOp(v: value_mod.Value, name: []const u8) std.mem.Allocator.Error!void {
         if (active) |record| {
             @branchHint(.unlikely);
@@ -195,6 +205,8 @@ pub const Stats = struct {
     ///
     /// - `copy`: The value a read produced.
     /// - `of`: The value it was read from.
+    /// - Returns: Nothing; fails with `error.OutOfMemory` when the active record cannot
+    ///   grow, never when none is installed.
     pub inline fn activeAlias(copy: value_mod.Value, of: value_mod.Value) std.mem.Allocator.Error!void {
         if (active) |record| {
             @branchHint(.unlikely);
