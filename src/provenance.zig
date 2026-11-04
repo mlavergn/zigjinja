@@ -46,8 +46,13 @@ pub const open: u8 = 0x1e;
 pub const open_token: u8 = 0x1d;
 /// Closes either run in rendered text.
 pub const close: u8 = 0x1f;
+/// Stands for an empty template run in rendered text. llama.cpp keeps an
+/// empty string as a part of its own wherever it is not next to another of
+/// its kind -- a `bos_token` of "" before message text, say -- so one has to
+/// survive output to be told apart from no part at all.
+pub const empty_template: u8 = 0x1c;
 /// Every sentinel byte; input bound to a template must not contain them.
-pub const sentinels = [_]u8{ open_token, open, close };
+pub const sentinels = [_]u8{ open_token, open, close, empty_template };
 
 /// The render's provenance record, or null when nobody asked for one.
 ///
@@ -187,13 +192,23 @@ pub const Provenance = struct {
 
     /// Writes `bytes` to rendered output with its input runs between the
     /// sentinels.
+    ///
+    /// An empty run of either kind goes out too, as llama.cpp keeps an empty
+    /// part: an input one between the sentinels, a template one -- and an
+    /// unmarked empty string -- as `empty_template`.
     pub fn encode(self: *const Self, out: *std.ArrayList(u8), allocator: std.mem.Allocator, bytes: []const u8) !void {
-        const parts = self.partsOf(bytes) orelse return out.appendSlice(allocator, bytes);
+        const parts = self.partsOf(bytes) orelse {
+            if (bytes.len == 0) return out.append(allocator, empty_template);
+            return out.appendSlice(allocator, bytes);
+        };
         var at: usize = 0;
         for (parts) |part| {
             const run = bytes[at..][0..part.len];
             at += part.len;
-            if (run.len == 0) continue;
+            if (run.len == 0 and !part.input) {
+                try out.append(allocator, empty_template);
+                continue;
+            }
             if (part.input) try out.append(allocator, if (part.token) open_token else open);
             try out.appendSlice(allocator, run);
             if (part.input) try out.append(allocator, close);
@@ -208,7 +223,11 @@ pub const Provenance = struct {
     /// Return: the text without sentinels, stored here with its parts when it
     /// held any input; otherwise `text` itself, which then needs none.
     /// `error.Unbalanced` when the sentinels do not pair up.
+    ///
+    /// Empty text with no sentinel is a string of no parts -- llama.cpp's
+    /// gathering of nothing -- so that it outputs no part either.
     pub fn decode(self: *Self, text: []const u8) ![]const u8 {
+        if (text.len == 0) return self.mark("", &.{});
         if (std.mem.findAny(u8, text, &sentinels) == null) return text;
         const allocator = self.arena.allocator();
         var bytes: std.ArrayList(u8) = .empty;
@@ -216,6 +235,15 @@ pub const Provenance = struct {
         var current: Part = .{ .len = 0, .input = false };
         var run_start: usize = 0;
         for (text) |ch| {
+            if (ch == empty_template) {
+                if (current.input) return error.Unbalanced;
+                current.len = bytes.items.len - run_start;
+                try Self.appendRun(allocator, &parts, current);
+                try Self.appendEmptyTemplate(allocator, &parts);
+                run_start = bytes.items.len;
+                current = .{ .len = 0, .input = false };
+                continue;
+            }
             const opening = ch == open or ch == open_token;
             if (opening or ch == close) {
                 if (opening == current.input) return error.Unbalanced;
@@ -265,10 +293,22 @@ pub const Provenance = struct {
 
     /// Appends a run, merging it into the previous one when it is the same
     /// kind -- llama.cpp's `gather_string_parts`, which is what rendered
-    /// output goes through. A token run is kept apart from the input around
-    /// it, so the caller can still find it.
+    /// output goes through, and which merges an empty part into a
+    /// neighbour of its kind but keeps one between two of the other kind. A
+    /// token run is kept apart from the input around it, so the caller can
+    /// still find it.
+    ///
+    /// An empty template run is dropped here: in rendered text it is only
+    /// the gap before an opening sentinel or after a closing one. One a
+    /// value held goes out as `empty_template`, which
+    /// `appendEmptyTemplate` keeps. An empty input run is kept.
+    fn appendEmptyTemplate(allocator: std.mem.Allocator, parts: *std.ArrayList(Part)) !void {
+        if (parts.items.len > 0 and !parts.items[parts.items.len - 1].input) return;
+        try parts.append(allocator, .{ .len = 0, .input = false });
+    }
+
     fn appendRun(allocator: std.mem.Allocator, parts: *std.ArrayList(Part), run: Part) !void {
-        if (run.len == 0) return;
+        if (run.len == 0 and !run.input) return;
         if (parts.items.len > 0) {
             const last = &parts.items[parts.items.len - 1];
             if (last.input == run.input and !last.token and !run.token) {
@@ -320,4 +360,54 @@ test "encode and decode round-trip, merging runs" {
     try std.testing.expectEqual(Part{ .len = 2, .input = true }, parts[0]);
 
     try std.testing.expectError(error.Unbalanced, record.decode("\x1ea"));
+}
+
+test "an empty input run survives output, as llama.cpp's empty part does" {
+    var record = Provenance.init(std.testing.allocator);
+    defer record.deinit();
+
+    const empty = try record.markInput("");
+    const joined = (try record.concat(&.{ "<a>", empty, "<b>" })).?;
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(std.testing.allocator);
+    try record.encode(&out, std.testing.allocator, joined);
+    try std.testing.expectEqualStrings("<a>\x1e\x1f<b>", out.items);
+
+    const back = try record.decode(out.items);
+    try std.testing.expectEqualStrings("<a><b>", back);
+    const parts = record.partsOf(back).?;
+    try std.testing.expectEqual(@as(usize, 3), parts.len);
+    try std.testing.expectEqual(Part{ .len = 0, .input = true }, parts[1]);
+
+    // next to input it merges away; alone it is the only part
+    const merged = try record.decode("\x1e\x1f\x1ex\x1f");
+    try std.testing.expectEqual(@as(usize, 1), record.partsOf(merged).?.len);
+    const alone = try record.decode("\x1e\x1f");
+    try std.testing.expectEqual(@as(usize, 1), record.partsOf(alone).?.len);
+}
+
+test "an empty template run survives output between input, and empty text is no part" {
+    var record = Provenance.init(std.testing.allocator);
+    defer record.deinit();
+
+    var out: std.ArrayList(u8) = .empty;
+    defer out.deinit(std.testing.allocator);
+    try record.encode(&out, std.testing.allocator, "");
+    try record.encode(&out, std.testing.allocator, try record.markInput("x"));
+    try std.testing.expectEqualStrings("\x1c\x1ex\x1f", out.items);
+    const back = try record.decode(out.items);
+    const parts = record.partsOf(back).?;
+    try std.testing.expectEqual(@as(usize, 2), parts.len);
+    try std.testing.expectEqual(Part{ .len = 0, .input = false }, parts[0]);
+
+    // next to template text it merges away
+    const merged = try record.decode("a\x1cb");
+    try std.testing.expectEqualStrings("ab", merged);
+    try std.testing.expectEqual(@as(usize, 1), record.partsOf(merged).?.len);
+
+    const nothing = try record.decode("");
+    try std.testing.expectEqual(@as(usize, 0), record.partsOf(nothing).?.len);
+    out.clearRetainingCapacity();
+    try record.encode(&out, std.testing.allocator, nothing);
+    try std.testing.expectEqualStrings("", out.items);
 }
