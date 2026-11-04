@@ -2243,12 +2243,24 @@ pub const BuiltinFilters = struct {
         _ = args;
         _ = kwargs;
         _ = ctx;
-        _ = env;
 
         // If already escaped, return as-is
         if (val.isEscaped()) {
             return try val.deepCopy(allocator);
         }
+
+        // llama.cpp has no markup: each type's `safe` builtin (value.cpp)
+        // gives a string back -- a string itself, so its input marks travel
+        // (`"Use '"|safe + name`); none, a boolean and a float as their
+        // `string`, an integer as JSON, an undefined as "".
+        if (llamaMode(env)) switch (val) {
+            .string => return try val.deepCopy(allocator),
+            .null, .boolean => return Value{ .string = try llama_repr.LlamaRepr.asString(allocator, val) },
+            .float => |f| return Value{ .string = try llama_repr.LlamaRepr.floatRepr(allocator, f) },
+            .integer => |i| return Value{ .string = try std.fmt.allocPrint(allocator, "{d}", .{i}) },
+            .undefined => return Value{ .string = try allocator.dupe(u8, "") },
+            else => {},
+        };
 
         // Convert to string and mark as safe
         const str = try val.toString(allocator);
@@ -2294,9 +2306,11 @@ pub const BuiltinFilters = struct {
         _ = ctx;
 
         // Under llama_cpp_semantics a container, none or a boolean is
-        // written as llama.cpp's `as_string` writes it: `{'k': 'v'}`, `None`, `True`.
+        // written as llama.cpp's `as_string` writes it: `{'k': 'v'}`, `None`,
+        // `True`; a float as its `string` builtin does, Python's `str()`.
         if (llamaMode(env)) switch (val) {
-            .list, .dict, .null, .boolean, .float => return Value{ .string = try llama_repr.LlamaRepr.asString(allocator, val) },
+            .list, .dict, .null, .boolean => return Value{ .string = try llama_repr.LlamaRepr.asString(allocator, val) },
+            .float => |f| return Value{ .string = try llama_repr.LlamaRepr.floatRepr(allocator, f) },
             else => {},
         };
         const str = try val.toString(allocator);

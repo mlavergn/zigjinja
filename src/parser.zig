@@ -1424,20 +1424,41 @@ pub const Parser = struct {
 
         _ = self.stream.next();
 
-        // Extract string value (remove quotes)
-        const token_value = token.value;
-        var value: []const u8 = token_value;
+        const string_lit = try self.allocator.create(nodes.StringLiteral);
+        errdefer self.allocator.destroy(string_lit);
+        string_lit.* = try nodes.StringLiteral.init(self.allocator, unquote(token.value), token.lineno, token.filename);
+        errdefer string_lit.deinit(self.allocator);
+
+        // Adjacent literals are one string, as in Python and Jinja2:
+        // `'a' 'b'` is `'ab'` (llama.cpp's parser joins them too).
+        while (true) {
+            const mark = self.stream.cursor;
+            self.skipWhitespace();
+            const next = self.stream.current() orelse break;
+            if (next.kind != .STRING) {
+                self.stream.cursor = mark;
+                break;
+            }
+            _ = self.stream.next();
+            var more = try nodes.StringLiteral.init(self.allocator, unquote(next.value), next.lineno, next.filename);
+            defer more.deinit(self.allocator);
+            const joined = try std.mem.concat(self.allocator, u8, &.{ string_lit.value, more.value });
+            self.allocator.free(string_lit.value);
+            string_lit.value = joined;
+        }
+
+        return nodes.Expression{ .string_literal = string_lit };
+    }
+
+    /// A string token's text without its quotes.
+    fn unquote(token_value: []const u8) []const u8 {
         if (token_value.len >= 2 and
             ((token_value[0] == '\'' and token_value[token_value.len - 1] == '\'') or
                 (token_value[0] == '"' and token_value[token_value.len - 1] == '"')))
         {
-            value = token_value[1 .. token_value.len - 1];
+            return token_value[1 .. token_value.len - 1];
         }
-
-        const string_lit = try self.allocator.create(nodes.StringLiteral);
-        string_lit.* = try nodes.StringLiteral.init(self.allocator, value, token.lineno, token.filename);
-
-        return nodes.Expression{ .string_literal = string_lit };
+        return token_value;
     }
 
     /// Parse integer literal

@@ -1606,6 +1606,8 @@ pub const Compiler = struct {
             var val = try self.visitExpression(val_expr, frame, ctx);
             errdefer val.deinit(self.allocator);
             try dict_ptr.set(key, val);
+            // llama.cpp keeps a float key a float, which `tojson` writes as one.
+            if (self.environment.llama_cpp_semantics and key_val == .float) try dict_ptr.setFloatKey(key, key_val.float);
         }
         return value_mod.Value{ .dict = dict_ptr };
     }
@@ -1776,9 +1778,17 @@ pub const Compiler = struct {
             // Check timeout at each iteration to detect infinite loops
             try self.checkTimeout();
 
+            // llama.cpp runs each iteration in its own scope (`for_statement`'s
+            // `loop_scope`, runtime.cpp, v0.7.0): a `set` in the body reaches
+            // neither the next iteration nor the code after the loop. Jinja2's
+            // loop frame is one for the whole loop.
+            var iteration_frame = Frame.init("for_iteration", &loop_frame, self.allocator);
+            defer iteration_frame.deinit();
+            const body_frame = if (self.environment.llama_cpp_semantics) &iteration_frame else &loop_frame;
+
             // Set loop variable (deep copy - still needed for proper ownership)
             const current_item = opt_loop.getCurrentItem();
-            try self.bindLoopTarget(node.target, current_item, &loop_frame);
+            try self.bindLoopTarget(node.target, current_item, body_frame);
 
             // Execute body statements
             var should_break = false;
@@ -1787,7 +1797,7 @@ pub const Compiler = struct {
             for (node.body.items) |stmt| {
                 // Pass original ctx - no derived context needed
                 // loop.* attributes are resolved via frame.opt_loop in visitGetattr
-                const stmt_output = self.visitStatement(stmt, &loop_frame, ctx) catch |err| {
+                const stmt_output = self.visitStatement(stmt, body_frame, ctx) catch |err| {
                     if (err == exceptions.TemplateError.ContinueError) {
                         should_continue = true;
                         break;

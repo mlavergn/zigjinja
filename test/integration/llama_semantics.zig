@@ -177,9 +177,45 @@ test "tojson keeps insertion order and takes Hugging Face's arguments" {
         .{ .source = "{{ {'b': 1, 'a': 2} | tojson(indent=2) }}", .expected = "{\n  \"b\": 1,\n  \"a\": 2\n}" },
         .{ .source = "{{ ['x', 'y'] | tojson(separators=(',', ':')) }}", .expected = "[\"x\",\"y\"]" },
         .{ .source = "{{ '\xc3\xa9' | tojson(ensure_ascii=true) }}", .expected = "\"\\u00e9\"" },
-        .{ .source = "{{ 1000000.0 | tojson }}", .expected = "1e+06" },
+        .{ .source = "{{ 1000000.0 | tojson }}", .expected = "1000000.0" },
     });
     try expectRaises(&.{"{{ {'b': 1} | tojson(sort_keys=true) }}"});
+}
+
+test "a float writes as Python does: string and safe as str(), tojson as json.dumps" {
+    try expectRenders(&.{
+        // its `as_string` stays std::to_string, trailing zeros trimmed
+        .{ .source = "{{ '' ~ (1.0 / 3.0) ~ '|' ~ ('1e23' | float) ~ '|' ~ 0.00001 }}", .expected = "0.333333|99999999999999991611392.0|0.00001" },
+        .{ .source = "{{ (1.0 / 3.0) | string }}|{{ 0.00001 | string }}|{{ ('1e16' | float) | safe }}|{{ ('1e15' | float) | string }}", .expected = "0.3333333333333333|1e-05|1e+16|1000000000000000.0" },
+        .{ .source = "{{ ('nan' | float) | string }}|{{ ('-inf' | float) | safe }}|{{ 5 | float | string }}", .expected = "nan|-inf|5.0" },
+        .{ .source = "{{ [0.1 + 0.2, ('nan' | float), ('inf' | float), ('-inf' | float), 1e-5 * 1.0] | tojson }}", .expected = "[0.30000000000000004, NaN, Infinity, -Infinity, 1e-05]" },
+        // a float key stays a float
+        .{ .source = "{{ {0.5: 'a', ('1e-5' | float): 'b', ('nan' | float): 'c', 'k': 1.5} | tojson }}", .expected = "{\"0.5\": \"a\", \"1e-05\": \"b\", \"NaN\": \"c\", \"k\": 1.5}" },
+        .{ .source = "{% set d = {('1e-5' | float): 'b'} %}{% set e = [d] %}{{ e | tojson }}{{ d | string }}", .expected = "[{\"1e-05\": \"b\"}]{0.00001: 'b'}" },
+    });
+}
+
+test "safe gives a string back, as each type's builtin writes it" {
+    try expectRenders(&.{
+        .{ .source = "[{{ none | safe }}][{{ true | safe }}][{{ 5 | safe }}][{{ 0.5 | safe }}][{{ ('a' | safe) + 'b' }}][{{ (none | safe) ~ '.' }}]", .expected = "[None][True][5][0.5][ab][None.]" },
+    });
+}
+
+test "adjacent string literals are one string" {
+    try expectRenders(&.{
+        .{ .source = "{{ 'a' 'b' }}", .expected = "ab" },
+        .{ .source = "{{ 'x' + 'a'\n  \"b\" ~ 'c' }}|{{ ('p' 'q') | upper }}", .expected = "xabc|PQ" },
+    });
+}
+
+test "each loop iteration has its own scope, a namespace is shared" {
+    try expectRenders(&.{
+        .{ .source = "{% set x = 'o' %}{% for i in [1, 2, 3] %}{{ x }}{% set x = i %}{{ x }}{% endfor %}{{ x }}", .expected = "o1o2o3o" },
+        .{ .source = "{% for i in [1, 2] %}{{ 'y' if y is defined else 'n' }}{% set y = i %}{% endfor %}{{ 'y' if y is defined else 'n' }}", .expected = "nnn" },
+        .{ .source = "{% set ns = namespace(n=0) %}{% for i in [1, 2, 3] %}{% set ns.n = ns.n + i %}{% endfor %}{{ ns.n }}", .expected = "6" },
+        .{ .source = "{% for i in [1, 2] %}{% for j in [1, 2] %}{{ z | default('-') }}{% set z = j %}{% endfor %}{% endfor %}", .expected = "----" },
+        .{ .source = "{% for i in [] %}{% else %}{% set e = 1 %}{% endfor %}{{ e }}", .expected = "1" },
+    });
 }
 
 test "sort compares numbers as numbers and anything with a string as strings" {

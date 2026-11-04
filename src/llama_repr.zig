@@ -233,52 +233,149 @@ pub const LlamaRepr = struct {
         if (std.math.isNan(f)) return out.appendSlice(allocator, "nan");
         if (std.math.isInf(f)) return out.appendSlice(allocator, if (f < 0) "-inf" else "inf");
         const start = out.items.len;
-        try out.print(allocator, "{d:.6}", .{f});
+        try appendFixed6(out, allocator, f);
         trimFraction(out, start);
         if (out.items[out.items.len - 1] == '.') try out.append(allocator, '0');
     }
 
-    /// A double as `std::ostream` writes it by default: C's `%g`, six
-    /// significant digits, trailing zeros dropped, an exponent below -4 or at
-    /// least 6 written `e+XX`.
-    fn appendShortest(out: *std.ArrayList(u8), allocator: std.mem.Allocator, f: f64) Error!void {
-        if (std.math.isNan(f)) return out.appendSlice(allocator, if (std.math.signbit(f)) "-nan" else "nan");
-        if (std.math.isInf(f)) return out.appendSlice(allocator, if (f < 0) "-inf" else "inf");
-        if (f == 0) return out.appendSlice(allocator, if (std.math.signbit(f)) "-0" else "0");
-        // Rounded to six significant digits, the exponent decides the style.
-        const start = out.items.len;
-        try out.print(allocator, "{e:.5}", .{f});
-        const e_at = start + std.mem.indexOfScalar(u8, out.items[start..], 'e').?;
-        const exp = parseExponent(out.items[e_at + 1 ..]);
-        if (exp < -4 or exp >= 6) {
-            out.shrinkRetainingCapacity(e_at);
-            trimFraction(out, start);
-            if (out.items[out.items.len - 1] == '.') out.shrinkRetainingCapacity(out.items.len - 1);
-            const abs_exp: u32 = @intCast(if (exp < 0) -exp else exp);
-            try out.print(allocator, "e{c}{d:0>2}", .{ @as(u8, if (exp < 0) '-' else '+'), abs_exp });
-            return;
+    /// A finite double as C's `%f` writes it: its exact value rounded to six
+    /// decimals, a tie to even, every integer digit exact (`1e23` is
+    /// `99999999999999991611392.000000`). Zig's `{d:.6}` rounds the shortest
+    /// digits instead, which differs past 2^53 and on ties.
+    fn appendFixed6(out: *std.ArrayList(u8), allocator: std.mem.Allocator, f: f64) Error!void {
+        const bits: u64 = @bitCast(f);
+        if (bits >> 63 != 0) try out.append(allocator, '-');
+        const biased: i32 = @intCast((bits >> 52) & 0x7ff);
+        const frac = bits & ((@as(u64, 1) << 52) - 1);
+        // f = m * 2^e
+        const m: u64 = if (biased == 0) frac else frac | (@as(u64, 1) << 52);
+        const e: i32 = if (biased == 0) -1074 else biased - 1075;
+        if (e >= 0) {
+            try appendShiftedInteger(out, allocator, m, @intCast(e));
+            return out.appendSlice(allocator, ".000000");
         }
-        out.shrinkRetainingCapacity(start);
-        const precision: usize = @intCast(5 - exp);
-        switch (precision) {
-            inline 0...9 => |p| try out.print(allocator, "{d:." ++ std.fmt.comptimePrint("{d}", .{p}) ++ "}", .{f}),
-            else => unreachable,
+        // m * 10^6 / 2^s, rounded half to even: m < 2^53, so the product fits 73 bits.
+        const s: u32 = @intCast(-e);
+        const scaled: u128 = @as(u128, m) * 1_000_000;
+        var q: u128 = 0;
+        if (s < 128) {
+            const shift: u7 = @intCast(s);
+            q = scaled >> shift;
+            const r = scaled & ((@as(u128, 1) << shift) - 1);
+            const half = @as(u128, 1) << @intCast(s - 1);
+            if (r > half or (r == half and q & 1 == 1)) q += 1;
         }
-        trimFraction(out, start);
-        if (out.items[out.items.len - 1] == '.') out.shrinkRetainingCapacity(out.items.len - 1);
+        try out.print(allocator, "{d}.{d:0>6}", .{ q / 1_000_000, @as(u32, @intCast(q % 1_000_000)) });
     }
 
-    /// The exponent `{e}` formatting wrote: an optional sign, then digits.
-    fn parseExponent(digits: []const u8) i32 {
-        var rest = digits;
-        var negative = false;
-        if (rest.len > 0 and (rest[0] == '-' or rest[0] == '+')) {
-            negative = rest[0] == '-';
-            rest = rest[1..];
+    /// `m * 2^e` in decimal, exactly: base-10^9 limbs doubled 29 bits at a
+    /// time. A double's integer part has at most 309 digits.
+    fn appendShiftedInteger(out: *std.ArrayList(u8), allocator: std.mem.Allocator, m: u64, e: u32) Error!void {
+        const base: u64 = 1_000_000_000;
+        var limbs: [40]u64 = undefined; // least significant first
+        var n: usize = 0;
+        var v = m;
+        while (true) {
+            limbs[n] = v % base;
+            n += 1;
+            v /= base;
+            if (v == 0) break;
         }
-        var exp: i32 = 0;
-        for (rest) |c| exp = exp * 10 + (c - '0');
-        return if (negative) -exp else exp;
+        var left = e;
+        while (left > 0) {
+            const k: u6 = @intCast(@min(left, 29));
+            left -= k;
+            var carry: u64 = 0;
+            for (limbs[0..n]) |*limb| {
+                const x = (limb.* << k) + carry;
+                limb.* = x % base;
+                carry = x / base;
+            }
+            while (carry > 0) {
+                limbs[n] = carry % base;
+                n += 1;
+                carry /= base;
+            }
+        }
+        try out.print(allocator, "{d}", .{limbs[n - 1]});
+        var i = n - 1;
+        while (i > 0) {
+            i -= 1;
+            try out.print(allocator, "{d:0>9}", .{limbs[i]});
+        }
+    }
+
+    /// Write `f` as llama.cpp's `float_repr` (value.cpp) does, which is
+    /// Python's `repr()` and `str()` of a float: the shortest digits that
+    /// read back as `f`, fixed for 1e-4 <= |f| < 1e16 and `d.ddde+XX`
+    /// otherwise, `nan`, `inf` and `-inf` as themselves. A float's `string`
+    /// and `safe` write this.
+    ///
+    /// - `allocator`: Owns the returned string.
+    /// - `f`: The double.
+    /// - Returns: The string, owned by the caller.
+    pub fn floatRepr(allocator: std.mem.Allocator, f: f64) Error![]u8 {
+        var out: std.ArrayList(u8) = .empty;
+        errdefer out.deinit(allocator);
+        try appendFloatRepr(&out, allocator, f);
+        return out.toOwnedSlice(allocator);
+    }
+
+    fn appendFloatRepr(out: *std.ArrayList(u8), allocator: std.mem.Allocator, f: f64) Error!void {
+        if (std.math.isNan(f)) return out.appendSlice(allocator, "nan");
+        if (std.math.isInf(f)) return out.appendSlice(allocator, if (f < 0) "-inf" else "inf");
+        // The shortest digits that read back, the closest of them to `f`:
+        // what float_repr's search over `%.*e` and `strtod` finds.
+        var buf: [std.fmt.float.min_buffer_size]u8 = undefined;
+        // a buffer of `min_buffer_size` always fits; the error cannot arise
+        const sci = std.fmt.float.render(&buf, @abs(f), .{ .mode = .scientific }) catch return exceptions.TemplateError.RuntimeError;
+        const e_at = std.mem.indexOfScalar(u8, sci, 'e').?;
+        var digit_buf: [32]u8 = undefined;
+        var n: usize = 0;
+        for (sci[0..e_at]) |c| {
+            if (c < '0' or c > '9') continue;
+            digit_buf[n] = c;
+            n += 1;
+        }
+        while (n > 1 and digit_buf[n - 1] == '0') n -= 1;
+        const digits = digit_buf[0..n];
+        const exp10 = std.fmt.parseInt(i32, sci[e_at + 1 ..], 10) catch return exceptions.TemplateError.RuntimeError;
+
+        // fixed notation for 1e-4 <= |f| < 1e16, else d.ddde+XX
+        const point = exp10 + 1; // digits before the decimal point
+        if (std.math.signbit(f)) try out.append(allocator, '-');
+        if (point > -4 and point <= 16) {
+            if (point <= 0) {
+                try out.appendSlice(allocator, "0.");
+                try out.appendNTimes(allocator, '0', @intCast(-point));
+                try out.appendSlice(allocator, digits);
+            } else if (point >= n) {
+                try out.appendSlice(allocator, digits);
+                try out.appendNTimes(allocator, '0', @as(usize, @intCast(point)) - n);
+                try out.appendSlice(allocator, ".0");
+            } else {
+                const p: usize = @intCast(point);
+                try out.appendSlice(allocator, digits[0..p]);
+                try out.append(allocator, '.');
+                try out.appendSlice(allocator, digits[p..]);
+            }
+        } else {
+            try out.append(allocator, digits[0]);
+            if (n > 1) {
+                try out.append(allocator, '.');
+                try out.appendSlice(allocator, digits[1..]);
+            }
+            try out.print(allocator, "e{c}{d:0>2}", .{ @as(u8, if (exp10 < 0) '-' else '+'), @abs(exp10) });
+        }
+    }
+
+    /// llama.cpp's `float_json` (value.cpp): a float as Python's
+    /// `json.dumps` writes it, `NaN`, `Infinity` and `-Infinity` -- which are
+    /// not JSON -- and `float_repr` otherwise.
+    fn appendFloatJson(out: *std.ArrayList(u8), allocator: std.mem.Allocator, f: f64) Error!void {
+        if (std.math.isNan(f)) return out.appendSlice(allocator, "NaN");
+        if (std.math.isInf(f)) return out.appendSlice(allocator, if (f < 0) "-Infinity" else "Infinity");
+        return appendFloatRepr(out, allocator, f);
     }
 
     fn appendString(out: *std.ArrayList(u8), allocator: std.mem.Allocator, v: value_mod.Value) Error!void {
@@ -303,7 +400,7 @@ pub const LlamaRepr = struct {
                 var i: usize = 0;
                 while (it.next()) |e| : (i += 1) {
                     if (i > 0) try out.appendSlice(allocator, ", ");
-                    try appendRepr(out, allocator, .{ .string = e.key_ptr.* });
+                    if (d.floatKey(e.key_ptr.*)) |f| try appendFloat(out, allocator, f) else try appendRepr(out, allocator, .{ .string = e.key_ptr.* });
                     try out.appendSlice(allocator, ": ");
                     try appendRepr(out, allocator, e.value_ptr.*);
                 }
@@ -357,7 +454,7 @@ pub const LlamaRepr = struct {
             .null, .undefined => try out.appendSlice(allocator, "null"),
             .boolean => |b| try out.appendSlice(allocator, if (b) "true" else "false"),
             .integer => |i| try out.print(allocator, "{d}", .{i}),
-            .float => |f| try appendShortest(out, allocator, f),
+            .float => |f| try appendFloatJson(out, allocator, f),
             .string => |s| try appendJsonString(out, allocator, s),
             .markup => |m| try appendJsonString(out, allocator, m.content),
             .list => |l| {
@@ -383,7 +480,13 @@ pub const LlamaRepr = struct {
                     var i: usize = 0;
                     while (it.next()) |e| : (i += 1) {
                         if (indent > 0) try appendIndent(out, allocator, lvl * indent + indent);
-                        try appendJsonString(out, allocator, e.key_ptr.*);
+                        if (d.floatKey(e.key_ptr.*)) |f| {
+                            // a float key as `float_json` writes it, then quoted
+                            var key: std.ArrayList(u8) = .empty;
+                            defer key.deinit(allocator);
+                            try appendFloatJson(&key, allocator, f);
+                            try appendJsonString(out, allocator, key.items);
+                        } else try appendJsonString(out, allocator, e.key_ptr.*);
                         try out.appendSlice(allocator, key_sep);
                         try appendJson(out, allocator, e.value_ptr.*, lvl + 1, indent, item_sep, key_sep);
                         if (i < n - 1) try out.appendSlice(allocator, item_sep);
@@ -476,11 +579,30 @@ test "a mapping writes as Python would, and as JSON in order" {
     try std.testing.expectEqualStrings("{\"z\": \"it's\", \"a\": null, \"f\": 2.5}", try LlamaRepr.json(allocator, .{ .dict = d }, -1, ", ", ": "));
     try std.testing.expectEqualStrings("\"\\u00e9\"", try LlamaRepr.ensureAscii(allocator, "\"\xc3\xa9\""));
     var out: std.ArrayList(u8) = .empty;
-    for ([_]f64{ 0.1, 100000, 1000000, 0.0001, 0.00001, 3.14159265, 1e300, -2.5 }) |f| {
-        try LlamaRepr.appendShortest(&out, allocator, f);
+    for ([_]f64{ 0.1, 100000, 1e16, 0.0001, 0.00001, 3.14159265, 1e300, -2.5, std.math.nan(f64), -std.math.inf(f64) }) |f| {
+        try LlamaRepr.appendFloatJson(&out, allocator, f);
         try out.append(allocator, ' ');
     }
-    try std.testing.expectEqualStrings("0.1 100000 1e+06 0.0001 1e-05 3.14159 1e+300 -2.5 ", out.items);
+    try std.testing.expectEqualStrings("0.1 100000.0 1e+16 0.0001 1e-05 3.14159265 1e+300 -2.5 NaN -Infinity ", out.items);
+}
+
+test "a float's repr is Python's: shortest digits, fixed for 1e-4 <= |f| < 1e16" {
+    var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena_state.deinit();
+    const allocator = arena_state.allocator();
+    const Pair = struct { f: f64, s: []const u8 };
+    for ([_]Pair{
+        .{ .f = 0.0, .s = "0.0" },                               .{ .f = -0.0, .s = "-0.0" },
+        .{ .f = 1.0, .s = "1.0" },                               .{ .f = 0.30000000000000004, .s = "0.30000000000000004" },
+        .{ .f = 1e-4, .s = "0.0001" },                           .{ .f = 9.9999e-5, .s = "9.9999e-05" },
+        .{ .f = 1e15, .s = "1000000000000000.0" },               .{ .f = 1e16, .s = "1e+16" },
+        .{ .f = 9999999999999998.0, .s = "9999999999999998.0" }, .{ .f = 123456789012345678.0, .s = "1.2345678901234568e+17" },
+        .{ .f = 5e-324, .s = "5e-324" },                         .{ .f = 1.7976931348623157e308, .s = "1.7976931348623157e+308" },
+        .{ .f = 1e23, .s = "1e+23" },                            .{ .f = -1.5, .s = "-1.5" },
+        .{ .f = std.math.inf(f64), .s = "inf" },                 .{ .f = std.math.nan(f64), .s = "nan" },
+    }) |p| {
+        try std.testing.expectEqualStrings(p.s, try LlamaRepr.floatRepr(allocator, p.f));
+    }
 }
 
 test "an undefined has llama.cpp's builtins and no others" {
@@ -510,9 +632,10 @@ test "a float writes as std::to_string does, trailing zeros trimmed" {
     defer arena_state.deinit();
     const allocator = arena_state.allocator();
     var out: std.ArrayList(u8) = .empty;
-    for ([_]f64{ 2.0, 2.5, 0.1, 1e20, -0.25, 1234567.0 }) |f| {
+    for ([_]f64{ 2.0, 2.5, 0.1, 1e20, -0.25, 1234567.0, 1e23, 0.0078125, 0.0234375, -1e-300, 0.0000005 }) |f| {
         try LlamaRepr.appendFloat(&out, allocator, f);
         try out.append(allocator, ' ');
     }
-    try std.testing.expectEqualStrings("2.0 2.5 0.1 100000000000000000000.0 -0.25 1234567.0 ", out.items);
+    // %f rounds the exact value, a tie to even: 1e23 is 99999999999999991611392, 1/128 is 0.0078125
+    try std.testing.expectEqualStrings("2.0 2.5 0.1 100000000000000000000.0 -0.25 1234567.0 99999999999999991611392.0 0.007812 0.023438 -0.0 0.0 ", out.items);
 }

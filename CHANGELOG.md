@@ -38,13 +38,17 @@ llamazig's `make jinja-diff`, which started at 26 of 68.
 - `x if cond` without `else` is undefined when false; `True`/`False` are literals; `-#}` trims after a comment.
 - `select`, `reject`, `selectattr`, `rejectattr` and `map` give `[]` for none and undefined, as llama.cpp's do.
 - **`loop.previtem` and `loop.nextitem` were the loop's own items, handed to a caller that frees what it gets**, on the AST path. They are now copies.
+- **Adjacent string literals are one string**, as in Python, Jinja2 and llama.cpp: `'a' 'b'` is `'ab'`. They were a syntax error (Google's TranslateGemma template writes them).
 
 ### llama.cpp departures
 
 All of these apply only with `llama_cpp_semantics` set. The defaults stay Jinja2's. Each follows `common/jinja/runtime.cpp` and `value.cpp`, and each is pinned by `test/integration/llama_semantics.zig` (`zig build test:llama`).
 
 - **Writing values**: a list, mapping, none or boolean joined to a string with `+` or `~`, given to `string`, or given bare to a string filter (`capitalize`, `lower`, `replace`, `strip`/`trim`, `title`, `upper`, `wordcount`) reads as Python writes it: `{'k': 'v'}`, `None`, `True`. A filter given arguments (`x | replace('a', 'b')`) is not coerced.
-- **`tojson`** keeps a mapping's insertion order, takes Hugging Face's `ensure_ascii`, `indent`, `separators` and `sort_keys` (which raises), and writes floats as `std::ostream` does (`1e+06`).
+- **`tojson`** keeps a mapping's insertion order, takes Hugging Face's `ensure_ascii`, `indent`, `separators` and `sort_keys` (which raises), and writes a float as Python's `json.dumps` does (llama.cpp v0.7.0's `float_json`): the shortest digits that read back, fixed for 1e-4 <= |x| < 1e16 and `1e+16` past it, `NaN`, `Infinity` and `-Infinity`. A float mapping key (`{0.5: 'a'}`) is remembered as one (`Dict.float_keys`) and written the same way.
+- **Floats** (llama.cpp v0.7.0): `string` and `safe` write Python's `str()` (`0.30000000000000004`, `1e-05`, `nan`); a float written bare or joined to a string stays `std::to_string` with its trailing zeros trimmed, now computed from the exact value as C's `%f` does (`1e23` is `99999999999999991611392.0`; Zig's `{d:.6}` rounded the shortest digits instead).
+- **`safe`** gives a string back, as each type's builtin in llama.cpp does: a string itself, so its input marks travel through `"Use '"|safe + name` (functionary v3.1, Ministral 3, Devstral; the copy into a markup dropped them); none, a boolean and a float as their `string`, an integer as JSON, an undefined as `""`.
+- **Loop scope** (llama.cpp v0.7.0): each iteration of a `for` runs in its own scope, so a `set` in the body reaches neither the next iteration nor the code after the loop; a namespace is shared, and an `else` block runs in the enclosing scope.
 - **`sort`** compares numbers as numbers and anything with a string as strings, always case-sensitive, and keeps equal items in order. **`indent`** takes llama.cpp's `width`/`first`/`blank`. **`map`** takes only `attribute=` with `default`. **`items`** of none or undefined is `[]`.
 - **`==` and `!=`** are llama.cpp's equivalence: numbers by integer and double, and lists or mappings element by element, except that one holding a container equals nothing.
 - **Strictness**: an undefined or none operand raises unless it is joined to a string. The exceptions are `x in undefined`, which is false, and `none in x`, which is looked up like any value. `~` raises unless one side of its first pair is a string. Only a list or mapping iterates, and undefined iterates as empty. A subscript needs a list, mapping or string. A filter or method the value's type lacks (each type's `get_builtins()`) raises. An unknown name stays undefined rather than lenient's `""`.

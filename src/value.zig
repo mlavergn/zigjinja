@@ -938,6 +938,7 @@ pub const Value = union(enum) {
 
                     try new_dict.set(entry.key_ptr.*, val_copy);
                 }
+                for (d.float_keys.keys(), d.float_keys.values()) |k, f| try new_dict.setFloatKey(k, f);
 
                 return Self{ .dict = new_dict };
             },
@@ -1089,6 +1090,11 @@ pub const Dict = struct {
     /// `namespace()` under `Environment.llama_cpp_semantics`, which a macro
     /// given it can change, as llama.cpp's shared objects can be.
     shared: bool = false,
+    /// The keys llama.cpp's engine would keep as floats -- `{0.5: 'a'}`
+    /// under `Environment.llama_cpp_semantics` -- by their stored text, so
+    /// `tojson` can write such a key as the float it was. Empty for nearly
+    /// every mapping.
+    float_keys: std.StringArrayHashMapUnmanaged(f64) = .empty,
 
     const Self = @This();
 
@@ -1108,7 +1114,30 @@ pub const Dict = struct {
             entry.value_ptr.*.deinit(allocator);
         }
         self.map.deinit(self.allocator);
+        for (self.float_keys.keys()) |k| self.allocator.free(k);
+        self.float_keys.deinit(self.allocator);
         allocator.destroy(self);
+    }
+
+    /// Record that `key`, already set, was a float key `f`.
+    ///
+    /// - `key`: The key as stored.
+    /// - `f`: The float it was written as.
+    pub fn setFloatKey(self: *Self, key: []const u8, f: f64) !void {
+        const gop = try self.float_keys.getOrPut(self.allocator, key);
+        if (!gop.found_existing) {
+            gop.key_ptr.* = self.allocator.dupe(u8, key) catch |err| {
+                _ = self.float_keys.pop();
+                return err;
+            };
+        }
+        gop.value_ptr.* = f;
+    }
+
+    /// The float `key` was written as, or null for a string key.
+    pub fn floatKey(self: *const Self, key: []const u8) ?f64 {
+        if (self.float_keys.count() == 0) return null;
+        return self.float_keys.get(key);
     }
 
     /// Set a key-value pair
