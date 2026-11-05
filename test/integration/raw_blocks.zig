@@ -5,9 +5,7 @@ const runtime = zigjinja.runtime;
 const context = zigjinja.context;
 
 test "raw block" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -36,9 +34,7 @@ test "raw block" {
 }
 
 test "raw block with variables outside" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();

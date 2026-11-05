@@ -338,11 +338,7 @@ fn checkBytecodeGeneration(allocator: std.mem.Allocator) !bool {
 }
 
 /// Main diagnostic benchmark entry point
-pub fn runDiagnostics() !void {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const base_allocator = gpa.allocator();
-
+pub fn runDiagnostics(base_allocator: std.mem.Allocator) !void {
     std.debug.print(
         \\
         \\╔═══════════════════════════════════════════════════════════════════════════╗
@@ -480,6 +476,6 @@ pub fn runDiagnostics() !void {
     , .{});
 }
 
-pub fn main() !void {
-    try runDiagnostics();
+pub fn main(init: std.process.Init) !void {
+    try runDiagnostics(init.gpa);
 }

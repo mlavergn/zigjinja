@@ -5,9 +5,7 @@ const runtime = zigjinja.runtime;
 const value = zigjinja.value;
 
 test "for loop basic" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -39,9 +37,7 @@ test "for loop basic" {
 }
 
 test "for loop with else clause" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -69,9 +65,7 @@ test "for loop with else clause" {
 }
 
 test "for loop with loop.index" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -102,9 +96,7 @@ test "for loop with loop.index" {
 }
 
 test "for loop with loop.first and loop.last" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -135,9 +127,7 @@ test "for loop with loop.first and loop.last" {
 }
 
 test "if statement basic" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -160,9 +150,7 @@ test "if statement basic" {
 }
 
 test "if statement with else" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -185,9 +173,7 @@ test "if statement with else" {
 }
 
 test "if statement with elif" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -210,9 +196,7 @@ test "if statement with elif" {
 }
 
 test "conditional expression" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -235,9 +219,7 @@ test "conditional expression" {
 }
 
 test "conditional expression false" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -260,9 +242,7 @@ test "conditional expression false" {
 }
 
 test "for loop with break" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -294,9 +274,7 @@ test "for loop with break" {
 }
 
 test "for loop with continue" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();

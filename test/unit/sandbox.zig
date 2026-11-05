@@ -76,9 +76,7 @@ test "sandbox safe range zero step" {
 }
 
 test "sandbox safe range to list" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var iter = try sandbox.safeRange(0, 5, null);
     const list = try iter.toList(allocator);
@@ -99,9 +97,7 @@ test "sandbox MAX_RANGE constant" {
 // ============================================================================
 
 test "sandbox modifies known mutable - list operations" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const list = try allocator.create(value.List);
     list.* = value.List.init(allocator);
@@ -128,9 +124,7 @@ test "sandbox modifies known mutable - list operations" {
 }
 
 test "sandbox modifies known mutable - dict operations" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const dict = try allocator.create(value.Dict);
     dict.* = value.Dict.init(allocator);
@@ -155,9 +149,7 @@ test "sandbox modifies known mutable - dict operations" {
 }
 
 test "sandbox modifies known mutable - string operations" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var string_val = value.Value{ .string = try allocator.dupe(u8, "test") };
     defer string_val.deinit(allocator);
@@ -173,9 +165,7 @@ test "sandbox modifies known mutable - string operations" {
 // ============================================================================
 
 test "sandbox is internal attribute - double underscore" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var test_val = value.Value{ .string = try allocator.dupe(u8, "test") };
     defer test_val.deinit(allocator);
@@ -230,9 +220,7 @@ test "sandbox unsafe callable names" {
 // ============================================================================
 
 test "sandbox environment init" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var sandbox_env = try sandbox.SandboxedEnvironment.init(allocator);
     defer sandbox_env.deinit();
@@ -242,9 +230,7 @@ test "sandbox environment init" {
 }
 
 test "sandbox environment safe range check" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var sandbox_env = try sandbox.SandboxedEnvironment.init(allocator);
     defer sandbox_env.deinit();
@@ -272,9 +258,7 @@ test "sandbox unsafe attribute check" {
 }
 
 test "sandbox safe attribute check" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var sandbox_env = try sandbox.SandboxedEnvironment.init(allocator);
     defer sandbox_env.deinit();
@@ -291,9 +275,7 @@ test "sandbox safe attribute check" {
 }
 
 test "sandbox safe callable check" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var sandbox_env = try sandbox.SandboxedEnvironment.init(allocator);
     defer sandbox_env.deinit();
@@ -308,9 +290,7 @@ test "sandbox safe callable check" {
 }
 
 test "sandbox add safe attribute" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var sandbox_env = try sandbox.SandboxedEnvironment.init(allocator);
     defer sandbox_env.deinit();
@@ -324,9 +304,7 @@ test "sandbox add safe attribute" {
 }
 
 test "sandbox add safe function" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var sandbox_env = try sandbox.SandboxedEnvironment.init(allocator);
     defer sandbox_env.deinit();
@@ -342,9 +320,7 @@ test "sandbox add safe function" {
 // ============================================================================
 
 test "immutable sandbox environment init" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var sandbox_env = try sandbox.ImmutableSandboxedEnvironment.init(allocator);
     defer sandbox_env.deinit();
@@ -354,9 +330,7 @@ test "immutable sandbox environment init" {
 }
 
 test "immutable sandbox blocks mutable list operations" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var sandbox_env = try sandbox.ImmutableSandboxedEnvironment.init(allocator);
     defer sandbox_env.deinit();
@@ -380,9 +354,7 @@ test "immutable sandbox blocks mutable list operations" {
 }
 
 test "immutable sandbox blocks mutable dict operations" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var sandbox_env = try sandbox.ImmutableSandboxedEnvironment.init(allocator);
     defer sandbox_env.deinit();
@@ -406,9 +378,7 @@ test "immutable sandbox blocks mutable dict operations" {
 }
 
 test "sandbox module level safe attribute" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var test_val = value.Value{ .string = try allocator.dupe(u8, "test") };
     defer test_val.deinit(allocator);
@@ -418,9 +388,7 @@ test "sandbox module level safe attribute" {
 }
 
 test "sandbox module level safe callable" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var test_val = value.Value{ .string = try allocator.dupe(u8, "test") };
     defer test_val.deinit(allocator);

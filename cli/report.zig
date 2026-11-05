@@ -1,5 +1,6 @@
 //! Compiles and renders a template, reporting which execution backend ran it.
 const std = @import("std");
+const log = std.log.scoped(.zigjinja_demo_report);
 const mod = @import("module.zig");
 
 /// Which of the engine's two execution backends ran a render.
@@ -23,6 +24,7 @@ pub const Backend = enum {
     ///
     /// - Returns: A human-readable name, a static string.
     pub fn label(self: Backend) []const u8 {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         return switch (self) {
             .bytecode => "bytecode VM",
             .ast => "AST interpreter",
@@ -37,6 +39,8 @@ pub const Backend = enum {
 pub const Outcome = struct {
     const Self = @This();
 
+    /// Allocator `output` was drawn from and is released to.
+    allocator: std.mem.Allocator,
     /// The rendered document, owned by whoever holds this.
     output: []const u8,
     /// Which backend executed it.
@@ -45,10 +49,9 @@ pub const Outcome = struct {
     elapsed_us: u64,
 
     /// Releases the outcome.
-    ///
-    /// - `allocator`: The allocator the output was drawn from.
-    pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
-        allocator.free(self.output);
+    pub fn deinit(self: *Self) void {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        self.allocator.free(self.output);
         self.output = &.{};
     }
 };
@@ -83,6 +86,7 @@ pub const Report = struct {
     /// - `undefined_behavior`: How an undefined variable is treated.
     /// - Returns: The outcome, owned by the caller.
     pub fn render(allocator: std.mem.Allocator, source: []const u8, vars: mod.Vars, name: []const u8, undefined_behavior: mod.jinja.value.UndefinedBehavior) !Outcome {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var timer: mod.jinja.time.Timer = .start();
 
         var environment = mod.jinja.Environment.init(allocator);
@@ -111,6 +115,7 @@ pub const Report = struct {
         errdefer allocator.free(output);
 
         return .{
+            .allocator = allocator,
             .output = output,
             .backend = backend,
             .elapsed_us = timer.elapsedNs() / std.time.ns_per_us,
@@ -127,6 +132,7 @@ pub const Report = struct {
     /// - `name`: The mode name.
     /// - Returns: The mode, or null when the name is not one of the four.
     pub fn behaviorFrom(name: []const u8) ?mod.jinja.value.UndefinedBehavior {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const known = .{
             .{ "strict", mod.jinja.value.UndefinedBehavior.strict },
             .{ "lenient", mod.jinja.value.UndefinedBehavior.lenient },
@@ -152,11 +158,11 @@ test "the bundled template renders and runs on the bytecode backend" {
     var facts: mod.Facts = try .init(std.testing.allocator, std.testing.io, .{ .block = .empty });
     defer facts.deinit();
 
-    var vars = try facts.toVars(std.testing.allocator, "0.0.0-test");
+    var vars = try facts.toVars("0.0.0-test");
     defer mod.Facts.release(std.testing.allocator, &vars);
 
     var outcome = try Report.render(std.testing.allocator, Report.template, vars, "report", .strict);
-    defer outcome.deinit(std.testing.allocator);
+    defer outcome.deinit();
 
     try std.testing.expect(outcome.output.len > 0);
     try std.testing.expect(std.mem.find(u8, outcome.output, "# Environment Report") != null);
@@ -177,7 +183,7 @@ test "a template using a fallback feature reports the AST backend" {
         "fallback",
         .strict,
     );
-    defer outcome.deinit(std.testing.allocator);
+    defer outcome.deinit();
 
     try std.testing.expectEqual(Backend.ast, outcome.backend);
     try std.testing.expectEqualStrings("SHOUT", outcome.output);

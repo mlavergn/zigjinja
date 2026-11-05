@@ -5,9 +5,7 @@ const value = zigjinja.value;
 const environment = zigjinja.environment;
 
 test "test defined" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     // In Jinja2, "is defined" checks if the value EXISTS, not if it's truthy
     // Any value that is not the undefined type is considered "defined"
@@ -36,9 +34,7 @@ test "test defined" {
 }
 
 test "test undefined" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     // In Jinja2, "is undefined" checks if the value is the undefined type
     // Only variables that don't exist in the context are undefined
@@ -113,9 +109,7 @@ test "test divisibleby" {
 }
 
 test "test lower" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var lower_str = value.Value{ .string = try allocator.dupe(u8, "hello") };
     defer lower_str.deinit(allocator);
@@ -131,9 +125,7 @@ test "test lower" {
 }
 
 test "test upper" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var upper_str = value.Value{ .string = try allocator.dupe(u8, "HELLO") };
     defer upper_str.deinit(allocator);
@@ -149,9 +141,7 @@ test "test upper" {
 }
 
 test "test string" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var str_val = value.Value{ .string = try allocator.dupe(u8, "hello") };
     defer str_val.deinit(allocator);
@@ -165,9 +155,7 @@ test "test number" {
     try std.testing.expect(tests.BuiltinTests.number(value.Value{ .integer = 42 }, &[_]value.Value{}, null, null));
     try std.testing.expect(tests.BuiltinTests.number(value.Value{ .float = 3.14 }, &[_]value.Value{}, null, null));
 
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var str_val = value.Value{ .string = try allocator.dupe(u8, "42") };
     defer str_val.deinit(allocator);
@@ -175,9 +163,7 @@ test "test number" {
 }
 
 test "test empty" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var empty_str = value.Value{ .string = try allocator.dupe(u8, "") };
     defer empty_str.deinit(allocator);
@@ -193,9 +179,7 @@ test "test empty" {
 test "test none" {
     try std.testing.expect(tests.BuiltinTests.none(value.Value{ .null = {} }, &[_]value.Value{}, null, null));
 
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var str_val = value.Value{ .string = try allocator.dupe(u8, "hello") };
     defer str_val.deinit(allocator);
@@ -236,9 +220,7 @@ test "test float" {
 }
 
 test "test mapping" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const dict = try allocator.create(value.Dict);
     dict.* = value.Dict.init(allocator);
@@ -252,9 +234,7 @@ test "test mapping" {
 }
 
 test "test sequence" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const list = try allocator.create(value.List);
     list.* = value.List.init(allocator);
@@ -268,9 +248,7 @@ test "test sequence" {
 }
 
 test "test iterable" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const list = try allocator.create(value.List);
     list.* = value.List.init(allocator);
@@ -293,9 +271,7 @@ test "test iterable" {
 
 test "test callable" {
     // Callable test checks for macros, functions, and callable objects
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     // Test with string (not callable without context/env)
     var str_val = value.Value{ .string = try allocator.dupe(u8, "func") };
@@ -374,9 +350,7 @@ test "test sameas" {
 }
 
 test "test escaped" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     // Create markup value
     var markup = try value.Markup.init(allocator, "<html>");
@@ -390,9 +364,7 @@ test "test escaped" {
 }
 
 test "test in" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     // Test with list
     const list = try allocator.create(value.List);
@@ -421,9 +393,7 @@ test "test in" {
 }
 
 test "test filter" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -444,9 +414,7 @@ test "test filter" {
 }
 
 test "test test" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -483,9 +451,7 @@ test "test equalto with integers" {
 }
 
 test "test equalto with strings" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var val1 = value.Value{ .string = try allocator.dupe(u8, "baz") };
     defer val1.deinit(allocator);
@@ -506,9 +472,7 @@ test "test equalto with strings" {
 // ============================================================================
 
 test "test empty list" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const list = try allocator.create(value.List);
     list.* = value.List.init(allocator);
@@ -519,9 +483,7 @@ test "test empty list" {
 }
 
 test "test empty dict" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const dict = try allocator.create(value.Dict);
     dict.* = value.Dict.init(allocator);
@@ -532,9 +494,7 @@ test "test empty dict" {
 }
 
 test "test non-empty list" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const list = try allocator.create(value.List);
     list.* = value.List.init(allocator);
@@ -726,9 +686,7 @@ test "comparison test: ne with integers" {
 }
 
 test "comparison test: ne with strings" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var val1 = value.Value{ .string = try allocator.dupe(u8, "hello") };
     defer val1.deinit(allocator);
@@ -776,9 +734,7 @@ test "comparison test: mixed int/float" {
 }
 
 test "comparison test aliases exist in environment" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();

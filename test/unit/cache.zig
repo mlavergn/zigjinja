@@ -13,9 +13,7 @@ fn makeEntry(allocator: std.mem.Allocator, name: []const u8) !*cache_mod.Templat
 }
 
 test "LRU cache basic operations" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var lru = cache_mod.LRUCache.init(allocator, 3);
     defer lru.deinit();
@@ -41,9 +39,7 @@ test "LRU cache basic operations" {
 }
 
 test "LRU cache eviction" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var lru = cache_mod.LRUCache.init(allocator, 2);
     defer lru.deinit();
@@ -98,9 +94,7 @@ test "LRU cache eviction" {
 }
 
 test "LRU cache statistics" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var lru = cache_mod.LRUCache.init(allocator, 2);
     defer lru.deinit();

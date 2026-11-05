@@ -62,10 +62,8 @@ fn runJitBenchmark(allocator: std.mem.Allocator, template: []const u8, iteration
     return timer.elapsedUs() / @as(f64, @floatFromInt(iterations));
 }
 
-pub fn main() !void {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+pub fn main(init: std.process.Init) !void {
+    const allocator = init.gpa;
 
     std.debug.print("\n", .{});
     std.debug.print("╔════════════════════════════════════════════════════════════════════════╗\n", .{});

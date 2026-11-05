@@ -11,6 +11,8 @@ const mod = @import("module.zig");
 /// has no comparison form — the engine's filter takes one attribute name and
 /// nothing else.
 const Entry = struct {
+    const Self = @This();
+
     name: []const u8,
     kind: []const u8,
     size: u64,
@@ -26,9 +28,136 @@ const Entry = struct {
     /// - `left`: First entry.
     /// - `right`: Second entry.
     /// - Returns: Whether `left` sorts before `right`.
-    fn lessThan(_: void, left: Entry, right: Entry) bool {
+    fn lessThan(_: void, left: Self, right: Self) bool {
         return std.mem.order(u8, left.name, right.name) == .lt;
     }
+};
+
+/// A wall-clock reading broken into the fields the report prints.
+///
+/// **UTC, deliberately.** Local time needs a timezone database, which neither
+/// Zig 0.16's standard library nor this engine carries, and a report that
+/// silently claims local time while printing UTC is worse than one that says
+/// which it is. Every rendered timestamp is spelled with a `Z` or "(UTC)".
+const Clock = struct {
+    const Self = @This();
+
+    /// Calendar year.
+    year: u16,
+    /// Month of the year, 1–12.
+    month: u4,
+    /// Day of the month, 1–31.
+    day: u5,
+    /// Hour of the day, 0–23.
+    hour: u5,
+    /// Minute of the hour, 0–59.
+    minute: u6,
+    /// Second of the minute, 0–59.
+    second: u6,
+    /// Days since the epoch, kept for the weekday calculation.
+    epoch_day: u47,
+
+    /// Scratch one formatted accessor needs. Every caller declares its own.
+    pub const Buffer = [32]u8;
+
+    const month_names: []const []const u8 = &.{
+        "January",   "February", "March",    "April",
+        "May",       "June",     "July",     "August",
+        "September", "October",  "November", "December",
+    };
+
+    /// 1970-01-01 was a Thursday, which is where this rotation starts.
+    const weekday_names: []const []const u8 = &.{
+        "Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday",
+    };
+
+    /// Splits a Unix timestamp into calendar fields.
+    ///
+    /// - `epoch_seconds`: Seconds since the Unix epoch.
+    /// - Returns: The broken-down reading; a negative input clamps to the epoch.
+    pub fn fromEpoch(epoch_seconds: i64) !Self {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        const seconds: u64 = @intCast(@max(0, epoch_seconds));
+        const epoch: std.time.epoch.EpochSeconds = .{ .secs = seconds };
+        const day_seconds = epoch.getDaySeconds();
+        const epoch_day = epoch.getEpochDay();
+        const year_day = epoch_day.calculateYearDay();
+        const month_day = year_day.calculateMonthDay();
+
+        return .{
+            .year = year_day.year,
+            .month = month_day.month.numeric(),
+            .day = month_day.day_index + 1,
+            .hour = day_seconds.getHoursIntoDay(),
+            .minute = day_seconds.getMinutesIntoHour(),
+            .second = day_seconds.getSecondsIntoMinute(),
+            .epoch_day = epoch_day.day,
+        };
+    }
+
+    /// Reports the reading as `YYYY-MM-DDTHH:MM:SSZ`.
+    ///
+    /// Every formatted accessor writes into a buffer the **caller** owns
+    /// rather than a field of the clock. Sharing one scratch field would
+    /// make `print("{s} {s}", .{ clock.iso(), clock.date() })` silently
+    /// wrong — arguments are all evaluated before any is formatted, so the
+    /// second call would overwrite the first's result.
+    ///
+    /// - `buffer`: Scratch to format into.
+    /// - Returns: The reading, borrowed from `buffer`.
+    pub fn iso(self: *const Self, buffer: *Buffer) []const u8 {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        return std.mem.print(buffer, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z", .{
+            self.year, self.month, self.day, self.hour, self.minute, self.second,
+        }) catch "";
+    }
+
+    /// Reports the date as `YYYY-MM-DD`.
+    ///
+    /// - `buffer`: Scratch to format into.
+    /// - Returns: The date, borrowed from `buffer`.
+    pub fn date(self: *const Self, buffer: *Buffer) []const u8 {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        return std.mem.print(buffer, "{d:0>4}-{d:0>2}-{d:0>2}", .{
+            self.year, self.month, self.day,
+        }) catch "";
+    }
+
+    /// Reports the time of day as `HH:MM:SS`.
+    ///
+    /// - `buffer`: Scratch to format into.
+    /// - Returns: The time, borrowed from `buffer`.
+    pub fn time(self: *const Self, buffer: *Buffer) []const u8 {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        return std.mem.print(buffer, "{d:0>2}:{d:0>2}:{d:0>2}", .{
+            self.hour, self.minute, self.second,
+        }) catch "";
+    }
+
+    /// Reports the month's English name.
+    ///
+    /// - Returns: The name, a static string.
+    pub fn monthName(self: *const Self) []const u8 {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        return Self.month_names[self.month - 1];
+    }
+
+    /// Reports the weekday's English name.
+    ///
+    /// - Returns: The name, a static string.
+    pub fn weekdayName(self: *const Self) []const u8 {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        return Self.weekday_names[self.epoch_day % 7];
+    }
+};
+
+/// One entry of the static `sections` list.
+const Section = struct {
+    const Self = @This();
+
+    name: []const u8,
+    summary: []const u8,
+    enabled: bool,
 };
 
 /// The process facts both demos render from.
@@ -50,6 +179,17 @@ pub const Facts = struct {
 
     /// Reported when the environment names no user at all.
     pub const unknown_user: []const u8 = "unknown";
+
+    /// Static content the template branches over.
+    ///
+    /// Static on purpose: the report needs something with a boolean to filter on
+    /// so `selectattr` and an `{% if %}` have real work to do, and inventing a
+    /// live source for it would only obscure what the template is demonstrating.
+    const sections: []const Section = &.{
+        .{ .name = "where and when", .summary = "user, directory, and the UTC clock", .enabled = true },
+        .{ .name = "working directory", .summary = "a bounded listing of what is here", .enabled = true },
+        .{ .name = "colophon", .summary = "the context, as JSON", .enabled = false },
+    };
 
     /// Allocator every field is drawn from and released to.
     allocator: std.mem.Allocator,
@@ -74,6 +214,7 @@ pub const Facts = struct {
     /// - `environ`: Process environment the username is read from.
     /// - Returns: The facts, owned by the caller; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, environ: std.process.Environ) !Self {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const user = try Self.readUser(allocator, environ);
         errdefer allocator.free(user);
 
@@ -102,6 +243,7 @@ pub const Facts = struct {
 
     /// Releases the facts.
     pub fn deinit(self: *Self) void {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         for (self.entries) |entry| self.allocator.free(entry.name);
         self.allocator.free(self.entries);
         self.allocator.free(self.cwd);
@@ -116,30 +258,30 @@ pub const Facts = struct {
     /// values with borrowed literals either frees a literal or leaks — the two
     /// disciplines cannot share a map.
     ///
-    /// - `allocator`: Allocator the values are drawn from.
     /// - `version`: Engine version to report, borrowed for the call only.
     /// - Returns: The variable map, owned by the caller.
-    pub fn toVars(self: *const Self, allocator: std.mem.Allocator, version: []const u8) !mod.Vars {
-        var vars: mod.Vars = .init(allocator);
-        errdefer Self.release(allocator, &vars);
+    pub fn toVars(self: *const Self, version: []const u8) !mod.Vars {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        var vars: mod.Vars = .init(self.allocator);
+        errdefer Self.release(self.allocator, &vars);
 
-        try Self.putString(allocator, &vars, "user", self.user);
-        try Self.putString(allocator, &vars, "cwd", self.cwd);
+        try self.putString(&vars, "user", self.user);
+        try self.putString(&vars, "cwd", self.cwd);
 
-        const now = try self.clockDict(allocator);
-        errdefer now.deinit(allocator);
+        const now = try self.clockDict();
+        errdefer now.deinit(self.allocator);
         try vars.put("now", .{ .dict = now });
 
-        const engine = try Self.engineDict(allocator, version);
-        errdefer engine.deinit(allocator);
+        const engine = try self.engineDict(version);
+        errdefer engine.deinit(self.allocator);
         try vars.put("engine", .{ .dict = engine });
 
-        const entries = try self.entryList(allocator);
-        errdefer entries.deinit(allocator);
+        const entries = try self.entryList();
+        errdefer entries.deinit(self.allocator);
         try vars.put("entries", .{ .list = entries });
 
-        const section_values = try Self.sectionList(allocator);
-        errdefer section_values.deinit(allocator);
+        const section_values = try self.sectionList();
+        errdefer section_values.deinit(self.allocator);
         try vars.put("sections", .{ .list = section_values });
 
         return vars;
@@ -153,6 +295,7 @@ pub const Facts = struct {
     /// - `allocator`: The allocator the values were drawn from.
     /// - `vars`: The map to release.
     pub fn release(allocator: std.mem.Allocator, vars: *mod.Vars) void {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var iterator = vars.iterator();
         while (iterator.next()) |entry| entry.value_ptr.deinit(allocator);
         vars.deinit();
@@ -163,20 +306,20 @@ pub const Facts = struct {
     /// Produced from the same values `toVars` builds, so the JSON a visitor edits
     /// in the browser is the shape the template actually receives.
     ///
-    /// - `allocator`: Allocator the document is drawn from.
     /// - `version`: Engine version to report.
     /// - Returns: The JSON document, owned by the caller.
-    pub fn toJson(self: *const Self, allocator: std.mem.Allocator, version: []const u8) ![]u8 {
-        var body: std.Io.Writer.Allocating = .init(allocator);
+    pub fn toJson(self: *const Self, version: []const u8) ![]u8 {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        var body: std.Io.Writer.Allocating = .init(self.allocator);
         errdefer body.deinit();
         const out = &body.writer;
 
-        const clock = try Self.Clock.fromEpoch(self.epoch_seconds);
+        const clock = try Clock.fromEpoch(self.epoch_seconds);
         // One buffer each: all three are arguments to a single `print`, which
         // evaluates every argument before formatting any of them.
-        var iso_buffer: Self.Clock.Buffer = undefined;
-        var date_buffer: Self.Clock.Buffer = undefined;
-        var time_buffer: Self.Clock.Buffer = undefined;
+        var iso_buffer: Clock.Buffer = undefined;
+        var date_buffer: Clock.Buffer = undefined;
+        var time_buffer: Clock.Buffer = undefined;
 
         try out.writeAll("{\n  \"user\": ");
         try std.json.Stringify.value(self.user, .{}, out);
@@ -220,134 +363,6 @@ pub const Facts = struct {
         return body.toOwnedSlice();
     }
 
-    /// A wall-clock reading broken into the fields the report prints.
-    ///
-    /// **UTC, deliberately.** Local time needs a timezone database, which neither
-    /// Zig 0.16's standard library nor this engine carries, and a report that
-    /// silently claims local time while printing UTC is worse than one that says
-    /// which it is. Every rendered timestamp is spelled with a `Z` or "(UTC)".
-    pub const Clock = struct {
-        /// Calendar year.
-        year: u16,
-        /// Month of the year, 1–12.
-        month: u4,
-        /// Day of the month, 1–31.
-        day: u5,
-        /// Hour of the day, 0–23.
-        hour: u5,
-        /// Minute of the hour, 0–59.
-        minute: u6,
-        /// Second of the minute, 0–59.
-        second: u6,
-        /// Days since the epoch, kept for the weekday calculation.
-        epoch_day: u47,
-
-        /// Scratch one formatted accessor needs. Every caller declares its own.
-        pub const Buffer = [32]u8;
-
-        const month_names: []const []const u8 = &.{
-            "January",   "February", "March",    "April",
-            "May",       "June",     "July",     "August",
-            "September", "October",  "November", "December",
-        };
-
-        /// 1970-01-01 was a Thursday, which is where this rotation starts.
-        const weekday_names: []const []const u8 = &.{
-            "Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday",
-        };
-
-        /// Splits a Unix timestamp into calendar fields.
-        ///
-        /// - `epoch_seconds`: Seconds since the Unix epoch.
-        /// - Returns: The broken-down reading; a negative input clamps to the epoch.
-        pub fn fromEpoch(epoch_seconds: i64) !Self.Clock {
-            const seconds: u64 = @intCast(@max(0, epoch_seconds));
-            const epoch: std.time.epoch.EpochSeconds = .{ .secs = seconds };
-            const day_seconds = epoch.getDaySeconds();
-            const epoch_day = epoch.getEpochDay();
-            const year_day = epoch_day.calculateYearDay();
-            const month_day = year_day.calculateMonthDay();
-
-            return .{
-                .year = year_day.year,
-                .month = month_day.month.numeric(),
-                .day = month_day.day_index + 1,
-                .hour = day_seconds.getHoursIntoDay(),
-                .minute = day_seconds.getMinutesIntoHour(),
-                .second = day_seconds.getSecondsIntoMinute(),
-                .epoch_day = epoch_day.day,
-            };
-        }
-
-        /// Reports the reading as `YYYY-MM-DDTHH:MM:SSZ`.
-        ///
-        /// Every formatted accessor writes into a buffer the **caller** owns
-        /// rather than a field of the clock. Sharing one scratch field would
-        /// make `print("{s} {s}", .{ clock.iso(), clock.date() })` silently
-        /// wrong — arguments are all evaluated before any is formatted, so the
-        /// second call would overwrite the first's result.
-        ///
-        /// - `buffer`: Scratch to format into.
-        /// - Returns: The reading, borrowed from `buffer`.
-        pub fn iso(self: Self.Clock, buffer: *Self.Clock.Buffer) []const u8 {
-            return std.mem.print(buffer, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z", .{
-                self.year, self.month, self.day, self.hour, self.minute, self.second,
-            }) catch "";
-        }
-
-        /// Reports the date as `YYYY-MM-DD`.
-        ///
-        /// - `buffer`: Scratch to format into.
-        /// - Returns: The date, borrowed from `buffer`.
-        pub fn date(self: Self.Clock, buffer: *Self.Clock.Buffer) []const u8 {
-            return std.mem.print(buffer, "{d:0>4}-{d:0>2}-{d:0>2}", .{
-                self.year, self.month, self.day,
-            }) catch "";
-        }
-
-        /// Reports the time of day as `HH:MM:SS`.
-        ///
-        /// - `buffer`: Scratch to format into.
-        /// - Returns: The time, borrowed from `buffer`.
-        pub fn time(self: Self.Clock, buffer: *Self.Clock.Buffer) []const u8 {
-            return std.mem.print(buffer, "{d:0>2}:{d:0>2}:{d:0>2}", .{
-                self.hour, self.minute, self.second,
-            }) catch "";
-        }
-
-        /// Reports the month's English name.
-        ///
-        /// - Returns: The name, a static string.
-        pub fn monthName(self: Self.Clock) []const u8 {
-            return Self.Clock.month_names[self.month - 1];
-        }
-
-        /// Reports the weekday's English name.
-        ///
-        /// - Returns: The name, a static string.
-        pub fn weekdayName(self: Self.Clock) []const u8 {
-            return Self.Clock.weekday_names[self.epoch_day % 7];
-        }
-    };
-
-    /// One entry of the static `sections` list.
-    const Section = struct {
-        name: []const u8,
-        summary: []const u8,
-        enabled: bool,
-    };
-
-    /// Static content the template branches over.
-    ///
-    /// Static on purpose: the report needs something with a boolean to filter on
-    /// so `selectattr` and an `{% if %}` have real work to do, and inventing a
-    /// live source for it would only obscure what the template is demonstrating.
-    const sections: []const Section = &.{
-        .{ .name = "where and when", .summary = "user, directory, and the UTC clock", .enabled = true },
-        .{ .name = "working directory", .summary = "a bounded listing of what is here", .enabled = true },
-        .{ .name = "colophon", .summary = "the context, as JSON", .enabled = false },
-    };
-
     /// Reads the login name from the environment.
     ///
     /// Three names are consulted because there is no portable one: POSIX shells
@@ -359,6 +374,7 @@ pub const Facts = struct {
     /// - `environ`: Process environment to read.
     /// - Returns: The name, owned by the caller.
     fn readUser(allocator: std.mem.Allocator, environ: std.process.Environ) ![]const u8 {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         for (Self.user_variables) |key| {
             const value = environ.getAlloc(allocator, key) catch continue;
             if (value.len > 0) return value;
@@ -378,6 +394,7 @@ pub const Facts = struct {
     /// - `io`: I/O implementation the directory is read under.
     /// - Returns: The entries, sorted by name and owned by the caller.
     fn readEntries(allocator: std.mem.Allocator, io: std.Io) ![]Entry {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var directory = try std.Io.Dir.cwd().openDir(io, ".", .{ .iterate = true });
         defer directory.close(io);
 
@@ -417,22 +434,22 @@ pub const Facts = struct {
 
     /// Builds the `now` dictionary.
     ///
-    /// - `allocator`: Allocator the dictionary is drawn from.
     /// - Returns: The dictionary, owned by the caller.
-    fn clockDict(self: *const Self, allocator: std.mem.Allocator) !*mod.jinja.value.Dict {
-        const clock = try Self.Clock.fromEpoch(self.epoch_seconds);
-        var buffer: Self.Clock.Buffer = undefined;
+    fn clockDict(self: *const Self) !*mod.jinja.value.Dict {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        const clock = try Clock.fromEpoch(self.epoch_seconds);
+        var buffer: Clock.Buffer = undefined;
 
-        const dict = try Self.newDict(allocator);
-        errdefer dict.deinit(allocator);
+        const dict = try self.newDict();
+        errdefer dict.deinit(self.allocator);
 
         // One buffer, reused: `setString` copies before the next call formats
         // over it.
-        try Self.setString(allocator, dict, "iso", clock.iso(&buffer));
-        try Self.setString(allocator, dict, "date", clock.date(&buffer));
-        try Self.setString(allocator, dict, "time", clock.time(&buffer));
-        try Self.setString(allocator, dict, "month_name", clock.monthName());
-        try Self.setString(allocator, dict, "weekday", clock.weekdayName());
+        try self.setString(dict, "iso", clock.iso(&buffer));
+        try self.setString(dict, "date", clock.date(&buffer));
+        try self.setString(dict, "time", clock.time(&buffer));
+        try self.setString(dict, "month_name", clock.monthName());
+        try self.setString(dict, "weekday", clock.weekdayName());
         try dict.set("year", .{ .integer = clock.year });
         try dict.set("month", .{ .integer = clock.month });
         try dict.set("day", .{ .integer = clock.day });
@@ -442,33 +459,33 @@ pub const Facts = struct {
 
     /// Builds the `engine` dictionary.
     ///
-    /// - `allocator`: Allocator the dictionary is drawn from.
     /// - `version`: Engine version to report.
     /// - Returns: The dictionary, owned by the caller.
-    fn engineDict(allocator: std.mem.Allocator, version: []const u8) !*mod.jinja.value.Dict {
-        const dict = try Self.newDict(allocator);
-        errdefer dict.deinit(allocator);
+    fn engineDict(self: *const Self, version: []const u8) !*mod.jinja.value.Dict {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        const dict = try self.newDict();
+        errdefer dict.deinit(self.allocator);
 
-        try Self.setString(allocator, dict, "name", mod.engine_name);
-        try Self.setString(allocator, dict, "version", version);
+        try self.setString(dict, "name", mod.engine_name);
+        try self.setString(dict, "version", version);
 
         return dict;
     }
 
     /// Builds the `entries` list.
     ///
-    /// - `allocator`: Allocator the list is drawn from.
     /// - Returns: The list, owned by the caller.
-    fn entryList(self: *const Self, allocator: std.mem.Allocator) !*mod.jinja.value.List {
-        const list = try Self.newList(allocator);
-        errdefer list.deinit(allocator);
+    fn entryList(self: *const Self) !*mod.jinja.value.List {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        const list = try self.newList();
+        errdefer list.deinit(self.allocator);
 
         for (self.entries) |entry| {
-            const dict = try Self.newDict(allocator);
-            errdefer dict.deinit(allocator);
+            const dict = try self.newDict();
+            errdefer dict.deinit(self.allocator);
 
-            try Self.setString(allocator, dict, "name", entry.name);
-            try Self.setString(allocator, dict, "kind", entry.kind);
+            try self.setString(dict, "name", entry.name);
+            try self.setString(dict, "kind", entry.kind);
             try dict.set("size", .{ .integer = @intCast(entry.size) });
             try dict.set("is_file", .{ .boolean = entry.is_file });
 
@@ -480,18 +497,18 @@ pub const Facts = struct {
 
     /// Builds the static `sections` list.
     ///
-    /// - `allocator`: Allocator the list is drawn from.
     /// - Returns: The list, owned by the caller.
-    fn sectionList(allocator: std.mem.Allocator) !*mod.jinja.value.List {
-        const list = try Self.newList(allocator);
-        errdefer list.deinit(allocator);
+    fn sectionList(self: *const Self) !*mod.jinja.value.List {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        const list = try self.newList();
+        errdefer list.deinit(self.allocator);
 
         for (Self.sections) |section| {
-            const dict = try Self.newDict(allocator);
-            errdefer dict.deinit(allocator);
+            const dict = try self.newDict();
+            errdefer dict.deinit(self.allocator);
 
-            try Self.setString(allocator, dict, "name", section.name);
-            try Self.setString(allocator, dict, "summary", section.summary);
+            try self.setString(dict, "name", section.name);
+            try self.setString(dict, "summary", section.summary);
             try dict.set("enabled", .{ .boolean = section.enabled });
 
             try list.append(.{ .dict = dict });
@@ -505,21 +522,21 @@ pub const Facts = struct {
     /// `Value.dict` holds a pointer, so every dictionary the demo builds is
     /// heap-allocated and released through `Value.deinit`.
     ///
-    /// - `allocator`: Allocator the dictionary is drawn from.
     /// - Returns: The dictionary, owned by the caller.
-    fn newDict(allocator: std.mem.Allocator) !*mod.jinja.value.Dict {
-        const dict = try allocator.create(mod.jinja.value.Dict);
-        dict.* = .init(allocator);
+    fn newDict(self: *const Self) !*mod.jinja.value.Dict {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        const dict = try self.allocator.create(mod.jinja.value.Dict);
+        dict.* = .init(self.allocator);
         return dict;
     }
 
     /// Allocates an empty list on the heap.
     ///
-    /// - `allocator`: Allocator the list is drawn from.
     /// - Returns: The list, owned by the caller.
-    fn newList(allocator: std.mem.Allocator) !*mod.jinja.value.List {
-        const list = try allocator.create(mod.jinja.value.List);
-        list.* = .init(allocator);
+    fn newList(self: *const Self) !*mod.jinja.value.List {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        const list = try self.allocator.create(mod.jinja.value.List);
+        list.* = .init(self.allocator);
         return list;
     }
 
@@ -528,25 +545,25 @@ pub const Facts = struct {
     /// Duped rather than borrowed because `Dict` takes ownership of the value and
     /// `Value.deinit` frees `.string` unconditionally.
     ///
-    /// - `allocator`: Allocator the copy is drawn from.
     /// - `dict`: Dictionary to store into.
     /// - `key`: Key to store under.
     /// - `text`: Text to copy.
-    fn setString(allocator: std.mem.Allocator, dict: *mod.jinja.value.Dict, key: []const u8, text: []const u8) !void {
-        const owned = try allocator.dupe(u8, text);
-        errdefer allocator.free(owned);
+    fn setString(self: *const Self, dict: *mod.jinja.value.Dict, key: []const u8, text: []const u8) !void {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        const owned = try self.allocator.dupe(u8, text);
+        errdefer self.allocator.free(owned);
         try dict.set(key, .{ .string = owned });
     }
 
     /// Stores an owned copy of `text` in the variable map.
     ///
-    /// - `allocator`: Allocator the copy is drawn from.
     /// - `vars`: Map to store into.
     /// - `key`: Variable name, borrowed — the map does not own its keys.
     /// - `text`: Text to copy.
-    fn putString(allocator: std.mem.Allocator, vars: *mod.Vars, key: []const u8, text: []const u8) !void {
-        const owned = try allocator.dupe(u8, text);
-        errdefer allocator.free(owned);
+    fn putString(self: *const Self, vars: *mod.Vars, key: []const u8, text: []const u8) !void {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        const owned = try self.allocator.dupe(u8, text);
+        errdefer self.allocator.free(owned);
         try vars.put(key, .{ .string = owned });
     }
 };
@@ -563,8 +580,8 @@ test "the username falls through to the next variable and then to unknown" {
 
 test "a known timestamp breaks into known calendar fields" {
     // 2026-09-13T18:04:11Z, a Sunday.
-    const clock = try Facts.Clock.fromEpoch(1_789_322_651);
-    var buffer: Facts.Clock.Buffer = undefined;
+    const clock = try Clock.fromEpoch(1_789_322_651);
+    var buffer: Clock.Buffer = undefined;
 
     try std.testing.expectEqual(@as(u16, 2026), clock.year);
     try std.testing.expectEqual(@as(u4, 9), clock.month);
@@ -577,16 +594,16 @@ test "a known timestamp breaks into known calendar fields" {
 }
 
 test "the epoch itself is a Thursday" {
-    const clock = try Facts.Clock.fromEpoch(0);
-    var buffer: Facts.Clock.Buffer = undefined;
+    const clock = try Clock.fromEpoch(0);
+    var buffer: Clock.Buffer = undefined;
 
     try std.testing.expectEqualStrings("Thursday", clock.weekdayName());
     try std.testing.expectEqualStrings("1970-01-01T00:00:00Z", clock.iso(&buffer));
 }
 
 test "a negative timestamp clamps to the epoch rather than wrapping" {
-    const clock = try Facts.Clock.fromEpoch(-1);
-    var buffer: Facts.Clock.Buffer = undefined;
+    const clock = try Clock.fromEpoch(-1);
+    var buffer: Clock.Buffer = undefined;
 
     try std.testing.expectEqualStrings("1970-01-01T00:00:00Z", clock.iso(&buffer));
 }
@@ -606,7 +623,7 @@ test "every value the map holds is owned, so releasing it leaks nothing" {
     var facts: Facts = try .init(std.testing.allocator, std.testing.io, .{ .block = .empty });
     defer facts.deinit();
 
-    var vars = try facts.toVars(std.testing.allocator, "0.0.0-test");
+    var vars = try facts.toVars("0.0.0-test");
     defer Facts.release(std.testing.allocator, &vars);
 
     try std.testing.expect(vars.get("user") != null);
@@ -621,7 +638,7 @@ test "the JSON context names every variable the template reads" {
     var facts: Facts = try .init(std.testing.allocator, std.testing.io, .{ .block = .empty });
     defer facts.deinit();
 
-    const document = try facts.toJson(std.testing.allocator, "0.0.0-test");
+    const document = try facts.toJson("0.0.0-test");
     defer std.testing.allocator.free(document);
 
     for ([_][]const u8{ "user", "cwd", "now", "engine", "entries", "sections", "month_name" }) |key| {

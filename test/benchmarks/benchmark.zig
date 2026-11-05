@@ -633,10 +633,6 @@ fn benchmarkAllocators(allocator: std.mem.Allocator) !void {
     std.debug.print("    (Arena provides bulk deallocation - use utils.RenderArena)\n\n", .{});
 }
 
-pub fn main() !void {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
-
-    try runBenchmark(allocator);
+pub fn main(init: std.process.Init) !void {
+    try runBenchmark(init.gpa);
 }

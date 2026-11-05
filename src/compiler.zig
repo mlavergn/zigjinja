@@ -798,6 +798,12 @@ pub const Compiler = struct {
             var expr_value = try self.visitExpression(expr, frame, ctx);
             defer expr_value.deinit(self.allocator);
 
+            // llama.cpp's `gather_string_parts_recursive` refuses a list nested past its
+            // limit, and walks the statements' results first: the value is one level down
+            if (self.environment.llama_cpp_semantics and llama_repr.LlamaRepr.listNestedTooDeep(expr_value, 1)) {
+                return exceptions.TemplateError.RuntimeError;
+            }
+
             // Apply finalize callback if set - this allows transforming the value
             // before output (e.g., converting null to empty string)
             // Note: finalize returns a potentially new Value that we need to use
@@ -2176,6 +2182,10 @@ pub const Compiler = struct {
         if (self.environment.llama_cpp_semantics and object != .custom and !llama_repr.LlamaRepr.hasBuiltin(object, attribute.attr) and !(object == .dict and object.dict.get(attribute.attr) != null)) {
             return exceptions.TemplateError.RuntimeError;
         }
+        // a namespace has no methods: `ns.items` is the attribute, and it cannot be called
+        if (self.environment.llama_cpp_semantics and object == .dict and object.dict.shared) {
+            return exceptions.TemplateError.RuntimeError;
+        }
         return switch (object) {
             .string => |str| try methods.Methods.callString(self.allocator, str, attribute.attr, call_args),
             .dict => |dict| try methods.Methods.callDict(self.allocator, dict, attribute.attr, call_args),
@@ -2831,6 +2841,9 @@ pub const Compiler = struct {
         // A macro that calls itself would otherwise recurse until the stack runs out.
         if (ctx.render_options.max_depth) |limit| {
             if (self.macro_depth >= limit) return exceptions.TemplateError.LimitExceeded;
+        }
+        if (self.environment.llama_cpp_semantics and self.macro_depth >= llama_repr.recursive_limit) {
+            return exceptions.TemplateError.LimitExceeded;
         }
         self.macro_depth += 1;
         defer self.macro_depth -= 1;

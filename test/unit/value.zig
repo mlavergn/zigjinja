@@ -3,9 +3,7 @@ const zigjinja = @import("zigjinja");
 const value = zigjinja.value;
 
 test "value toString for string" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var val = value.Value{ .string = try allocator.dupe(u8, "hello") };
     defer val.deinit(allocator);
@@ -17,9 +15,7 @@ test "value toString for string" {
 }
 
 test "value toString for integer" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const val = value.Value{ .integer = 42 };
     const str = try val.toString(allocator);
@@ -29,9 +25,7 @@ test "value toString for integer" {
 }
 
 test "value toString for float" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const val = value.Value{ .float = 3.14 };
     const str = try val.toString(allocator);
@@ -41,9 +35,7 @@ test "value toString for float" {
 }
 
 test "value toString for boolean" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const val_true = value.Value{ .boolean = true };
     const str_true = try val_true.toString(allocator);
@@ -235,9 +227,7 @@ const TestUser = struct {
 };
 
 test "custom object - basic creation and type check" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var user = TestUser{ .name = "Alice", .age = 30, .active = true };
     const custom = try value.CustomObject.init(allocator, @ptrCast(&user), &TestUser.vtable, false);
@@ -251,9 +241,7 @@ test "custom object - basic creation and type check" {
 }
 
 test "custom object - field access" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var user = TestUser{ .name = "Bob", .age = 25, .active = false };
     const custom = try value.CustomObject.init(allocator, @ptrCast(&user), &TestUser.vtable, false);
@@ -287,9 +275,7 @@ test "custom object - field access" {
 }
 
 test "custom object - method access" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var user = TestUser{ .name = "Charlie", .age = 35, .active = true };
     const custom = try value.CustomObject.init(allocator, @ptrCast(&user), &TestUser.vtable, false);
@@ -317,9 +303,7 @@ test "custom object - method access" {
 }
 
 test "custom object - toString" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var user = TestUser{ .name = "Diana", .age = 40, .active = true };
     const custom = try value.CustomObject.init(allocator, @ptrCast(&user), &TestUser.vtable, false);
@@ -334,9 +318,7 @@ test "custom object - toString" {
 }
 
 test "custom object - toBoolean" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     // Active user should be truthy
     var active_user = TestUser{ .name = "Active", .age = 20, .active = true };
@@ -354,9 +336,7 @@ test "custom object - toBoolean" {
 }
 
 test "custom object - length" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var user = TestUser{ .name = "Edward", .age = 45, .active = true };
     const custom = try value.CustomObject.init(allocator, @ptrCast(&user), &TestUser.vtable, false);
@@ -372,9 +352,7 @@ test "custom object - length" {
 }
 
 test "custom object - equality" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var user1 = TestUser{ .name = "Frank", .age = 50, .active = true };
     const custom1 = try value.CustomObject.init(allocator, @ptrCast(&user1), &TestUser.vtable, false);
@@ -398,9 +376,7 @@ test "custom object - equality" {
 }
 
 test "custom object - deepCopy" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var user = TestUser{ .name = "Grace", .age = 55, .active = true };
     const custom = try value.CustomObject.init(allocator, @ptrCast(&user), &TestUser.vtable, false);
@@ -419,9 +395,7 @@ test "custom object - deepCopy" {
 }
 
 test "custom object - typeName" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var user = TestUser{ .name = "Helen", .age = 60, .active = true };
     const custom = try value.CustomObject.init(allocator, @ptrCast(&user), &TestUser.vtable, false);

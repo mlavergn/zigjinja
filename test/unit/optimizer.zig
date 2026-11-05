@@ -41,9 +41,7 @@ fn plainOutput(allocator: std.mem.Allocator, content: []const u8) !*nodes.Output
 }
 
 test "optimizer constant folds integer and string addition" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
     var opt = optimizer.Optimizer.init(allocator);
 
     var integer_expr = try binaryExpression(allocator, try integerExpression(allocator, 10), try integerExpression(allocator, 5));
@@ -60,9 +58,7 @@ test "optimizer constant folds integer and string addition" {
 }
 
 test "optimizer transfers constant branches before destroying the if node" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
     var opt = optimizer.Optimizer.init(allocator);
 
     var template = nodes.Template.init(allocator, 1, "test.jinja");
@@ -82,9 +78,7 @@ test "optimizer transfers constant branches before destroying the if node" {
 }
 
 test "optimizer eliminates false branch and merges adjacent output" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
     var opt = optimizer.Optimizer.init(allocator);
 
     var template = nodes.Template.init(allocator, 1, "test.jinja");

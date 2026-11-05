@@ -4,9 +4,7 @@ const loaders = zigjinja.loaders;
 const exceptions = zigjinja.exceptions;
 
 test "loader filesystem loader init" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var searchpath = [_][]const u8{"test/templates"};
     var loader = try loaders.FileSystemLoader.init(allocator, &searchpath);
@@ -17,9 +15,7 @@ test "loader filesystem loader init" {
 }
 
 test "loader filesystem loader load existing file" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     // Create a temporary test file
     const test_dir = "test/templates";
@@ -42,9 +38,7 @@ test "loader filesystem loader load existing file" {
 }
 
 test "loader filesystem loader load non-existent file" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const searchpath = [_][]const u8{"test/templates"};
     var loader = try loaders.FileSystemLoader.init(allocator, &searchpath);
@@ -55,9 +49,7 @@ test "loader filesystem loader load non-existent file" {
 }
 
 test "loader dict loader init" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var mapping = std.StringHashMap([]const u8).init(allocator);
     // Note: DictLoader takes ownership of the mapping, so we don't defer cleanup here
@@ -74,9 +66,7 @@ test "loader dict loader init" {
 }
 
 test "loader dict loader load non-existent" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const mapping = std.StringHashMap([]const u8).init(allocator);
     // DictLoader takes ownership, no need to defer deinit here
@@ -89,9 +79,7 @@ test "loader dict loader load non-existent" {
 }
 
 test "loader function loader" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const loadFn = struct {
         fn load(name: []const u8, alloc: std.mem.Allocator) anyerror!?loaders.FunctionLoaderResult {
@@ -116,9 +104,7 @@ test "loader function loader" {
 }
 
 test "loader function loader not found" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const loadFn = struct {
         fn load(name: []const u8, alloc: std.mem.Allocator) anyerror!?loaders.FunctionLoaderResult {
@@ -136,9 +122,7 @@ test "loader function loader not found" {
 }
 
 test "loader function loader with uptodate from result" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     // Test uptodate function returned by load function (matches Python's tuple return)
     const TestUptodate = struct {
@@ -172,9 +156,7 @@ test "loader function loader with uptodate from result" {
 }
 
 test "loader function loader with legacy uptodate" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const loadFn = struct {
         fn load(name: []const u8, alloc: std.mem.Allocator) anyerror!?loaders.FunctionLoaderResult {
@@ -204,9 +186,7 @@ test "loader function loader with legacy uptodate" {
 }
 
 test "loader function loader with filename" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     // Test returning filename (matches Python's tuple return with filename)
     const loadFn = struct {
@@ -232,9 +212,7 @@ test "loader function loader with filename" {
 }
 
 test "loader package loader" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     // Create test directory structure
     const test_dir = "test/pkg_templates";
@@ -261,9 +239,7 @@ test "loader package loader" {
 }
 
 test "loader package loader list templates" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     // Create test directory structure
     const test_dir = "test/pkg_list_templates";
@@ -295,9 +271,7 @@ test "loader package loader list templates" {
 }
 
 test "loader module loader" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     // Create test module directory
     const test_dir = "test/modules";
@@ -360,9 +334,7 @@ test "loader module loader get_module_filename" {
 }
 
 test "loader module loader register template" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     // Test registering templates directly (alternative to file-based loading)
     const paths = [_][]const u8{};
@@ -385,9 +357,7 @@ test "loader module loader has_source_access" {
 }
 
 test "loader choice loader" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     // Create a dict loader with a template
     var mapping = std.StringHashMap([]const u8).init(allocator);
@@ -415,9 +385,7 @@ test "loader choice loader" {
 }
 
 test "loader choice loader fallback" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     // First loader is empty
     const mapping1 = std.StringHashMap([]const u8).init(allocator);
@@ -444,9 +412,7 @@ test "loader choice loader fallback" {
 }
 
 test "loader filesystem loader rejects oversized template" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const test_dir = "test/templates_oversized";
     try std.Io.Dir.cwd().createDirPath(std.testing.io, test_dir);

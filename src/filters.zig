@@ -1058,15 +1058,14 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: List whose items are stringified.
-    /// - `args`: Separator, stringified (default empty).
-    /// - `kwargs`: Unused.
+    /// - `args`: Separator, stringified (default empty); under llama.cpp semantics `d`, `attribute`.
+    /// - `kwargs`: Used only under llama.cpp semantics: `d`, `attribute`.
     /// - `ctx`: Unused.
-    /// - `env`: Unused.
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's behaviour.
     /// - Returns: A new string, owned by the caller; a non-list comes back stringified.
     pub fn join(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
         _ = ctx;
-        _ = env;
+        if (llamaMode(env) and val == .list) return joinLlama(allocator, val, args, kwargs);
 
         const separator_str = if (args.len > 0) (try args[0].toString(allocator)) else "";
         defer if (args.len > 0) allocator.free(separator_str);
@@ -1094,6 +1093,47 @@ pub const BuiltinFilters = struct {
                 return Value{ .string = try allocator.dupe(u8, str) };
             },
         };
+    }
+
+    /// llama.cpp's `join` (value.cpp): the delimiter `d` and an `attribute` to
+    /// take of each item, by keyword or position; an item that is no string or
+    /// number raises.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The list.
+    /// - `args`: `d`, then `attribute`, by position.
+    /// - `kwargs`: The same, by name.
+    /// - Returns: A new string, owned by the caller.
+    fn joinLlama(allocator: std.mem.Allocator, val: Value, args: []const Value, kwargs: *const std.StringHashMap(Value)) !Value {
+        if (args.len + kwargs.count() > 2) return exceptions.TemplateError.TypeError;
+        const delim_val: ?Value = kwargs.get("d") orelse if (args.len > 0) args[0] else null;
+        const attribute: ?Value = kwargs.get("attribute") orelse if (args.len > 1) args[1] else null;
+        const attr_name: ?[]const u8 = if (attribute) |a| switch (a) {
+            .undefined => null,
+            .string => |s| s,
+            else => "",
+        } else null;
+        const delim: []u8 = if (delim_val) |d| (if (d == .undefined) try allocator.dupe(u8, "") else try llama_repr.LlamaRepr.asString(allocator, d)) else try allocator.dupe(u8, "");
+        defer allocator.free(delim);
+
+        var result = std.ArrayList(u8).empty;
+        errdefer result.deinit(allocator);
+        const list_items = val.list.items.items;
+        for (list_items, 0..) |item, i| {
+            const piece: Value = if (attr_name) |name| switch (item) {
+                .dict => |dict| dict.get(name) orelse .{ .undefined = .{ .name = name, .behavior = .lenient } },
+                else => .{ .undefined = .{ .name = name, .behavior = .lenient } },
+            } else item;
+            switch (piece) {
+                .string, .markup, .integer, .float => {},
+                else => return exceptions.TemplateError.RuntimeError,
+            }
+            const text = try llama_repr.LlamaRepr.asString(allocator, piece);
+            defer allocator.free(text);
+            try result.appendSlice(allocator, text);
+            if (i + 1 < list_items.len) try result.appendSlice(allocator, delim);
+        }
+        return Value{ .string = try result.toOwnedSlice(allocator) };
     }
 
     /// Strip HTML tags: everything from `<` through the next `>`.
@@ -1556,7 +1596,7 @@ pub const BuiltinFilters = struct {
     /// - `kwargs`: Unused.
     /// - `ctx`: Unused.
     /// - `env`: Unused.
-    /// - Returns: A list's item borrowed from `val`, not copied; a string's first byte as a new owned string; none when empty or another type.
+    /// - Returns: A deep copy of a list's first item, owned by the caller; a string's first byte as a new owned string; none when empty or another type.
     pub fn first(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1566,7 +1606,7 @@ pub const BuiltinFilters = struct {
         return switch (val) {
             .list => |l| {
                 if (l.items.items.len > 0) {
-                    return l.items.items[0];
+                    return l.items.items[0].deepCopy(allocator);
                 }
                 return Value{ .null = {} };
             },
@@ -1590,7 +1630,7 @@ pub const BuiltinFilters = struct {
     /// - `kwargs`: Unused.
     /// - `ctx`: Unused.
     /// - `env`: Unused.
-    /// - Returns: A list's item borrowed from `val`, not copied; a string's last byte as a new owned string; none when empty or another type.
+    /// - Returns: A deep copy of a list's last item, owned by the caller; a string's last byte as a new owned string; none when empty or another type.
     pub fn last(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1600,7 +1640,7 @@ pub const BuiltinFilters = struct {
         return switch (val) {
             .list => |l| {
                 if (l.items.items.len > 0) {
-                    return l.items.items[l.items.items.len - 1];
+                    return l.items.items[l.items.items.len - 1].deepCopy(allocator);
                 }
                 return Value{ .null = {} };
             },
@@ -1624,7 +1664,7 @@ pub const BuiltinFilters = struct {
     /// - `kwargs`: Unused.
     /// - `ctx`: Unused.
     /// - `env`: Unused.
-    /// - Returns: A deep copy of a list, a string's bytes as one-byte strings, or a one-item list of anything else; owned by the caller.
+    /// - Returns: A deep copy of a list, a mapping's keys in order, a string's bytes as one-byte strings, or a one-item list of anything else; owned by the caller.
     pub fn list(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
@@ -1636,6 +1676,15 @@ pub const BuiltinFilters = struct {
             // input after the filter returns, so handing the same payload back is a
             // use-after-free.
             .list => try val.deepCopy(allocator),
+            // a mapping's keys, in order, as in Jinja2
+            .dict => |d| {
+                const result_list = try createList(allocator, d.map.count());
+                errdefer (Value{ .list = result_list }).deinit(allocator);
+                for (d.map.keys()) |key| {
+                    result_list.items.appendAssumeCapacity(Value{ .string = try allocator.dupe(u8, key) });
+                }
+                return Value{ .list = result_list };
+            },
             .string => |s| {
                 const result_list = try createList(allocator, s.len);
                 for (s) |c| {
@@ -1704,16 +1753,14 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: List to filter.
-    /// - `args`: Unused; a test name is not supported.
+    /// - `args`: Unused, a test name not being supported; under llama.cpp semantics a test name and its arguments.
     /// - `kwargs`: Unused.
-    /// - `ctx`: Unused.
-    /// - `env`: Unused.
+    /// - `ctx`: Used only under llama.cpp semantics: passed to the test.
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's behaviour and is passed to the test.
     /// - Returns: A new list, owned by the caller; empty for none or undefined, a deep copy of any other non-list.
     pub fn reject(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = args;
         _ = kwargs;
-        _ = ctx;
-        _ = env;
+        if (llamaMode(env) and val == .list) return selectOrRejectLlama(allocator, val, args, ctx, env, true, false);
 
         return switch (val) {
             .list => |l| {
@@ -1740,10 +1787,11 @@ pub const BuiltinFilters = struct {
     /// - `args`: Attribute name, then an optional builtin test name and its arguments.
     /// - `kwargs`: Unused.
     /// - `ctx`: Passed to the test.
-    /// - `env`: Passed to the test.
+    /// - `env`: The environment, if any, passed to the test; under `llama_cpp_semantics` switches to llama.cpp's behaviour.
     /// - Returns: A new list, owned by the caller; empty for none or undefined, a deep copy of any other non-list; fails with `error.TypeError` on a non-string name and `error.RuntimeError` on an unknown test.
     pub fn rejectattr(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
+        if (llamaMode(env) and val == .list) return selectOrRejectLlama(allocator, val, args, ctx, env, true, true);
 
         return switch (val) {
             .list => |l| {
@@ -1762,20 +1810,58 @@ pub const BuiltinFilters = struct {
         };
     }
 
+    /// llama.cpp's `select_or_reject` (value.cpp): each item, or with
+    /// `lookup_attr` its attribute `args[0]`, kept when truthy or, given a test
+    /// name next, when it passes that test with the arguments after the name.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The list to filter.
+    /// - `args`: The positional arguments after the input.
+    /// - `ctx`: Passed to the test.
+    /// - `env`: Passed to the test.
+    /// - `is_reject`: Keep the items that fail instead.
+    /// - `lookup_attr`: The first argument names an attribute.
+    /// - Returns: A new list, owned by the caller; fails with `error.TypeError`
+    ///   on a missing or non-string name and `error.RuntimeError` on an unknown
+    ///   test, the list's size notwithstanding.
+    fn selectOrRejectLlama(allocator: std.mem.Allocator, val: Value, args: []const Value, ctx: ?*anyopaque, env: ?*anyopaque, comptime is_reject: bool, comptime lookup_attr: bool) !Value {
+        const test_pos: usize = if (lookup_attr) 1 else 0;
+        if (args.len < test_pos) return exceptions.TemplateError.TypeError;
+        if (lookup_attr and args[0] != .string) return exceptions.TemplateError.TypeError;
+
+        var test_fn: ?tests_mod.TestFn = null;
+        if (args.len > test_pos) {
+            if (args[test_pos] != .string) return exceptions.TemplateError.TypeError;
+            test_fn = tests_mod.BuiltinTestMap.get(args[test_pos].string) orelse return exceptions.TemplateError.RuntimeError;
+        }
+
+        const list_items = val.list.items.items;
+        const result_list = try createList(allocator, list_items.len);
+        errdefer (Value{ .list = result_list }).deinit(allocator);
+        for (list_items) |item| {
+            const subject: Value = if (lookup_attr) switch (item) {
+                .dict => |dict| dict.get(args[0].string) orelse .{ .undefined = .{ .name = args[0].string, .behavior = .lenient } },
+                else => .{ .undefined = .{ .name = args[0].string, .behavior = .lenient } },
+            } else item;
+            var selected = if (test_fn) |f| f(subject, args[test_pos + 1 ..], ctx, env) else subject.isTruthy() catch false;
+            if (is_reject) selected = !selected;
+            if (selected) try appendOwnedCopy(allocator, result_list, item);
+        }
+        return Value{ .list = result_list };
+    }
+
     /// Select truthy items.
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: List to filter.
-    /// - `args`: Unused; a test name is not supported.
+    /// - `args`: Unused, a test name not being supported; under llama.cpp semantics a test name and its arguments.
     /// - `kwargs`: Unused.
-    /// - `ctx`: Unused.
-    /// - `env`: Unused.
+    /// - `ctx`: Used only under llama.cpp semantics: passed to the test.
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's behaviour and is passed to the test.
     /// - Returns: A new list, owned by the caller; empty for none or undefined, a deep copy of any other non-list.
     pub fn select(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = args;
         _ = kwargs;
-        _ = ctx;
-        _ = env;
+        if (llamaMode(env) and val == .list) return selectOrRejectLlama(allocator, val, args, ctx, env, false, false);
 
         return switch (val) {
             .list => |l| {
@@ -1802,10 +1888,11 @@ pub const BuiltinFilters = struct {
     /// - `args`: Attribute name, then an optional builtin test name and its arguments.
     /// - `kwargs`: Unused.
     /// - `ctx`: Passed to the test.
-    /// - `env`: Passed to the test.
+    /// - `env`: The environment, if any, passed to the test; under `llama_cpp_semantics` switches to llama.cpp's behaviour.
     /// - Returns: A new list, owned by the caller; empty for none or undefined, a deep copy of any other non-list; fails with `error.TypeError` on a non-string name and `error.RuntimeError` on an unknown test.
     pub fn selectattr(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
+        if (llamaMode(env) and val == .list) return selectOrRejectLlama(allocator, val, args, ctx, env, false, true);
 
         return switch (val) {
             .list => |l| {
@@ -2251,15 +2338,14 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: List to deduplicate, compared by equality.
-    /// - `args`: `case_sensitive`, read and ignored.
-    /// - `kwargs`: Unused.
+    /// - `args`: `case_sensitive`, read and ignored; under llama.cpp semantics `attribute` after it.
+    /// - `kwargs`: Used only under llama.cpp semantics: `case_sensitive`, `attribute`.
     /// - `ctx`: Unused.
-    /// - `env`: Unused.
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's behaviour.
     /// - Returns: A new list, owned by the caller; a deep copy of a non-list.
     pub fn unique(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
+        if (llamaMode(env) and val == .list) return uniqueLlama(allocator, val, args, kwargs);
         _ = ctx;
-        _ = env;
 
         _ = if (args.len > 0) (try args[0].toBoolean()) else true; // case_sensitive - not used in current implementation
 
@@ -2289,6 +2375,44 @@ pub const BuiltinFilters = struct {
             },
             else => try val.deepCopy(allocator),
         };
+    }
+
+    /// llama.cpp's `unique` (value.cpp): the first item of each `value_compare`
+    /// equal key, the key being the item or its `attribute`. `case_sensitive`
+    /// is read and not honoured, as there.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The list.
+    /// - `args`: `case_sensitive`, then `attribute`, by position.
+    /// - `kwargs`: The same, by name.
+    /// - Returns: A new list, owned by the caller.
+    fn uniqueLlama(allocator: std.mem.Allocator, val: Value, args: []const Value, kwargs: *const std.StringHashMap(Value)) !Value {
+        if (args.len + kwargs.count() > 2) return exceptions.TemplateError.TypeError;
+        const attribute: ?Value = kwargs.get("attribute") orelse if (args.len > 1) args[1] else null;
+        const attr_name: ?[]const u8 = if (attribute) |a| switch (a) {
+            .undefined => null,
+            .string => |s| s,
+            else => "",
+        } else null;
+
+        const list_items = val.list.items.items;
+        const result_list = try createList(allocator, list_items.len);
+        errdefer (Value{ .list = result_list }).deinit(allocator);
+        var seen = std.ArrayList(Value).empty;
+        defer seen.deinit(allocator);
+        try seen.ensureTotalCapacity(allocator, list_items.len);
+        next: for (list_items) |item| {
+            const key: Value = if (attr_name) |name| switch (item) {
+                .dict => |dict| dict.get(name) orelse .{ .undefined = .{ .name = name, .behavior = .lenient } },
+                else => .{ .undefined = .{ .name = name, .behavior = .lenient } },
+            } else item;
+            for (seen.items) |s| {
+                if (try llama_repr.LlamaRepr.compareEq(allocator, s, key)) continue :next;
+            }
+            seen.appendAssumeCapacity(key);
+            result_list.items.appendAssumeCapacity(try item.deepCopy(allocator));
+        }
+        return Value{ .list = result_list };
     }
 
     // ============================================================================

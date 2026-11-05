@@ -316,6 +316,12 @@ pub const Methods = struct {
             }
         }
 
+        // llama.cpp erases a part stripped empty: no parts, which output nothing
+        // and count as all input to whatever is built from them next
+        if (spans.items.len == 0) {
+            if (provenance.active) |record| return .{ .string = try record.mark("", &.{}) };
+        }
+
         var bytes: std.ArrayList(u8) = .empty;
         defer bytes.deinit(allocator);
         var out_parts: std.ArrayList(provenance.Part) = .empty;

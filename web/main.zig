@@ -1,5 +1,6 @@
 //! Entry point of the web playground: serves the template demo on a loopback port.
 const std = @import("std");
+const log = std.log.scoped(.zigjinja_web_main);
 const mod = @import("module.zig");
 
 /// Logging configuration: debug output in debug builds, warnings and above otherwise.
@@ -21,6 +22,7 @@ pub const std_options: std.Options = .{
 /// - Returns: Nothing; the server runs until the process is stopped, and fails only
 ///   when it cannot bind or write its banner.
 pub fn main(init: std.process.Init) !void {
+    log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
     const allocator = init.gpa;
     const io = init.io;
 

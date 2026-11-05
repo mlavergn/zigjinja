@@ -8,6 +8,7 @@ const Token = @import("lexer.zig").Token;
 const TokenKind = @import("lexer.zig").TokenKind;
 const TokenStream = @import("lexer.zig").TokenStream;
 const exceptions = @import("exceptions.zig");
+const llama_repr = @import("llama_repr.zig");
 const nodes = @import("nodes.zig");
 
 /// Errors a parse can fail with: template errors and allocation failure.
@@ -64,6 +65,9 @@ pub const Parser = struct {
     allocator: std.mem.Allocator,
     /// Current expression nesting depth (bounded by `max_expr_depth`).
     expr_depth: usize = 0,
+    /// llama.cpp's parser `depth`, bounded by `llama_repr.recursive_limit`
+    /// under `llama_cpp_semantics` and counted where its `depth_guard`s stand.
+    llama_depth: usize = 0,
     /// `Environment.llama_cpp_semantics`, read once: llama.cpp's parser
     /// (common/jinja/parser.cpp, v0.5.0) binds a unary `+` or `-` tighter
     /// than a filter, so `-n|abs` is `(-n)|abs`, and nests them.
@@ -223,6 +227,10 @@ pub const Parser = struct {
     /// Returns null on EOF or when no statement can be parsed
     /// Returns error on syntax errors (caller should use error recovery)
     fn parseStatement(self: *Self) (exceptions.TemplateError || std.mem.Allocator.Error)!?*nodes.Stmt {
+        // `parse_any`'s `depth_guard`
+        try self.enterDepth();
+        defer self.leaveDepth(1);
+
         // Skip whitespace
         self.skipWhitespace();
 
@@ -558,7 +566,27 @@ pub const Parser = struct {
     /// - unary (+,-,~)
     /// - primary (literals, names, calls, etc.)
     fn parseExpression(self: *Self) (exceptions.TemplateError || std.mem.Allocator.Error)!?nodes.Expression {
+        // `parse_if_expression`'s `depth_guard`
+        try self.enterDepth();
+        defer self.leaveDepth(1);
         return try self.parseOr();
+    }
+
+    /// One level of llama.cpp's `depth_guard`; nothing without
+    /// `llama_cpp_semantics`.
+    ///
+    /// - Returns: `error.SyntaxError` past `llama_repr.recursive_limit`.
+    fn enterDepth(self: *Self) exceptions.TemplateError!void {
+        if (!self.llama_cpp_semantics) return;
+        if (self.llama_depth >= llama_repr.recursive_limit) return exceptions.TemplateError.SyntaxError;
+        self.llama_depth += 1;
+    }
+
+    /// Leaves `levels` levels of `enterDepth`.
+    ///
+    /// - `levels`: How many levels to leave.
+    fn leaveDepth(self: *Self, levels: usize) void {
+        if (self.llama_cpp_semantics) self.llama_depth -= levels;
     }
 
     /// Parse OR expression (lowest precedence)
@@ -626,6 +654,9 @@ pub const Parser = struct {
                     const false_expr = if (else_token != null and else_token.?.kind == .ELSE) blk: {
                         _ = self.stream.next();
                         self.skipWhitespace();
+                        // recurse to support chained ternaries
+                        try self.enterDepth();
+                        defer self.leaveDepth(1);
                         break :blk try self.parseOr() orelse {
                             condition.deinit(self.allocator);
                             return exceptions.TemplateError.SyntaxError;
@@ -698,9 +729,13 @@ pub const Parser = struct {
         const token = self.stream.current();
         if (token) |t| {
             if (t.kind == .NOT) {
+                // llama.cpp's `parse_logical_negation_expression` recurses
+                try self.enterDepth();
+                defer self.leaveDepth(1);
                 _ = self.stream.next();
                 self.skipWhitespace();
-                const expr = try self.parseCompare() orelse return exceptions.TemplateError.SyntaxError;
+                const operand = if (self.llama_cpp_semantics) try self.parseNot() else try self.parseCompare();
+                const expr = operand orelse return exceptions.TemplateError.SyntaxError;
 
                 // Create UnaryExpr node for NOT
                 const unary_expr = try self.allocator.create(nodes.UnaryExpr);
@@ -1142,6 +1177,11 @@ pub const Parser = struct {
         defer self.expr_depth -= 1;
         const t = self.stream.current() orelse return null;
         if (t.kind != .ADD and t.kind != .SUB) return try self.parsePrimary();
+        // llama.cpp's lexer folds a sign into the number right after it, so
+        // that one is no unary operator and takes no `depth_guard`
+        const signed_number = if (self.stream.peek(1)) |n| n.kind == .INTEGER or n.kind == .FLOAT else false;
+        if (!signed_number) try self.enterDepth();
+        defer if (!signed_number) self.leaveDepth(1);
         _ = self.stream.next();
         self.skipWhitespace();
         const operand = try self.parseUnaryLlama() orelse return exceptions.TemplateError.SyntaxError;
@@ -1466,6 +1506,7 @@ pub const Parser = struct {
         }
 
         _ = self.stream.next();
+        if (!hexEscapesValid(token.value)) return exceptions.TemplateError.SyntaxError;
 
         const string_lit = try self.allocator.create(nodes.StringLiteral);
         errdefer self.allocator.destroy(string_lit);
@@ -1483,6 +1524,7 @@ pub const Parser = struct {
                 break;
             }
             _ = self.stream.next();
+            if (!hexEscapesValid(next.value)) return exceptions.TemplateError.SyntaxError;
             var more = try nodes.StringLiteral.init(self.allocator, unquote(next.value), next.lineno, next.filename);
             defer more.deinit(self.allocator);
             const joined = try std.mem.concat(self.allocator, u8, &.{ string_lit.value, more.value });
@@ -1491,6 +1533,25 @@ pub const Parser = struct {
         }
 
         return nodes.Expression{ .string_literal = string_lit };
+    }
+
+    /// Whether every `\x` of a string token, its quotes included, has two hex
+    /// digits inside the literal: llama.cpp's lexer and Python both refuse one
+    /// that has not.
+    ///
+    /// - `token_value`: The token's text, quotes included.
+    /// - Returns: Whether every `\x` is well formed.
+    fn hexEscapesValid(token_value: []const u8) bool {
+        const text = unquote(token_value);
+        var i: usize = 0;
+        while (i < text.len) : (i += 1) {
+            if (text[i] != '\\') continue;
+            i += 1;
+            if (i >= text.len or text[i] != 'x') continue;
+            if (i + 2 >= text.len or !std.ascii.isHex(text[i + 1]) or !std.ascii.isHex(text[i + 2])) return false;
+            i += 2;
+        }
+        return true;
     }
 
     /// A string token's text without its quotes.
@@ -1773,6 +1834,10 @@ pub const Parser = struct {
     /// e.g. 'a b'.split(' ')[-1] or [1,2][0]
     fn parsePostfix(self: *Self, base: nodes.Expression) (exceptions.TemplateError || std.mem.Allocator.Error)!nodes.Expression {
         var current_expr: nodes.Expression = base;
+        // llama.cpp's `parse_call_expression` recurses on `foo.x()()`, a guard
+        // per call after the first
+        var calls: usize = 0;
+        defer if (calls > 1) self.leaveDepth(calls - 1);
 
         while (self.stream.hasNext()) {
             self.skipWhitespace();
@@ -1780,6 +1845,8 @@ pub const Parser = struct {
 
             // Call: (args)
             if (next_token.kind == .LPAREN) {
+                if (calls > 0) try self.enterDepth();
+                calls += 1;
                 current_expr = try self.parseCallExpr(current_expr);
             }
             // Attribute access: .attr
@@ -3297,6 +3364,9 @@ pub const Parser = struct {
         var else_body = std.ArrayList(*nodes.Stmt).empty;
         var has_else = false;
         var if_body_saved = false; // Track if if_body has been saved
+        // llama.cpp nests each `elif` in the one before it, a guard apiece
+        var elif_depth: usize = 0;
+        defer self.leaveDepth(elif_depth);
 
         errdefer {
             for (elif_conditions.items) |*expr| {
@@ -3347,6 +3417,8 @@ pub const Parser = struct {
                             self.skipWhitespace();
                             _ = self.stream.next(); // consume ELIF
                             self.skipWhitespace();
+                            try self.enterDepth();
+                            elif_depth += 1;
                             const elif_condition = try self.parseExpression() orelse {
                                 return exceptions.TemplateError.SyntaxError;
                             };

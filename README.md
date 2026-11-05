@@ -140,10 +140,11 @@ defer allocator.free(output);
 
 - a list, mapping, none or boolean concatenated to a string, given to a string filter, or passed to `string` reads as Python writes it (`{'k': 'v'}`, `None`, `True`)
 - `tojson` keeps a mapping's insertion order and takes Hugging Face's arguments
-- `sort`, `indent` and `map` follow llama.cpp
+- `sort`, `indent`, `map`, `join`, `select`, `reject`, `selectattr`, `rejectattr` and `unique` follow llama.cpp
 - `==` uses llama.cpp's equivalence rules
 - a filter or method the value's type lacks is an error
 - `namespace()` is one shared object, not a copy
+- a template, macro call chain or output value nested deeper than llama.cpp's limit of 128 levels is an error
 
 While the flag is on, `compile()` and `Runtime.renderString` always use the AST interpreter. The bytecode VM applies only the filter changes, so don't request bytecode explicitly with the flag on. To pin the clock `strftime_now` reads, for example when diffing renders against another engine, set `jinja.time.fixed_timestamp`.
 
@@ -218,7 +219,9 @@ zig build demo
 ```
 
 `zig build cli-demo` and `zig build web` build the two executables without
-running them.
+running them. A debug build, which is the default, traces every function entry
+to standard error; standard output stays clean, so redirecting the report still
+captures only the markdown. Add `-Doptimize=fast` to silence the trace.
 
 Both report **which backend executed the render**. `compile` picks bytecode
 unless the template uses a form on the fallback list, and nothing else in the

@@ -1,5 +1,6 @@
 //! The playground page and its vendored markdown renderer, embedded in the binary.
 const std = @import("std");
+const log = std.log.scoped(.zigjinja_web_page);
 
 /// The static assets the demo serves, embedded rather than read from disk.
 ///
@@ -38,6 +39,7 @@ pub const Page = struct {
     ///
     /// - Returns: The `Content-Type` value for `html`, a static string.
     pub fn contentType() []const u8 {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         return "text/html; charset=utf-8";
     }
 
@@ -45,6 +47,7 @@ pub const Page = struct {
     ///
     /// - Returns: The `Content-Type` value for `marked`, a static string.
     pub fn scriptContentType() []const u8 {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         return "text/javascript; charset=utf-8";
     }
 };
@@ -66,7 +69,7 @@ test "the vendored renderer matches its recorded digest" {
     std.crypto.hash.sha2.Sha256.hash(Page.marked, &digest, .{});
 
     var hex: [std.crypto.hash.sha2.Sha256.digest_length * 2]u8 = undefined;
-    _ = std.mem.print(&hex, "{x}", .{&digest}) catch unreachable;
+    _ = try std.mem.print(&hex, "{x}", .{&digest});
 
     try std.testing.expectEqualStrings(Page.marked_digest, &hex);
 }

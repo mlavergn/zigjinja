@@ -1,6 +1,7 @@
 //! Barrel for the web playground: the HTTP server, the render handler, the embedded
 //! page, and what it borrows from the command-line demo.
 const std = @import("std");
+const log = std.log.scoped(.zigjinja_web_module);
 const builtin = @import("builtin");
 
 /// The template engine this demo exercises.
@@ -31,7 +32,7 @@ pub const version = cli.version;
 /// Turns a render request into a reply.
 pub const Handler = @import("handler.zig").Handler;
 /// What `/api/render` answers with.
-pub const Reply = @import("handler.zig").Reply;
+pub const Reply = @import("reply.zig").Reply;
 /// The embedded playground page.
 pub const Page = @import("page.zig").Page;
 /// The loopback HTTP server.
@@ -49,5 +50,7 @@ pub const is_windows = builtin.os.tag == .windows;
 // Unit Tests
 
 test {
+    // The logger ZIGSTYLE asks every file for; a barrel has nothing to log.
+    _ = log;
     std.testing.refAllDecls(@This());
 }

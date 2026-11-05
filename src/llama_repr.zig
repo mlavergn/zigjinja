@@ -18,6 +18,10 @@ const std = @import("std");
 const value_mod = @import("value.zig");
 const exceptions = @import("exceptions.zig");
 
+/// `JINJA_RECURSIVE_LIMIT` (llama.cpp `common/jinja/utils.h`): how deep
+/// llama.cpp lets a template, a value or a chain of macro calls nest.
+pub const recursive_limit: usize = 128;
+
 /// llama.cpp's string, repr and JSON writers, its equality, and its builtin
 /// tables, as stateless functions.
 pub const LlamaRepr = struct {
@@ -31,7 +35,7 @@ pub const LlamaRepr = struct {
     const number_builtins = [_][]const u8{ "default", "abs", "int", "float", "safe", "string", "tojson" };
     const bool_builtins = [_][]const u8{ "default", "int", "float", "safe", "string", "tojson" };
     const array_builtins = [_][]const u8{ "default", "list", "first", "last", "length", "slice", "selectattr", "select", "rejectattr", "reject", "join", "string", "tojson", "map", "append", "pop", "sort", "reverse", "min", "max", "unique" };
-    const object_builtins = [_][]const u8{ "default", "get", "keys", "values", "items", "tojson", "string", "length", "dictsort", "join" };
+    const object_builtins = [_][]const u8{ "default", "get", "keys", "values", "items", "list", "tojson", "string", "length", "dictsort", "join" };
     const none_builtins = [_][]const u8{ "default", "tojson", "string", "safe", "items", "map", "reject", "rejectattr", "select", "selectattr", "unique" };
     const undefined_builtins = [_][]const u8{ "default", "capitalize", "first", "items", "join", "last", "length", "list", "lower", "map", "max", "min", "reject", "rejectattr", "replace", "reverse", "safe", "select", "selectattr", "sort", "string", "strip", "sum", "title", "truncate", "unique", "upper", "wordcount" };
 
@@ -191,6 +195,32 @@ pub const LlamaRepr = struct {
         }
     }
 
+    /// llama.cpp's `value_compare()` (value.cpp) for `eq`, which is not its
+    /// `==` on values: numbers compare as floats, a string and a number as
+    /// their strings, two booleans as booleans, and anything else, none with
+    /// none included, is unequal.
+    ///
+    /// - `allocator`: Scratch for the strings of a number.
+    /// - `a`: The first value.
+    /// - `b`: The second value.
+    /// - Returns: Whether they compare equal.
+    pub fn compareEq(allocator: std.mem.Allocator, a: value_mod.Value, b: value_mod.Value) Error!bool {
+        const a_num = a == .integer or a == .float;
+        const b_num = b == .integer or b == .float;
+        if (a_num and b_num) return numberPair(a).?.f == numberPair(b).?.f;
+        const a_str = a == .string or a == .markup;
+        const b_str = b == .string or b == .markup;
+        if ((a_str or a_num) and (b_str or b_num)) {
+            const x = try asString(allocator, a);
+            defer allocator.free(x);
+            const y = try asString(allocator, b);
+            defer allocator.free(y);
+            return std.mem.eql(u8, x, y);
+        }
+        if (a == .boolean and b == .boolean) return a.boolean == b.boolean;
+        return false;
+    }
+
     /// Resolves a filter's alias as llama.cpp's `filter_expression` does.
     ///
     /// `count`, `d`, `e` and `trim` are `length`, `default`, `escape`,
@@ -223,12 +253,29 @@ pub const LlamaRepr = struct {
             .integer, .float => &number_builtins,
             .boolean => &bool_builtins,
             .list => &array_builtins,
-            .dict => &object_builtins,
+            // a namespace has no methods, as a context and a loop have none
+            .dict => |d| if (d.shared) return false else &object_builtins,
             .null => &none_builtins,
             .undefined => &undefined_builtins,
             else => return true,
         };
         for (table) |t| if (std.mem.eql(u8, t, name)) return true;
+        return false;
+    }
+
+    /// Whether `gather_string_parts_recursive()` (runtime.h) would refuse `v`:
+    /// a list holding lists nested `recursive_limit` deep. A mapping ends the
+    /// walk, as it gathers nothing.
+    ///
+    /// - `v`: The value about to be output.
+    /// - `depth`: How deep `v` already is.
+    /// - Returns: True when a list stands too deep.
+    pub fn listNestedTooDeep(v: value_mod.Value, depth: usize) bool {
+        if (v != .list) return false;
+        if (depth >= recursive_limit) return true;
+        for (v.list.items.items) |item| {
+            if (listNestedTooDeep(item, depth + 1)) return true;
+        }
         return false;
     }
 
@@ -461,8 +508,10 @@ pub const LlamaRepr = struct {
     }
 
     /// `value_to_json_internal()` (value.cpp): a mapping in insertion order,
-    /// a float as `std::ostream` writes a double.
+    /// a float as `std::ostream` writes a double, and a container nested past
+    /// `recursive_limit` refused.
     fn appendJson(out: *std.ArrayList(u8), allocator: std.mem.Allocator, v: value_mod.Value, lvl: i64, indent: i64, item_sep: []const u8, key_sep: []const u8) Error!void {
+        if ((v == .list or v == .dict) and lvl >= recursive_limit) return exceptions.TemplateError.RuntimeError;
         const newline = indent >= 0;
         switch (v) {
             .null, .undefined => try out.appendSlice(allocator, "null"),

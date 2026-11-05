@@ -24,9 +24,7 @@ fn nameExpression(allocator: std.mem.Allocator, name: []const u8, ctx: nodes.Nam
 }
 
 test "node literal initialization" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var string = try nodes.StringLiteral.init(allocator, "hello", 1, "test.jinja");
     defer string.deinit(allocator);
@@ -42,9 +40,7 @@ test "node literal initialization" {
 }
 
 test "node name expression eval" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = zigjinja.environment.Environment.init(allocator);
     defer env.deinit();
@@ -68,9 +64,7 @@ test "node name expression eval" {
 }
 
 test "node binary expression eval" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = zigjinja.environment.Environment.init(allocator);
     defer env.deinit();
@@ -96,9 +90,7 @@ test "node binary expression eval" {
 }
 
 test "node statement initialization" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var template = nodes.Template.init(allocator, 1, "test.jinja");
     template.name = try allocator.dupe(u8, "test_template");
@@ -128,9 +120,7 @@ test "node statement initialization" {
 }
 
 test "node block and macro initialization" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var block = try nodes.Block.init(allocator, "content", 1, "test.jinja");
     defer block.deinit(allocator);

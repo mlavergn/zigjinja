@@ -6,9 +6,7 @@ const context = zigjinja.context;
 const value = zigjinja.value;
 
 test "runtime context initialization and local resolution" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
     var env = environment.Environment.init(allocator);
     defer env.deinit();
     var vars = std.StringHashMap(value.Value).init(allocator);
@@ -28,9 +26,7 @@ test "runtime context initialization and local resolution" {
 }
 
 test "runtime context set, get, default, and multiple variables" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
     var env = environment.Environment.init(allocator);
     defer env.deinit();
     var vars = std.StringHashMap(value.Value).init(allocator);
@@ -49,9 +45,7 @@ test "runtime context set, get, default, and multiple variables" {
 }
 
 test "runtime context parent resolution and shadowing" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
     var env = environment.Environment.init(allocator);
     defer env.deinit();
     var parent_vars = std.StringHashMap(value.Value).init(allocator);
@@ -73,9 +67,7 @@ test "runtime context parent resolution and shadowing" {
 }
 
 test "runtime undefined behavior and environment globals" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
     var env = environment.Environment.init(allocator);
     defer env.deinit();
     env.undefined_behavior = .debug;
@@ -92,9 +84,7 @@ test "runtime undefined behavior and environment globals" {
 }
 
 test "runtime template reference initialization" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
     var env = environment.Environment.init(allocator);
     defer env.deinit();
     var vars = std.StringHashMap(value.Value).init(allocator);
@@ -115,9 +105,7 @@ test "runtime template reference initialization" {
 }
 
 test "runtime list allocation lifecycle" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
     const list = try allocator.create(value.List);
     list.* = value.List.init(allocator);
     defer list.deinit(allocator);
@@ -128,9 +116,7 @@ test "runtime list allocation lifecycle" {
 }
 
 test "runtime resolves through a deep context chain without stack recursion" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
     var env = environment.Environment.init(allocator);
     defer env.deinit();
 

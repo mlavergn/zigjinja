@@ -57,6 +57,7 @@ pub const Server = struct {
     /// - `port`: TCP port to listen on, or null to pick one at random.
     /// - Returns: The initialised value.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, environ: std.process.Environ, port: ?u16) Self {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         return .{
             .allocator = allocator,
             .io = io,
@@ -70,6 +71,7 @@ pub const Server = struct {
     /// The listening socket is closed by `run`, which is the only thing that
     /// opens one.
     pub fn deinit(self: *Self) void {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         self.handler.deinit();
     }
 
@@ -83,6 +85,7 @@ pub const Server = struct {
     /// - `environ`: Process environment, read for the browser opt-out.
     /// - Returns: Fails only when the port cannot be bound.
     pub fn run(self: *Self, out: *std.Io.Writer, environ: std.process.Environ) !void {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const address: std.Io.net.IpAddress = .{ .ip4 = .loopback(self.port) };
         var listener = try address.listen(self.io, .{ .reuse_address = true });
         defer listener.socket.close(self.io);
@@ -97,7 +100,7 @@ pub const Server = struct {
 
         // After the banner, not before: if the launch fails the operator still has
         // the address on screen, which is the whole fallback.
-        if (Self.wantsBrowser(self.allocator, environ)) {
+        if (self.wantsBrowser(environ)) {
             var url_buffer: [64]u8 = undefined;
             const url = std.mem.print(&url_buffer, "http://127.0.0.1:{d}/", .{self.port}) catch return;
             self.openInBrowser(url);
@@ -115,6 +118,7 @@ pub const Server = struct {
     ///
     /// - `listener`: The bound listening socket.
     pub fn acceptOne(self: *Self, listener: *std.Io.net.Server) void {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const stream = listener.accept(self.io) catch |err| {
             log.debug("{s}:{d} :: accept failed [{t}]", .{ @src().file, @src().line, err });
             return;
@@ -137,6 +141,7 @@ pub const Server = struct {
     /// - `environ`: Process environment the port is read from.
     /// - Returns: The port named, or null to pick one at random.
     pub fn portFrom(allocator: std.mem.Allocator, environ: std.process.Environ) ?u16 {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const text = environ.getAlloc(allocator, Self.port_variable) catch return null;
         defer allocator.free(text);
         return std.fmt.parseInt(u16, text, 10) catch null;
@@ -156,6 +161,7 @@ pub const Server = struct {
     ///
     /// - `stream`: The accepted connection.
     fn serve(self: *Self, stream: std.Io.net.Stream) !void {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var read_buffer: [Self.buffer_size]u8 = undefined;
         var write_buffer: [Self.buffer_size]u8 = undefined;
         var reader = stream.reader(self.io, &read_buffer);
@@ -178,6 +184,7 @@ pub const Server = struct {
     ///
     /// - `request`: The request to answer.
     fn dispatch(self: *Self, request: *std.http.Server.Request) !void {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const path = Self.pathOf(request.head.target);
         const method = request.head.method;
 
@@ -202,12 +209,12 @@ pub const Server = struct {
 
         if (std.mem.eql(u8, path, "/api/template")) {
             if (method != .GET) return Self.fail(request, .method_not_allowed, "the template takes GET");
-            return self.answer(request, self.handler.templateSource());
+            return Self.answer(request, self.handler.templateSource());
         }
 
         if (std.mem.eql(u8, path, "/api/context")) {
             if (method != .GET) return Self.fail(request, .method_not_allowed, "the context takes GET");
-            return self.answer(request, self.handler.context());
+            return Self.answer(request, self.handler.context());
         }
 
         if (std.mem.eql(u8, path, "/api/render")) {
@@ -216,7 +223,7 @@ pub const Server = struct {
             }
             const body = try self.readBody(request);
             defer self.allocator.free(body);
-            return self.answer(request, self.handler.render(body));
+            return Self.answer(request, self.handler.render(body));
         }
 
         return Self.fail(request, .not_found, "no such route");
@@ -229,12 +236,13 @@ pub const Server = struct {
     ///
     /// - `request`: The request being answered.
     /// - `outcome`: What the handler produced.
-    fn answer(self: *Self, request: *std.http.Server.Request, outcome: anyerror!mod.Reply) !void {
+    fn answer(request: *std.http.Server.Request, outcome: anyerror!mod.Reply) !void {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var reply = outcome catch |err| {
             log.debug("{s}:{d} :: handler failed [{t}]", .{ @src().file, @src().line, err });
             return Self.fail(request, .internal_server_error, @errorName(err));
         };
-        defer reply.deinit(self.allocator);
+        defer reply.deinit();
 
         try request.respond(reply.body, .{
             .status = reply.status,
@@ -253,6 +261,7 @@ pub const Server = struct {
     /// - `status`: The status to report.
     /// - `reason`: A short human-readable explanation.
     fn fail(request: *std.http.Server.Request, status: std.http.Status, reason: []const u8) !void {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var buffer: [256]u8 = undefined;
         const body = std.mem.print(&buffer, "{{\"ok\":false,\"error\":\"{s}\"}}", .{reason}) catch
             "{\"ok\":false,\"error\":\"failed\"}";
@@ -273,6 +282,7 @@ pub const Server = struct {
     /// - `request`: The request whose body is read.
     /// - Returns: The body, owned by the caller.
     fn readBody(self: *Self, request: *std.http.Server.Request) ![]u8 {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var buffer: [Self.buffer_size]u8 = undefined;
         const reader = try request.readerExpectContinue(&buffer);
         return reader.allocRemaining(self.allocator, .limited(Self.body_max));
@@ -285,12 +295,12 @@ pub const Server = struct {
     /// `0`, which is what a headless host, a scripted run, or anyone who simply
     /// wants the server and not a new tab will want.
     ///
-    /// - `allocator`: Allocator the environment value is read into.
     /// - `environ`: Process environment the setting is read from.
     /// - Returns: Whether a browser should be launched.
-    fn wantsBrowser(allocator: std.mem.Allocator, environ: std.process.Environ) bool {
-        const text = environ.getAlloc(allocator, Self.open_variable) catch return true;
-        defer allocator.free(text);
+    fn wantsBrowser(self: *const Self, environ: std.process.Environ) bool {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        const text = environ.getAlloc(self.allocator, Self.open_variable) catch return true;
+        defer self.allocator.free(text);
         return !std.mem.eql(u8, text, "0");
     }
 
@@ -302,6 +312,7 @@ pub const Server = struct {
     ///
     /// - `url`: The address to open.
     fn openInBrowser(self: *const Self, url: []const u8) void {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const argv: []const []const u8 = if (mod.is_darwin)
             &.{ "open", url }
         else if (mod.is_windows)
@@ -344,6 +355,7 @@ pub const Server = struct {
     /// - `io`: I/O implementation supplying the entropy.
     /// - Returns: A port in `min_port...max_port`.
     fn randomPort(io: std.Io) u16 {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var bytes: [2]u8 = undefined;
         io.random(&bytes);
 
@@ -360,6 +372,7 @@ pub const Server = struct {
     /// - `target`: The request target as sent.
     /// - Returns: The path, borrowed from `target`.
     fn pathOf(target: []const u8) []const u8 {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const mark = std.mem.findScalar(u8, target, '?') orelse return target;
         return target[0..mark];
     }
@@ -397,7 +410,10 @@ test "the path drops a query" {
 }
 
 test "a browser is launched unless the environment opts out" {
-    try std.testing.expect(Server.wantsBrowser(std.testing.allocator, .{ .block = .empty }));
+    var server: Server = .init(std.testing.allocator, std.testing.io, .{ .block = .empty }, 8080);
+    defer server.deinit();
+
+    try std.testing.expect(server.wantsBrowser(.{ .block = .empty }));
 }
 
 test "a response closes the connection, which a serial server requires" {
@@ -425,6 +441,8 @@ test "a response closes the connection, which a serial server requires" {
     defer listener.socket.close(io);
 
     const Client = struct {
+        const Self = @This();
+
         fn run(client_io: std.Io, target: std.Io.net.IpAddress, seen: *[512]u8, length: *usize) void {
             var stream = target.connect(client_io, .{ .mode = .stream }) catch return;
             defer stream.close(client_io);

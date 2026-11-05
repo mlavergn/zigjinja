@@ -21,9 +21,7 @@ const value = zigjinja.value;
 
 /// Render a template with no variables and compare against expected output
 fn expectRender(expected: []const u8, source: []const u8) !void {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();
@@ -151,9 +149,7 @@ test "deepseek r1 assistant content shape renders" {
 /// `expectRender` with `trim_blocks` and `lstrip_blocks` on, as chat
 /// templates are rendered.
 fn expectRenderBlocks(expected: []const u8, source: []const u8) !void {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var env = environment.Environment.init(allocator);
     defer env.deinit();

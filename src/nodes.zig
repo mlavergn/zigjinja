@@ -1677,8 +1677,9 @@ pub const StringLiteral = struct {
 
     /// Creates a string literal, processing its escape sequences.
     ///
-    /// `\n`, `\r`, `\t`, `\\`, `\'`, `\"` and `\0` are decoded; any other
-    /// backslash is kept as written.
+    /// `\n`, `\r`, `\t`, `\\`, `\'`, `\"`, `\0` and `\xHH` are decoded, the
+    /// last as the code point `HH` in UTF-8; any other backslash is kept as
+    /// written. The parser refuses a malformed `\x` (`Parser.hexEscapesValid`).
     ///
     /// - `allocator`: Allocator the decoded value is drawn from.
     /// - `val`: Literal text without its quotes; escapes still encoded.
@@ -1748,6 +1749,18 @@ pub const StringLiteral = struct {
                     '0' => {
                         try result.append(allocator, 0);
                         i += 2;
+                    },
+                    'x' => {
+                        const digits = if (i + 4 <= input.len) input[i + 2 .. i + 4] else "";
+                        const cpt = std.fmt.parseInt(u8, digits, 16) catch {
+                            try result.append(allocator, input[i]);
+                            i += 1;
+                            continue;
+                        };
+                        var utf8: [2]u8 = undefined;
+                        const n = std.unicode.utf8Encode(cpt, &utf8) catch @panic("a byte is always an encodable code point");
+                        try result.appendSlice(allocator, utf8[0..n]);
+                        i += 4;
                     },
                     else => {
                         // Unknown escape sequence - keep as is

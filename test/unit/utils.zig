@@ -4,9 +4,7 @@ const utils = zigjinja.utils;
 const value = zigjinja.value;
 
 test "Cycler" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const values = [_]value.Value{
         value.Value{ .string = try allocator.dupe(u8, "red") },
@@ -42,9 +40,7 @@ test "Cycler" {
 }
 
 test "Cycler reset" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const values = [_]value.Value{
         value.Value{ .integer = 1 },
@@ -65,9 +61,7 @@ test "Cycler reset" {
 }
 
 test "Joiner" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var joiner = try utils.Joiner.init(allocator, ", ");
     defer joiner.deinit();
@@ -90,9 +84,7 @@ test "Joiner" {
 }
 
 test "Joiner empty" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var joiner = try utils.Joiner.init(allocator, ", ");
     defer joiner.deinit();
@@ -104,9 +96,7 @@ test "Joiner empty" {
 }
 
 test "Namespace" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var ns = utils.Namespace.init(allocator);
     defer ns.deinit();
@@ -126,9 +116,7 @@ test "Namespace" {
 }
 
 test "Namespace toDict" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     var ns = utils.Namespace.init(allocator);
     defer ns.deinit();
@@ -148,9 +136,7 @@ test "Namespace toDict" {
 }
 
 test "generateLoremIpsum" {
-    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
+    const allocator = std.testing.allocator;
 
     const text = try utils.generateLoremIpsum(allocator, 5);
     defer allocator.free(text);

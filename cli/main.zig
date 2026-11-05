@@ -1,5 +1,6 @@
 //! Entry point of the command-line demo: renders the markdown report from live process facts.
 const std = @import("std");
+const log = std.log.scoped(.zigjinja_demo_main);
 const mod = @import("module.zig");
 
 /// Largest template file the demo will read.
@@ -7,82 +8,6 @@ const mod = @import("module.zig");
 /// Generous for any real template and small enough that a mistyped path to
 /// something enormous fails quickly instead of filling memory.
 const template_max: usize = 4 * 1024 * 1024;
-
-/// What the command line asked for.
-///
-/// Parsed into a value rather than acted on inline so the parse is testable
-/// without running a render.
-pub const Options = struct {
-    const Self = @This();
-
-    /// Template to render, or null for the one built into the binary.
-    template_path: ?[]const u8 = null,
-    /// Where the render is written, or null for standard output.
-    output_path: ?[]const u8 = null,
-    /// Print the JSON context instead of rendering.
-    context_only: bool = false,
-    /// Print usage and exit.
-    help: bool = false,
-
-    /// Parses arguments, skipping the executable name.
-    ///
-    /// A flag that takes a value and is given none is an error rather than a
-    /// silent default: `--out` with nothing after it is a mistake worth naming.
-    ///
-    /// - `arguments`: The arguments after the executable name.
-    /// - Returns: The parsed options, borrowing `arguments`; fails with
-    ///   `error.MissingTemplatePath` or `error.MissingOutputPath` for a flag missing its
-    ///   value and `error.UnknownArgument` for anything unrecognised.
-    pub fn parse(arguments: []const []const u8) !Self {
-        var options: Self = .{};
-
-        var index: usize = 0;
-        while (index < arguments.len) : (index += 1) {
-            const argument = arguments[index];
-
-            if (std.mem.eql(u8, argument, "--help") or std.mem.eql(u8, argument, "-h")) {
-                options.help = true;
-                continue;
-            }
-            if (std.mem.eql(u8, argument, "--context")) {
-                options.context_only = true;
-                continue;
-            }
-            if (std.mem.eql(u8, argument, "--template")) {
-                index += 1;
-                if (index >= arguments.len) return error.MissingTemplatePath;
-                options.template_path = arguments[index];
-                continue;
-            }
-            if (std.mem.eql(u8, argument, "--out")) {
-                index += 1;
-                if (index >= arguments.len) return error.MissingOutputPath;
-                options.output_path = arguments[index];
-                continue;
-            }
-            return error.UnknownArgument;
-        }
-
-        return options;
-    }
-};
-
-/// Usage text, printed for `--help` and for a malformed command line.
-const usage =
-    \\zigjinja-demo — render a markdown report from live process facts
-    \\
-    \\usage: zigjinja-demo [--template PATH] [--out PATH] [--context]
-    \\
-    \\  --template PATH  render PATH instead of the built-in report template
-    \\  --out PATH       write the render to PATH instead of standard output
-    \\  --context        print the JSON context instead of rendering
-    \\  --help, -h       print this text
-    \\
-    \\The context is read fresh on every run: the login name from the
-    \\environment, the working directory, the UTC clock, and a bounded listing
-    \\of the directory the demo was launched from.
-    \\
-;
 
 /// Logging configuration: debug output in debug builds, warnings and above otherwise.
 pub const std_options: std.Options = .{
@@ -99,6 +24,7 @@ pub const std_options: std.Options = .{
 /// - Returns: Nothing on success; fails with the parse error after printing usage, with
 ///   the render error after naming it on standard error, or with any I/O error.
 pub fn main(init: std.process.Init) !void {
+    log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
     const allocator = init.gpa;
     const io = init.io;
 
@@ -125,14 +51,14 @@ pub fn main(init: std.process.Init) !void {
         try arguments.append(allocator, try allocator.dupe(u8, argument));
     }
 
-    const options = Options.parse(arguments.items) catch |err| {
-        try errors.print("{s}\n\n{s}", .{ @errorName(err), usage });
+    const options = mod.Options.parse(arguments.items) catch |err| {
+        try errors.print("{s}\n\n{s}", .{ @errorName(err), mod.Options.usage });
         try errors.flush();
         return err;
     };
 
     if (options.help) {
-        try out.writeAll(usage);
+        try out.writeAll(mod.Options.usage);
         return out.flush();
     }
 
@@ -140,7 +66,7 @@ pub fn main(init: std.process.Init) !void {
     defer facts.deinit();
 
     if (options.context_only) {
-        const document = try facts.toJson(allocator, mod.version);
+        const document = try facts.toJson(mod.version);
         defer allocator.free(document);
         try out.writeAll(document);
         return out.flush();
@@ -156,7 +82,7 @@ pub fn main(init: std.process.Init) !void {
     const source = loaded orelse mod.Report.template;
     const name = options.template_path orelse "report.md.jinja";
 
-    var vars = try facts.toVars(allocator, mod.version);
+    var vars = try facts.toVars(mod.version);
     defer mod.Facts.release(allocator, &vars);
 
     // Strict, so a variable the template names but the context does not carry is
@@ -167,7 +93,7 @@ pub fn main(init: std.process.Init) !void {
         try errors.flush();
         return err;
     };
-    defer outcome.deinit(allocator);
+    defer outcome.deinit();
 
     if (options.output_path) |path| {
         try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = outcome.output });
@@ -184,44 +110,4 @@ pub fn main(init: std.process.Init) !void {
         outcome.elapsed_us,
     });
     try errors.flush();
-}
-
-// -----------------------------------------------------------------------------
-// Unit Tests
-
-test "no arguments means the built-in template to standard output" {
-    const options = try Options.parse(&.{});
-
-    try std.testing.expectEqual(@as(?[]const u8, null), options.template_path);
-    try std.testing.expectEqual(@as(?[]const u8, null), options.output_path);
-    try std.testing.expect(!options.context_only);
-    try std.testing.expect(!options.help);
-}
-
-test "every flag parses" {
-    const options = try Options.parse(&.{ "--template", "a.jinja", "--out", "b.md", "--context" });
-
-    try std.testing.expectEqualStrings("a.jinja", options.template_path.?);
-    try std.testing.expectEqualStrings("b.md", options.output_path.?);
-    try std.testing.expect(options.context_only);
-}
-
-test "both spellings of help parse" {
-    try std.testing.expect((try Options.parse(&.{"--help"})).help);
-    try std.testing.expect((try Options.parse(&.{"-h"})).help);
-}
-
-test "a flag missing its value is an error, not a default" {
-    try std.testing.expectError(error.MissingTemplatePath, Options.parse(&.{"--template"}));
-    try std.testing.expectError(error.MissingOutputPath, Options.parse(&.{"--out"}));
-}
-
-test "an unknown argument is refused" {
-    try std.testing.expectError(error.UnknownArgument, Options.parse(&.{"--colour"}));
-}
-
-test "usage names every flag it accepts" {
-    for ([_][]const u8{ "--template", "--out", "--context", "--help" }) |flag| {
-        try std.testing.expect(std.mem.find(u8, usage, flag) != null);
-    }
 }

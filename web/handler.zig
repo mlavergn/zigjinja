@@ -3,30 +3,6 @@ const std = @import("std");
 const log = std.log.scoped(.zigjinja_web_handler);
 const mod = @import("module.zig");
 
-/// One answer, ready to be written to a client.
-///
-/// Carries the body it owns rather than borrowing it, because every handler
-/// builds its answer from bytes the engine allocated and the socket write happens
-/// after those have been released.
-pub const Reply = struct {
-    const Self = @This();
-
-    /// HTTP status the reply is sent with.
-    status: std.http.Status = .ok,
-    /// `Content-Type` header value; borrowed, always a string literal.
-    content_type: []const u8 = "application/json",
-    /// Owned by whoever built the reply, and freed with `deinit`.
-    body: []u8,
-
-    /// Releases the reply's body.
-    ///
-    /// - `allocator`: The allocator the body was drawn from.
-    pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
-        allocator.free(self.body);
-        self.body = &.{};
-    }
-};
-
 /// The demo's HTTP surface over the template engine.
 ///
 /// Every route is one render and nothing else. The point of the demo is that a
@@ -58,6 +34,7 @@ pub const Handler = struct {
     /// - `environ`: Process environment handed to each read.
     /// - Returns: The initialised value.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, environ: std.process.Environ) Self {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         return .{ .allocator = allocator, .io = io, .environ = environ };
     }
 
@@ -67,14 +44,17 @@ pub const Handler = struct {
     /// method exists so the server's teardown does not depend on that staying
     /// true.
     pub fn deinit(self: *Self) void {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         _ = self;
     }
 
     /// Answers `GET /api/template` with the bundled report template.
     ///
     /// - Returns: The template source, owned by the caller.
-    pub fn templateSource(self: *const Self) !Reply {
+    pub fn templateSource(self: *const Self) !mod.Reply {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         return .{
+            .allocator = self.allocator,
             .content_type = "text/plain; charset=utf-8",
             .body = try self.allocator.dupe(u8, mod.Report.template),
         };
@@ -87,11 +67,12 @@ pub const Handler = struct {
     /// not a live variable.
     ///
     /// - Returns: The context as JSON, owned by the caller.
-    pub fn context(self: *const Self) !Reply {
+    pub fn context(self: *const Self) !mod.Reply {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var facts: mod.Facts = try .init(self.allocator, self.io, self.environ);
         defer facts.deinit();
 
-        return .{ .body = try facts.toJson(self.allocator, mod.version) };
+        return .{ .allocator = self.allocator, .body = try facts.toJson(mod.version) };
     }
 
     /// Answers `POST /api/render`.
@@ -106,23 +87,24 @@ pub const Handler = struct {
     ///
     /// - `body`: The request body.
     /// - Returns: The outcome as JSON, owned by the caller.
-    pub fn render(self: *const Self, body: []const u8) !Reply {
+    pub fn render(self: *const Self, body: []const u8) !mod.Reply {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var parsed = std.json.parseFromSlice(std.json.Value, self.allocator, body, .{}) catch {
-            return Self.failure(self.allocator, .bad_request, "the request body is not valid JSON");
+            return self.failure(.bad_request, "the request body is not valid JSON");
         };
         defer parsed.deinit();
 
         const request = switch (parsed.value) {
             .object => |object| object,
-            else => return Self.failure(self.allocator, .bad_request, "the request body must be a JSON object"),
+            else => return self.failure(.bad_request, "the request body must be a JSON object"),
         };
 
         const source = switch (request.get("template") orelse .null) {
             .string => |text| text,
-            else => return Self.failure(self.allocator, .bad_request, "a render needs a \"template\" string"),
+            else => return self.failure(.bad_request, "a render needs a \"template\" string"),
         };
         if (source.len > Self.template_max) {
-            return Self.failure(self.allocator, .payload_too_large, "the template is too large");
+            return self.failure(.payload_too_large, "the template is too large");
         }
 
         const behavior_name = switch (request.get("undefined_behavior") orelse .null) {
@@ -130,17 +112,17 @@ pub const Handler = struct {
             else => "strict",
         };
         const behavior = mod.Report.behaviorFrom(behavior_name) orelse {
-            return Self.failure(self.allocator, .bad_request, "unknown undefined_behavior");
+            return self.failure(.bad_request, "unknown undefined_behavior");
         };
 
-        var vars = try Self.varsFrom(self.allocator, request.get("vars") orelse .null);
+        var vars = try self.varsFrom(request.get("vars") orelse .null);
         defer mod.Facts.release(self.allocator, &vars);
 
         var outcome = mod.Report.render(self.allocator, source, vars, "playground", behavior) catch |err| {
             log.debug("{s}:{d} :: render failed [{t}]", .{ @src().file, @src().line, err });
-            return Self.renderFailure(self.allocator, @errorName(err));
+            return self.renderFailure(@errorName(err));
         };
-        defer outcome.deinit(self.allocator);
+        defer outcome.deinit();
 
         var document: std.Io.Writer.Allocating = .init(self.allocator);
         errdefer document.deinit();
@@ -154,7 +136,7 @@ pub const Handler = struct {
             outcome.output.len,
         });
 
-        return .{ .body = try document.toOwnedSlice() };
+        return .{ .allocator = self.allocator, .body = try document.toOwnedSlice() };
     }
 
     /// Builds a variable map from the `vars` member of a render request.
@@ -164,12 +146,12 @@ pub const Handler = struct {
     /// unconditionally, and a map mixing owned values with borrowed literals
     /// either frees a literal or leaks.
     ///
-    /// - `allocator`: Allocator the values are drawn from.
     /// - `value`: The `vars` member; anything but an object yields an empty map.
     /// - Returns: The map, owned by the caller.
-    fn varsFrom(allocator: std.mem.Allocator, value: std.json.Value) !mod.Vars {
-        var vars: mod.Vars = .init(allocator);
-        errdefer mod.Facts.release(allocator, &vars);
+    fn varsFrom(self: *const Self, value: std.json.Value) !mod.Vars {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        var vars: mod.Vars = .init(self.allocator);
+        errdefer mod.Facts.release(self.allocator, &vars);
 
         const object = switch (value) {
             .object => |members| members,
@@ -178,8 +160,8 @@ pub const Handler = struct {
 
         var iterator = object.iterator();
         while (iterator.next()) |entry| {
-            const converted = try mod.jinja.json_value.toValue(allocator, entry.value_ptr.*);
-            errdefer converted.deinit(allocator);
+            const converted = try mod.jinja.json_value.toValue(self.allocator, entry.value_ptr.*);
+            errdefer converted.deinit(self.allocator);
             // The key is borrowed from the parsed document, which outlives the
             // render; the map does not own its keys.
             try vars.put(entry.key_ptr.*, converted);
@@ -194,35 +176,35 @@ pub const Handler = struct {
     /// the server did its job — the template is what failed, and that is the
     /// demo working, not the demo breaking.
     ///
-    /// - `allocator`: Allocator the body is drawn from.
     /// - `name`: The error's name.
     /// - Returns: The reply, owned by the caller.
-    fn renderFailure(allocator: std.mem.Allocator, name: []const u8) !Reply {
-        var document: std.Io.Writer.Allocating = .init(allocator);
+    fn renderFailure(self: *const Self, name: []const u8) !mod.Reply {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        var document: std.Io.Writer.Allocating = .init(self.allocator);
         errdefer document.deinit();
 
         try document.writer.writeAll("{\"ok\":false,\"error\":");
         try std.json.Stringify.value(name, .{}, &document.writer);
         try document.writer.writeAll("}");
 
-        return .{ .body = try document.toOwnedSlice() };
+        return .{ .allocator = self.allocator, .body = try document.toOwnedSlice() };
     }
 
     /// Builds the answer for a malformed request.
     ///
-    /// - `allocator`: Allocator the body is drawn from.
     /// - `status`: The status to report.
     /// - `reason`: A short human-readable explanation.
     /// - Returns: The reply, owned by the caller.
-    fn failure(allocator: std.mem.Allocator, status: std.http.Status, reason: []const u8) !Reply {
-        var document: std.Io.Writer.Allocating = .init(allocator);
+    fn failure(self: *const Self, status: std.http.Status, reason: []const u8) !mod.Reply {
+        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
+        var document: std.Io.Writer.Allocating = .init(self.allocator);
         errdefer document.deinit();
 
         try document.writer.writeAll("{\"ok\":false,\"error\":");
         try std.json.Stringify.value(reason, .{}, &document.writer);
         try document.writer.writeAll("}");
 
-        return .{ .status = status, .body = try document.toOwnedSlice() };
+        return .{ .allocator = self.allocator, .status = status, .body = try document.toOwnedSlice() };
     }
 };
 
@@ -230,7 +212,7 @@ pub const Handler = struct {
 // Unit Tests
 
 /// Parses a reply body, so a test asserts on values rather than on substrings.
-fn parseReply(reply: Reply) !std.json.Parsed(std.json.Value) {
+fn parseReply(reply: mod.Reply) !std.json.Parsed(std.json.Value) {
     return std.json.parseFromSlice(std.json.Value, std.testing.allocator, reply.body, .{});
 }
 
@@ -239,7 +221,7 @@ test "the template route serves the bundled report" {
     defer handler.deinit();
 
     var reply = try handler.templateSource();
-    defer reply.deinit(std.testing.allocator);
+    defer reply.deinit();
 
     try std.testing.expectEqual(std.http.Status.ok, reply.status);
     try std.testing.expect(std.mem.find(u8, reply.body, "Environment Report") != null);
@@ -250,7 +232,7 @@ test "the context route answers parseable JSON naming every variable" {
     defer handler.deinit();
 
     var reply = try handler.context();
-    defer reply.deinit(std.testing.allocator);
+    defer reply.deinit();
 
     var parsed = try parseReply(reply);
     defer parsed.deinit();
@@ -268,7 +250,7 @@ test "a render answers with the output, the backend, and a timing" {
     var reply = try handler.render(
         \\{"template":"Hello, {{ name | title }}!","vars":{"name":"world"}}
     );
-    defer reply.deinit(std.testing.allocator);
+    defer reply.deinit();
 
     var parsed = try parseReply(reply);
     defer parsed.deinit();
@@ -292,7 +274,7 @@ test "the render reply uses exactly the field names the page reads" {
     var reply = try handler.render(
         \\{"template":"x","vars":{}}
     );
-    defer reply.deinit(std.testing.allocator);
+    defer reply.deinit();
 
     var parsed = try parseReply(reply);
     defer parsed.deinit();
@@ -314,7 +296,7 @@ test "a template on the fallback list reports the AST backend" {
     var reply = try handler.render(
         \\{"template":"{% filter upper %}shout{% endfilter %}","vars":{}}
     );
-    defer reply.deinit(std.testing.allocator);
+    defer reply.deinit();
 
     var parsed = try parseReply(reply);
     defer parsed.deinit();
@@ -330,7 +312,7 @@ test "strict undefined is the default, and lenient is selectable" {
     var lenient = try handler.render(
         \\{"template":"[{{ missing }}]","vars":{},"undefined_behavior":"lenient"}
     );
-    defer lenient.deinit(std.testing.allocator);
+    defer lenient.deinit();
 
     var parsed = try parseReply(lenient);
     defer parsed.deinit();
@@ -344,7 +326,7 @@ test "a render failure is a 200 answer carrying the error, not a server error" {
     var reply = try handler.render(
         \\{"template":"{{ 1 | nosuchfilter }}","vars":{}}
     );
-    defer reply.deinit(std.testing.allocator);
+    defer reply.deinit();
 
     var parsed = try parseReply(reply);
     defer parsed.deinit();
@@ -369,7 +351,7 @@ test "a malformed request is refused rather than rendered" {
 
     for (cases) |body| {
         var reply = try handler.render(body);
-        defer reply.deinit(std.testing.allocator);
+        defer reply.deinit();
 
         try std.testing.expectEqual(std.http.Status.bad_request, reply.status);
     }
@@ -381,7 +363,7 @@ test "the bundled template renders against the live context, which is the demo's
 
     var facts: mod.Facts = try .init(std.testing.allocator, std.testing.io, .{ .block = .empty });
     defer facts.deinit();
-    const document = try facts.toJson(std.testing.allocator, mod.version);
+    const document = try facts.toJson(mod.version);
     defer std.testing.allocator.free(document);
 
     const body = try std.testing.allocator.print(
@@ -390,7 +372,7 @@ test "the bundled template renders against the live context, which is the demo's
     defer std.testing.allocator.free(body);
 
     var reply = try handler.render(body);
-    defer reply.deinit(std.testing.allocator);
+    defer reply.deinit();
 
     var parsed = try parseReply(reply);
     defer parsed.deinit();

@@ -1,6 +1,7 @@
 //! Barrel for the command-line demo: the process facts, the render wrapper, and the
 //! constants both demos share.
 const std = @import("std");
+const log = std.log.scoped(.zigjinja_demo_module);
 const builtin = @import("builtin");
 
 /// The template engine this demo exercises.
@@ -12,7 +13,7 @@ pub const build_options = @import("build_options");
 /// The live process facts the report renders from.
 pub const Facts = @import("facts.zig").Facts;
 /// The demo's parsed command line.
-pub const Options = @import("main.zig").Options;
+pub const Options = @import("options.zig").Options;
 /// Compiles and renders the report fixture.
 pub const Report = @import("report.zig").Report;
 /// Which execution backend rendered a template.
@@ -42,5 +43,7 @@ pub const Vars = std.StringHashMap(jinja.Value);
 // Unit Tests
 
 test {
+    // The logger ZIGSTYLE asks every file for; a barrel has nothing to log.
+    _ = log;
     std.testing.refAllDecls(@This());
 }
