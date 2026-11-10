@@ -152,12 +152,10 @@ test "a string filter writes a non-string input as as_string first" {
         // Coerced first, then filtered as the string it became.
         .{ .source = "{{ {'a': 1} | upper }}", .expected = "{'A': 1}" },
         .{ .source = "{{ 'x' | replace('x', 'y') }}", .expected = "y" },
-    });
-    // With arguments the input is not coerced, and a number or none has no
-    // `replace`.
-    try expectRaises(&.{
-        "{{ 5 | replace('5', '6') }}",
-        "{{ none | replace('a', 'b') }}",
+        // Since llama.cpp v0.9.0 (`apply_filter_by_name`) a filter with
+        // arguments coerces its input too.
+        .{ .source = "{{ 5 | replace('5', '6') }}", .expected = "6" },
+        .{ .source = "{{ none | replace('o', '0') }}", .expected = "N0ne" },
     });
 }
 
@@ -244,7 +242,6 @@ test "indent and map follow llama.cpp" {
         .{ .source = "{{ none | items | length }}", .expected = "0" },
     });
     try expectRaises(&.{
-        "{{ ['a'] | map('upper') | join }}",
         "{{ 5 | indent }}",
     });
 }
@@ -272,5 +269,63 @@ test "a mapping is iterable and a sequence (v0.6.0)" {
 test "sameas answers by value for none, booleans and small integers (v0.6.0)" {
     try expectRenders(&.{
         .{ .source = "{% if none is sameas none %}a{% endif %}{% if true is sameas true %}b{% endif %}{% if 256 is sameas 256 %}c{% endif %}{% if 257 is sameas 257 %}d{% endif %}{% if 1 is sameas true %}e{% endif %}{% if 'a' is sameas 'a' %}f{% endif %}", .expected = "abc" },
+    });
+}
+
+test "case filters take no arguments, strip only chars, join only d and attribute (v0.9.0)" {
+    try expectRenders(&.{
+        .{ .source = "{{ 'xyxhelloxyx'|trim(chars='xy') }}|{{ missing|trim(chars='xy') }}", .expected = "hello|" },
+        .{ .source = "{{ arr|join(d='-', attribute='name') }}", .expected = "" },
+        .{ .source = "{{ 'hello'|upper() }}{{ missing|upper }}", .expected = "HELLO" },
+        .{ .source = "{{ [{'name': 'a'}, {'name': 'b'}]|join(d='-', attribute='name') }}", .expected = "a-b" },
+        .{ .source = "{% filter upper %}hi{% endfilter %}{{ 'hello'.strip('h') }}{{ ['a  ']|map('trim', 'x')|join }}", .expected = "HIelloa  " },
+        .{ .source = "{{ 1.5 | replace('.', ',') }}|{{ [1] | replace('1', '2') }}|{{ 12 | title }}", .expected = "1,5|[2]|12" },
+    });
+    try expectRaises(&.{
+        "{{ 'hello'|upper(attribute='name') }}",
+        "{{ missing|upper(attribute='name') }}",
+        "{{ 'hello'|lower('extra') }}",
+        "{{ missing|lower('extra') }}",
+        "{{ 'hello'|title(attribute='name') }}",
+        "{{ missing|title('extra') }}",
+        "{{ 'hello'|capitalize('extra') }}",
+        "{{ missing|capitalize(attribute='name') }}",
+        "{{ 'hello'.upper(attribute='name') }}",
+        "{{ 'hello'|trim(attribute='name') }}",
+        "{{ missing|trim(attribute='name') }}",
+        "{{ 'hello'|trim('x', 'y') }}",
+        "{{ missing|trim('x', 'y') }}",
+        "{{ 'hello'|trim('x', chars='y') }}",
+        "{{ ['a', 'b']|join(typo='name') }}",
+        "{{ []|join(typo='name') }}",
+        "{{ missing|join(typo='name') }}",
+        "{{ missing|join('a', 'b', 'c') }}",
+        "{{ [1, 2]|sum }}",
+        "{% filter upper(attribute='x') %}hi{% endfilter %}",
+        "{{ 'hello'.strip('h', 'o') }}",
+        "{{ ['a', 'b']|map('upper', 'x')|join }}",
+    });
+}
+
+test "map applies a filter by name to each item (v0.9.0)" {
+    try expectRenders(&.{
+        .{ .source = "{{ ['1', '2', '3']|map('int')|list|join(',') }}", .expected = "1,2,3" },
+        .{ .source = "{{ ['string', 'null']|map('upper')|list|join(',') }}", .expected = "STRING,NULL" },
+        .{ .source = "{{ [{'name': 'alice'}, {'name': 'bob'}]|map(attribute='name')|map('upper')|join(',') }}", .expected = "ALICE,BOB" },
+        .{ .source = "{{ ['cat', 'bat']|map('replace', 'a', 'o')|join(',') }}", .expected = "cot,bot" },
+        .{ .source = "{{ [[{'name': 'a'}, {'name': 'b'}], [{'name': 'c'}]]|map('join', '-', attribute='name')|join(';') }}", .expected = "a-b;c" },
+        .{ .source = "{{ ['cat', 'hello']|map('count')|join(',') }}", .expected = "3,5" },
+        .{ .source = "{{ [[{'name': 'a'}, {'name': 'b'}]]|map('join', d='-', attribute='name')|join(';') }}", .expected = "a-b" },
+        .{ .source = "{{ ['', 'value']|map('d', 'fallback', true)|join(',') }}", .expected = "fallback,value" },
+        .{ .source = "{{ [1, none]|map('trim')|join(',') }}", .expected = "1,None" },
+        .{ .source = "{{ ('a', 'b')|map('upper')|join(',') }}", .expected = "A,B" },
+    });
+    try expectRaises(&.{
+        "{{ [{'name': 'alice'}]|map('upper', attribute='name')|join(',') }}",
+        "{{ [missing]|map('lower', attribute='name')|join(',') }}",
+        "{{ [1]|map(1)|join(',') }}",
+        "{{ [1]|map('nope')|join(',') }}",
+        "{{ [[1, 2]]|map('sum')|join(',') }}",
+        "{{ [1]|map()|join(',') }}",
     });
 }

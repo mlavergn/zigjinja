@@ -1003,11 +1003,12 @@ pub const Compiler = struct {
     ///
     /// - `input`: The value the filter receives.
     /// - `name`: The filter's name, as written.
-    /// - `bare`: Whether it was applied without arguments (`x | upper`), the
-    ///   only form llama.cpp coerces for.
-    fn recordFilter(input: value_mod.Value, name: []const u8, bare: bool) !void {
+    /// - `as_filter`: Whether it was applied as a filter (`x | upper`,
+    ///   `x | replace('a', 'b')`), which llama.cpp coerces for since v0.9.0,
+    ///   rather than called as a method (`x.upper()`), which it does not.
+    fn recordFilter(input: value_mod.Value, name: []const u8, as_filter: bool) !void {
         const canonical = llama_repr.LlamaRepr.canonicalFilter(name);
-        const coerced = bare and input != .undefined and !isLlamaString(input) and coercesToString(canonical);
+        const coerced = as_filter and input != .undefined and !isLlamaString(input) and coercesToString(canonical);
         if (!coerced) try stats.Stats.activeOp(input, canonical);
         if (std.mem.eql(u8, canonical, "tojson") or (std.mem.eql(u8, canonical, "string") and (input == .list or input == .dict))) {
             try stats.Stats.activeUsedDeep(input);
@@ -1034,6 +1035,91 @@ pub const Compiler = struct {
             else => try stats.Stats.activeUsed(object),
         }
         try stats.Stats.activeUsed(result);
+    }
+
+    /// Whether llama.cpp's `strip` takes `chars` here: filter `name` is
+    /// `strip` or `trim` and has an argument. zigjinja's own `trim` filter
+    /// ignores its arguments, so the call goes to the string method.
+    ///
+    /// - `name`: The filter's name, as written.
+    /// - `n_positional`: Positional arguments after the input.
+    /// - `kwargs`: Keyword arguments.
+    /// - Returns: True to call the method.
+    fn stripsCharsLlama(self: *const Self, name: []const u8, n_positional: usize, kwargs: *const std.StringHashMap(value_mod.Value)) bool {
+        if (!self.environment.llama_cpp_semantics) return false;
+        if (!std.mem.eql(u8, llama_repr.LlamaRepr.canonicalFilter(name), "strip")) return false;
+        return n_positional > 0 or kwargs.count() > 0;
+    }
+
+    /// Replaces `input` with its `as_string` where llama.cpp coerces it for
+    /// filter `name` (`apply_filter_by_name`, value.cpp): a string filter on
+    /// anything but a string or an undefined.
+    ///
+    /// - `allocator`: Owns the replacement.
+    /// - `input`: The filter's input, owned; replaced in place.
+    /// - `name`: The filter's name, as written.
+    fn coerceForFilterLlama(allocator: std.mem.Allocator, input: *value_mod.Value, name: []const u8) !void {
+        if (!coercesToString(name) or input.* == .undefined or isLlamaString(input.*)) return;
+        switch (input.*) {
+            .null, .list, .dict, .boolean, .float, .integer => {
+                const coerced = try llama_repr.LlamaRepr.asString(allocator, input.*);
+                input.deinit(allocator);
+                input.* = .{ .string = coerced };
+            },
+            else => {},
+        }
+    }
+
+    /// Applies filter `name` to `input` as llama.cpp's `apply_filter_by_name`
+    /// does (value.cpp, v0.9.0): the alias resolved, the input coerced, the
+    /// builtin looked up among the input type's and its arguments checked.
+    ///
+    /// - `name`: The filter's name, as written.
+    /// - `input`: The input, borrowed.
+    /// - `args`: Positional arguments after the input.
+    /// - `kwargs`: Keyword arguments.
+    /// - `ctx`: Render context.
+    /// - Returns: The result, owned by the caller; fails with
+    ///   `error.RuntimeError` where llama.cpp raises.
+    fn applyFilterLlama(self: *Self, name: []const u8, input: value_mod.Value, args: []value_mod.Value, kwargs: *std.StringHashMap(value_mod.Value), ctx: *context.Context) !value_mod.Value {
+        var item = try input.deepCopy(self.allocator);
+        defer item.deinit(self.allocator);
+        if (stats.active != null) try recordFilter(item, name, true);
+        try coerceForFilterLlama(self.allocator, &item, name);
+        const canonical = llama_repr.LlamaRepr.canonicalFilter(name);
+        if (!llama_repr.LlamaRepr.hasBuiltin(item, canonical)) return exceptions.TemplateError.RuntimeError;
+        if (!llama_repr.LlamaRepr.builtinArgsOk(item, canonical, args.len, kwargs)) return exceptions.TemplateError.RuntimeError;
+        if (std.mem.eql(u8, canonical, "map") and item == .list and args.len > 0) return self.mapByFilterLlama(item, args, kwargs, ctx);
+        if (item == .string and methods.string_builtins.has(name) and (provenance.Provenance.activePartsOf(item.string) != null or self.stripsCharsLlama(name, args.len, kwargs))) {
+            if (try methods.Methods.callString(self.allocator, item.string, name, .{ .pos = args, .kw = kwargs })) |result| return result;
+        }
+        const filter = self.environment.getFilter(name) orelse self.environment.getFilter(canonical) orelse return exceptions.TemplateError.RuntimeError;
+        return try filter.func(self.allocator, item, args, kwargs, ctx, self.environment);
+    }
+
+    /// `map` given a filter name rather than an attribute (llama.cpp v0.9.0,
+    /// value.cpp): the filter applied to each item, with the arguments after
+    /// the name.
+    ///
+    /// - `input`: The list, borrowed.
+    /// - `args`: The filter's name, then its positional arguments.
+    /// - `kwargs`: The filter's keyword arguments.
+    /// - `ctx`: Render context.
+    /// - Returns: A new list, owned by the caller; fails with
+    ///   `error.RuntimeError` for a name that is not a string, or wherever
+    ///   applying the filter raises.
+    fn mapByFilterLlama(self: *Self, input: value_mod.Value, args: []value_mod.Value, kwargs: *std.StringHashMap(value_mod.Value), ctx: *context.Context) (exceptions.TemplateError || std.mem.Allocator.Error || value_mod.CallError || error{ Overflow, InvalidCharacter })!value_mod.Value {
+        if (!isLlamaString(args[0])) return exceptions.TemplateError.RuntimeError;
+        const name = llamaStringText(args[0]);
+        const items = input.list.items.items;
+        const result = try self.allocator.create(value_mod.List);
+        result.* = value_mod.List.init(self.allocator);
+        errdefer result.deinit(self.allocator);
+        try result.items.ensureTotalCapacity(self.allocator, items.len);
+        for (items) |item| {
+            result.items.appendAssumeCapacity(try self.applyFilterLlama(name, item, args[1..], kwargs, ctx));
+        }
+        return .{ .list = result };
     }
 
     /// Applies a filter to an expression (`x | name(args)`).
@@ -1065,23 +1151,11 @@ pub const Compiler = struct {
         else
             try self.visitExpression(&node.node, frame, ctx);
         defer base_val.deinit(self.allocator);
-        // llama.cpp coerces only a filter applied as a bare name; with
-        // arguments (`x | replace('a', 'b')`) its input goes as it is. The
-        // AST does not keep `upper()` apart from `upper`; both count as bare.
-        const bare = node.args.items.len == 0 and node.kwargs.count() == 0;
-        if (stats.active != null) try recordFilter(base_val, node.name, bare);
+        if (stats.active != null) try recordFilter(base_val, node.name, true);
         // llama.cpp turns a non-string input to a string filter into its
-        // `as_string` first: `none | trim` is "None".
-        if (self.environment.llama_cpp_semantics and bare and coercesToString(node.name) and base_val != .undefined and !isLlamaString(base_val)) {
-            switch (base_val) {
-                .null, .list, .dict, .boolean, .float, .integer => {
-                    const coerced = try llama_repr.LlamaRepr.asString(self.allocator, base_val);
-                    base_val.deinit(self.allocator);
-                    base_val = .{ .string = coerced };
-                },
-                else => {},
-            }
-        }
+        // `as_string` first: `none | trim` is "None". Since v0.9.0
+        // (`apply_filter_by_name`) with arguments too: `5 | replace('5', '6')`.
+        if (self.environment.llama_cpp_semantics) try coerceForFilterLlama(self.allocator, &base_val, node.name);
         // llama.cpp resolves a filter among the input type's builtins only.
         if (self.environment.llama_cpp_semantics and !llama_repr.LlamaRepr.hasBuiltin(base_val, llama_repr.LlamaRepr.canonicalFilter(node.name))) {
             return exceptions.TemplateError.RuntimeError;
@@ -1139,9 +1213,16 @@ pub const Compiler = struct {
             try kwargs.put(entry.key_ptr.*, kwarg_val);
         }
 
+        if (self.environment.llama_cpp_semantics) {
+            const canonical = llama_repr.LlamaRepr.canonicalFilter(node.name);
+            if (!llama_repr.LlamaRepr.builtinArgsOk(base_val, canonical, args.len, &kwargs)) return exceptions.TemplateError.RuntimeError;
+            if (std.mem.eql(u8, canonical, "map") and base_val == .list and args.len > 0) return self.mapByFilterLlama(base_val, args, &kwargs, ctx);
+        }
+
         // A marked string's string filters are llama.cpp's builtins, which
         // carry the mark: `content|trim` is `content.strip()`. See methods.zig.
-        if (base_val == .string and provenance.Provenance.activePartsOf(base_val.string) != null and methods.string_builtins.has(node.name)) {
+        // So is `strip` given its `chars`, marked or not.
+        if (base_val == .string and methods.string_builtins.has(node.name) and (provenance.Provenance.activePartsOf(base_val.string) != null or self.stripsCharsLlama(node.name, args.len, &kwargs))) {
             if (try methods.Methods.callString(self.allocator, base_val.string, node.name, .{ .pos = args, .kw = &kwargs })) |result| return result;
         }
 
@@ -2186,6 +2267,10 @@ pub const Compiler = struct {
         if (self.environment.llama_cpp_semantics and object == .dict and object.dict.shared) {
             return exceptions.TemplateError.RuntimeError;
         }
+        // v0.9.0: a builtin checks its own arguments, however it is reached
+        if (self.environment.llama_cpp_semantics and !llama_repr.LlamaRepr.builtinArgsOk(object, attribute.attr, args.items.len, &kwargs)) {
+            return exceptions.TemplateError.RuntimeError;
+        }
         return switch (object) {
             .string => |str| try methods.Methods.callString(self.allocator, str, attribute.attr, call_args),
             .dict => |dict| try methods.Methods.callDict(self.allocator, dict, attribute.attr, call_args),
@@ -2265,6 +2350,10 @@ pub const Compiler = struct {
             kwargs.putAssumeCapacity(entry.key_ptr.*, try self.visitExpression(&expression, frame, ctx));
         }
 
+        if (self.environment.llama_cpp_semantics) {
+            if (!llama_repr.LlamaRepr.builtinArgsOk(object, attribute.attr, args.items.len, &kwargs)) return exceptions.TemplateError.RuntimeError;
+            if (std.mem.eql(u8, attribute.attr, "map") and object == .list and args.items.len > 0) return try self.mapByFilterLlama(object, args.items, &kwargs, ctx);
+        }
         return try filter.func(self.allocator, object, args.items, &kwargs, ctx, self.environment);
     }
 
@@ -3056,6 +3145,10 @@ pub const Compiler = struct {
                 const kwarg_val = try self.visitExpression(&kwarg_expr, frame, ctx);
                 filter_kwargs.putAssumeCapacity(entry.key_ptr.*, kwarg_val);
             }
+        }
+
+        if (self.environment.llama_cpp_semantics and !llama_repr.LlamaRepr.builtinArgsOk(body_value, llama_repr.LlamaRepr.canonicalFilter(filter_name), filter_args.items.len, &filter_kwargs)) {
+            return exceptions.TemplateError.RuntimeError;
         }
 
         // A marked body's string filters are llama.cpp's builtins; see visitFilter.

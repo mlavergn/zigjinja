@@ -263,6 +263,58 @@ pub const LlamaRepr = struct {
         return false;
     }
 
+    /// What one of llama.cpp's builtins accepts besides its input, as its
+    /// `ensure_kwargs` and `ensure_count` check it (value.cpp, v0.9.0).
+    const ArgRule = struct { kwargs: []const []const u8, max_count: usize };
+
+    /// `upper`, `lower`, `title`, `capitalize`: the input alone.
+    const no_args_rule: ArgRule = .{ .kwargs = &.{}, .max_count = 1 };
+    /// `strip`: one more, positional or `chars`.
+    const strip_rule: ArgRule = .{ .kwargs = &.{"chars"}, .max_count = 2 };
+    /// `join`: two more, positional or `d` and `attribute`.
+    const join_rule: ArgRule = .{ .kwargs = &.{ "d", "attribute" }, .max_count = 3 };
+
+    /// The rule llama.cpp's builtin `name` for `v`'s type checks its
+    /// arguments by, if it checks them.
+    fn argRule(v: value_mod.Value, name: []const u8) ?ArgRule {
+        const case_names = [_][]const u8{ "upper", "lower", "title", "capitalize" };
+        switch (v) {
+            .string, .markup, .undefined => {
+                for (case_names) |n| if (std.mem.eql(u8, n, name)) return no_args_rule;
+                if (std.mem.eql(u8, name, "strip")) return strip_rule;
+                if (v == .undefined and std.mem.eql(u8, name, "join")) return join_rule;
+            },
+            .list => if (std.mem.eql(u8, name, "join")) return join_rule,
+            else => {},
+        }
+        return null;
+    }
+
+    /// Reports whether llama.cpp's builtin `name` for a value of `v`'s type
+    /// accepts these arguments.
+    ///
+    /// Since v0.9.0 the case builtins take no argument, `strip` only `chars`
+    /// and `join` only `d` and `attribute`, and each counts its input and
+    /// every argument, keyword or not, against a maximum (`ensure_kwargs`,
+    /// `ensure_count`). Any other builtin is not checked here.
+    ///
+    /// - `v`: The input, after any coercion to a string.
+    /// - `name`: The canonical builtin name.
+    /// - `n_positional`: The positional arguments after the input.
+    /// - `kwargs`: The keyword arguments.
+    /// - Returns: False where llama.cpp raises.
+    pub fn builtinArgsOk(v: value_mod.Value, name: []const u8, n_positional: usize, kwargs: *const std.StringHashMap(value_mod.Value)) bool {
+        const rule = argRule(v, name) orelse return true;
+        var keys = kwargs.keyIterator();
+        while (keys.next()) |key| {
+            const known = for (rule.kwargs) |k| {
+                if (std.mem.eql(u8, k, key.*)) break true;
+            } else false;
+            if (!known) return false;
+        }
+        return 1 + n_positional + kwargs.count() <= rule.max_count;
+    }
+
     /// Whether `gather_string_parts_recursive()` (runtime.h) would refuse `v`:
     /// a list holding lists nested `recursive_limit` deep. A mapping ends the
     /// walk, as it gathers nothing.
