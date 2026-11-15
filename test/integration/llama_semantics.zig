@@ -329,3 +329,40 @@ test "map applies a filter by name to each item (v0.9.0)" {
         "{{ [1]|map()|join(',') }}",
     });
 }
+
+test "comparisons chain as llama.cpp v1.0.0's do" {
+    try expectRenders(&.{
+        .{ .source = "{{ 1 < 2 < 3 }}", .expected = "true" },
+        .{ .source = "{{ 1 < 3 < 2 }}", .expected = "false" },
+        .{ .source = "{{ 3 > 2 >= 2 == 2 }}", .expected = "true" },
+        // `'a' in 'abc' and 'abc' == true`, not `('a' in 'abc') == true`
+        .{ .source = "{{ 'a' in 'abc' == true }}", .expected = "false" },
+        .{ .source = "{{ 'x' not in 'abc' not in ['q'] }}", .expected = "true" },
+        // the chain stops at the first false comparison, as `and` does
+        .{ .source = "{{ 2 < 1 < nofn() }}", .expected = "false" },
+        .{ .source = "{{ 1 == 1 }}", .expected = "true" },
+    });
+    try expectRaises(&.{"{{ 1 < 2 < nofn() }}"});
+}
+
+test "* and ** unpack call arguments as llama.cpp v1.0.0's do" {
+    const m = "{% macro m(a, b) %}{{ a }}-{{ b }}{% endmacro %}";
+    try expectRenders(&.{
+        .{ .source = "{{ range(*[1, 4]) | list }}", .expected = "[1, 2, 3]" },
+        .{ .source = m ++ "{{ m(**{'b': 2, 'a': 1}) }}", .expected = "1-2" },
+        .{ .source = m ++ "{{ m(*[1], **{'b': 3}) }}", .expected = "1-3" },
+        .{ .source = m ++ "{{ m(*[], *['x', 'y']) }}", .expected = "x-y" },
+        .{ .source = "{{ 'a-b-c' | replace(*['-', '+']) }}", .expected = "a+b+c" },
+        .{ .source = "{{ [1, 2] | join(**{'d': '|'}) }}", .expected = "1|2" },
+        .{ .source = "{{ 6 is divisibleby(*[3]) }}", .expected = "true" },
+    });
+    try expectRaises(&.{
+        "{{ range(*5) }}",
+        m ++ "{{ m(**[1, 2]) }}",
+        m ++ "{{ m(*{'a': 1}) }}",
+        "{% macro f(*a) %}{% endmacro %}",
+        "{% macro f(**a) %}{% endmacro %}",
+        "{{ 2 ** 3 }}",
+        "{{ (*[1]) }}",
+    });
+}

@@ -468,7 +468,14 @@ fn walkExpr(collector: *Collector, expr: nodes.Expression) std.mem.Allocator.Err
         .internal_name,
         .context_reference,
         .derived_context_reference,
+        .value_literal,
         => {},
+
+        .compare_chain => |node| {
+            for (node.operands.items) |operand| try walkExpr(collector, operand);
+        },
+
+        .spread => |node| try walkExpr(collector, node.argument),
     }
 }
 

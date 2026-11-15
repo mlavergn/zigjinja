@@ -501,6 +501,7 @@ pub const Parser = struct {
         // Expect VARIABLE_END
         const end_token = self.stream.current();
         if (end_token == null or end_token.?.kind != .VARIABLE_END) {
+            expr.deinit(self.allocator);
             return exceptions.TemplateError.SyntaxError;
         }
         _ = self.stream.next();
@@ -817,6 +818,29 @@ pub const Parser = struct {
         return .{ .unary_expr = unary };
     }
 
+    /// An unpacked argument, `*expr` or `**expr`, when the current token
+    /// starts one (llama.cpp's `parse_args`, parser.cpp:513 @b1b770d90).
+    ///
+    /// - Returns: The `Spread`, owned by the caller; null, consuming nothing,
+    ///   when the current token is neither `*` nor `**`.
+    fn parseSpreadArgument(self: *Self) ParseError!?nodes.Expression {
+        const star = self.stream.current() orelse return null;
+        if (star.kind != .MUL and star.kind != .POW) return null;
+        _ = self.stream.next();
+        self.skipWhitespace();
+        const argument = try self.parseExpression() orelse return exceptions.TemplateError.SyntaxError;
+        const spread = self.allocator.create(nodes.Spread) catch |err| {
+            argument.deinit(self.allocator);
+            return err;
+        };
+        spread.* = .{
+            .base = .{ .lineno = star.lineno, .filename = star.filename, .environment = self.environment },
+            .argument = argument,
+            .is_kwargs = star.kind == .POW,
+        };
+        return .{ .spread = spread };
+    }
+
     fn parseParenthesizedArguments(self: *Self) ParseError!std.ArrayList(nodes.Expression) {
         var args = std.ArrayList(nodes.Expression).empty;
         errdefer {
@@ -836,7 +860,7 @@ pub const Parser = struct {
                 return args;
             }
 
-            const argument = try self.parseExpression() orelse return exceptions.TemplateError.SyntaxError;
+            const argument = try self.parseSpreadArgument() orelse try self.parseExpression() orelse return exceptions.TemplateError.SyntaxError;
             try args.append(self.allocator, argument);
             self.skipWhitespace();
 
@@ -925,22 +949,67 @@ pub const Parser = struct {
     }
 
     /// Parse comparison expression
+    /// Two or more comparisons in a row make one `CompareChain`, as
+    /// llama.cpp's `parse_comparison_expression` (parser.cpp:398 @b1b770d90)
+    /// and Jinja2 have it; a single one stays a `BinExpr`.
     fn parseCompare(self: *Self) ParseError!?nodes.Expression {
         var left = try self.parseConcat() orelse return null;
+
+        var operands = std.ArrayList(nodes.Expression).empty;
+        var ops = std.ArrayList(nodes.CompareChain.Op).empty;
+        var first_token: ?Token = null;
+        var first_negate = false;
+        errdefer {
+            for (operands.items) |*operand| operand.deinit(self.allocator);
+            operands.deinit(self.allocator);
+            ops.deinit(self.allocator);
+        }
+        operands.append(self.allocator, left) catch |err| {
+            left.deinit(self.allocator);
+            return err;
+        };
 
         while (self.stream.hasNext()) {
             self.skipWhitespace();
             const comparison = self.consumeComparisonOperator() orelse break;
             self.skipWhitespace();
-            const right = self.parseConcat() catch |err| {
-                left.deinit(self.allocator);
+            if (first_token == null) {
+                first_token = comparison.token;
+                first_negate = comparison.negate;
+            }
+            try ops.append(self.allocator, .{ .kind = comparison.kind, .negate = comparison.negate });
+            const right = try self.parseConcat() orelse return exceptions.TemplateError.SyntaxError;
+            operands.append(self.allocator, right) catch |err| {
+                right.deinit(self.allocator);
                 return err;
-            } orelse {
-                left.deinit(self.allocator);
-                return exceptions.TemplateError.SyntaxError;
             };
-            left = try self.createBinary(left, right, comparison.kind, comparison.token);
-            if (comparison.negate) left = try self.negateExpression(left, comparison.token);
+        }
+
+        if (ops.items.len == 0) {
+            operands.deinit(self.allocator);
+            ops.deinit(self.allocator);
+            operands = .empty;
+            ops = .empty;
+        } else if (ops.items.len == 1) {
+            const right = operands.items[1];
+            left = operands.items[0];
+            const kind = ops.items[0].kind;
+            operands.deinit(self.allocator);
+            ops.deinit(self.allocator);
+            operands = .empty;
+            ops = .empty;
+            left = try self.createBinary(left, right, kind, first_token.?);
+            if (first_negate) left = try self.negateExpression(left, first_token.?);
+        } else {
+            const chain = try self.allocator.create(nodes.CompareChain);
+            chain.* = .{
+                .base = .{ .lineno = first_token.?.lineno, .filename = first_token.?.filename, .environment = self.environment },
+                .operands = operands,
+                .ops = ops,
+            };
+            operands = .empty;
+            ops = .empty;
+            left = .{ .compare_chain = chain };
         }
 
         self.skipWhitespace();
@@ -1092,7 +1161,9 @@ pub const Parser = struct {
                 if (t.kind == .PIPE) {
                     break;
                 }
-                if (t.kind == .POW) {
+                // llama.cpp lexes `**` (v1.0.0, lexer.h:142) only to unpack
+                // keyword arguments; it has no power operator.
+                if (t.kind == .POW and !self.llama_cpp_semantics) {
                     _ = self.stream.next();
                     self.skipWhitespace();
                     const right = try self.parseUnary() orelse {
@@ -1290,7 +1361,7 @@ pub const Parser = struct {
                 }
 
                 if (!parsed_keyword) {
-                    const arg_expr = try self.parseExpression() orelse return exceptions.TemplateError.SyntaxError;
+                    const arg_expr = try self.parseSpreadArgument() orelse try self.parseExpression() orelse return exceptions.TemplateError.SyntaxError;
                     try args.append(self.allocator, arg_expr);
                 }
 
@@ -1435,8 +1506,8 @@ pub const Parser = struct {
                                 const kwarg_expr = try self.parseExpression() orelse return exceptions.TemplateError.SyntaxError;
                                 try kwargs.put(kwarg_name, kwarg_expr);
                             } else {
-                                // Parse positional argument
-                                const arg_expr = try self.parseExpression();
+                                // Parse positional argument, or an unpacked one
+                                const arg_expr = try self.parseSpreadArgument() orelse try self.parseExpression();
                                 if (arg_expr) |arg| {
                                     try args.append(self.allocator, arg);
                                 } else {

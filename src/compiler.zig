@@ -876,6 +876,10 @@ pub const Compiler = struct {
             .internal_name => |internal| try self.visitInternalName(internal, frame, ctx),
             .context_reference => |ctx_ref| try self.visitContextReference(ctx_ref, frame, ctx),
             .derived_context_reference => |derived_ctx_ref| try self.visitDerivedContextReference(derived_ctx_ref, frame, ctx),
+            .compare_chain => |chain| try self.visitCompareChain(chain, frame, ctx),
+            // an unpacked argument is expanded by the call holding it, never evaluated alone
+            .spread => exceptions.TemplateError.RuntimeError,
+            .value_literal => |literal| try literal.value.deepCopy(self.allocator),
         };
     }
 
@@ -1135,6 +1139,12 @@ pub const Compiler = struct {
     ///   `error.RuntimeError` for an unknown filter, `error.TimeoutError` past
     ///   the AST timeout, or whatever the filter raises.
     pub fn visitFilter(self: *Self, node: *nodes.FilterExpr, frame: *Frame, ctx: *context.Context) !value_mod.Value {
+        if (hasSpread(node.args.items)) {
+            var expanded = try self.expandArgs(node.args.items, &node.kwargs, frame, ctx);
+            defer expanded.deinit(self.allocator);
+            var filter: nodes.FilterExpr = .{ .base = node.base, .node = node.node, .name = node.name, .args = expanded.args, .kwargs = expanded.kwargs };
+            return self.visitFilter(&filter, frame, ctx);
+        }
         // Check timeout before filter execution
         try self.checkTimeout();
 
@@ -1610,6 +1620,17 @@ pub const Compiler = struct {
         var right_val = try self.visitExpression(&node.right, frame, ctx);
         defer right_val.deinit(self.allocator);
 
+        return self.binaryValues(node.op, left_val, right_val);
+    }
+
+    /// Applies a binary operator other than `and` and `or` to two evaluated
+    /// operands (llama.cpp's `exec_binary_op`, runtime.cpp:120 @b1b770d90).
+    ///
+    /// - `op`: Operator token kind.
+    /// - `left_val`, `right_val`: The operands; borrowed.
+    /// - Returns: The result, owned by the caller.
+    fn binaryValues(self: *Self, op_kind: lexer.TokenKind, left_val: value_mod.Value, right_val: value_mod.Value) (exceptions.TemplateError || std.mem.Allocator.Error || value_mod.CallError || error{ Overflow, InvalidCharacter })!value_mod.Value {
+        const node = struct { op: lexer.TokenKind }{ .op = op_kind };
         if (self.environment.llama_cpp_semantics) {
             if (try llamaBinary(node.op, left_val, right_val)) |result| return result;
         }
@@ -1643,6 +1664,153 @@ pub const Compiler = struct {
         return semantics.evalBinary(self.allocator, left_val, right_val, op);
     }
 
+    /// Evaluates a comparison chain, `a < b <= c`: each operand once, left to
+    /// right, stopping at the first false comparison, whose result it
+    /// returns (llama.cpp's `comparison_chain_expression::execute_impl`,
+    /// runtime.cpp:314 @b1b770d90).
+    ///
+    /// - `node`: The chain.
+    /// - `frame`: Scope it evaluates in.
+    /// - `ctx`: Render context.
+    /// - Returns: The last comparison evaluated, owned by the caller.
+    pub fn visitCompareChain(self: *Self, node: *nodes.CompareChain, frame: *Frame, ctx: *context.Context) (exceptions.TemplateError || std.mem.Allocator.Error || value_mod.CallError || error{ Overflow, InvalidCharacter })!value_mod.Value {
+        var left_val = try self.visitExpression(&node.operands.items[0], frame, ctx);
+        defer left_val.deinit(self.allocator);
+        var result: value_mod.Value = .{ .boolean = true };
+        errdefer result.deinit(self.allocator);
+        for (node.ops.items, 0..) |op, i| {
+            var right_val = try self.visitExpression(&node.operands.items[i + 1], frame, ctx);
+            errdefer right_val.deinit(self.allocator);
+            result.deinit(self.allocator);
+            result = .{ .boolean = false };
+            var compared = try self.binaryValues(op.kind, left_val, right_val);
+            if (op.negate) {
+                const truthy = compared.isTruthy() catch |err| {
+                    compared.deinit(self.allocator);
+                    return err;
+                };
+                compared.deinit(self.allocator);
+                compared = .{ .boolean = !truthy };
+            }
+            result = compared;
+            const holds = try result.isTruthy();
+            left_val.deinit(self.allocator);
+            left_val = right_val;
+            if (!holds) break; // as `and`: the operands after it are not evaluated
+        }
+        return result;
+    }
+
+    /// Whether any argument is unpacked, `*expr` or `**expr`.
+    fn hasSpread(args: []const nodes.Expression) bool {
+        for (args) |argument| if (argument == .spread) return true;
+        return false;
+    }
+
+    /// The arguments of a call with unpacked ones, evaluated: each one a
+    /// `ValueLiteral`, owned by the struct.
+    const ExpandedArgs = struct {
+        args: std.ArrayList(nodes.Expression) = .empty,
+        kwargs: std.StringHashMap(nodes.Expression),
+
+        fn deinit(self: *ExpandedArgs, allocator: std.mem.Allocator) void {
+            for (self.args.items) |*argument| argument.deinit(allocator);
+            self.args.deinit(allocator);
+            var iterator = self.kwargs.iterator();
+            while (iterator.next()) |entry| {
+                allocator.free(entry.key_ptr.*);
+                entry.value_ptr.*.deinit(allocator);
+            }
+            self.kwargs.deinit();
+        }
+    };
+
+    fn valueNode(self: *Self, val: value_mod.Value) std.mem.Allocator.Error!nodes.Expression {
+        const literal = self.allocator.create(nodes.ValueLiteral) catch |err| {
+            val.deinit(self.allocator);
+            return err;
+        };
+        literal.* = .{ .base = .{ .lineno = 0, .filename = null, .environment = null }, .value = val };
+        return .{ .value_literal = literal };
+    }
+
+    fn putKwarg(self: *Self, expanded: *ExpandedArgs, key: []const u8, val: value_mod.Value, replace: bool) !void {
+        if (expanded.kwargs.getPtr(key)) |existing| {
+            if (!replace) {
+                val.deinit(self.allocator);
+                return;
+            }
+            const expression = try self.valueNode(val);
+            existing.deinit(self.allocator);
+            existing.* = expression;
+            return;
+        }
+        const owned_key = self.allocator.dupe(u8, key) catch |err| {
+            val.deinit(self.allocator);
+            return err;
+        };
+        const expression = self.valueNode(val) catch |err| {
+            self.allocator.free(owned_key);
+            return err;
+        };
+        expanded.kwargs.put(owned_key, expression) catch |err| {
+            self.allocator.free(owned_key);
+            expression.deinit(self.allocator);
+            return err;
+        };
+    }
+
+    /// Evaluates the arguments of a call that unpacks some, as llama.cpp's
+    /// `exec_call_args` (runtime.cpp:328 @b1b770d90) does: `*` takes a list
+    /// and adds its items as positional arguments, `**` takes a dict and adds
+    /// its entries as keyword arguments, in its order.
+    ///
+    /// - `args`, `kwargs`: The call's arguments; borrowed.
+    /// - Returns: The arguments as values, owned by the caller; fails with
+    ///   `error.RuntimeError` when `*` is given no list or `**` no dict.
+    fn expandArgs(self: *Self, args: []nodes.Expression, kwargs: ?*std.StringHashMap(nodes.Expression), frame: *Frame, ctx: *context.Context) !ExpandedArgs {
+        var expanded: ExpandedArgs = .{ .kwargs = std.StringHashMap(nodes.Expression).init(self.allocator) };
+        errdefer expanded.deinit(self.allocator);
+        for (args) |*argument| {
+            if (argument.* != .spread) {
+                const val = try self.visitExpression(argument, frame, ctx);
+                const expression = try self.valueNode(val);
+                expanded.args.append(self.allocator, expression) catch |err| {
+                    expression.deinit(self.allocator);
+                    return err;
+                };
+                continue;
+            }
+            const spread = argument.spread;
+            var val = try self.visitExpression(&spread.argument, frame, ctx);
+            defer val.deinit(self.allocator);
+            if (spread.is_kwargs) {
+                if (val != .dict) return exceptions.TemplateError.RuntimeError;
+                var iterator = val.dict.map.iterator();
+                while (iterator.next()) |entry| {
+                    try self.putKwarg(&expanded, entry.key_ptr.*, try entry.value_ptr.deepCopy(self.allocator), false);
+                }
+            } else {
+                if (val != .list) return exceptions.TemplateError.RuntimeError;
+                for (val.list.items.items) |item| {
+                    const expression = try self.valueNode(try item.deepCopy(self.allocator));
+                    expanded.args.append(self.allocator, expression) catch |err| {
+                        expression.deinit(self.allocator);
+                        return err;
+                    };
+                }
+            }
+        }
+        if (kwargs) |map| {
+            var iterator = map.iterator();
+            while (iterator.next()) |entry| {
+                const val = try self.visitExpression(entry.value_ptr, frame, ctx);
+                try self.putKwarg(&expanded, entry.key_ptr.*, val, true);
+            }
+        }
+        return expanded;
+    }
+
     fn visitTestSubject(self: *Self, node: *nodes.TestExpr, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         const inspects_definition = std.mem.eql(u8, node.name, "defined") or std.mem.eql(u8, node.name, "undefined");
         if (!inspects_definition or node.node != .name) return self.visitExpression(&node.node, frame, ctx);
@@ -1668,6 +1836,12 @@ pub const Compiler = struct {
     /// - Returns: A boolean; fails with `error.RuntimeError` for an unknown test
     ///   or `error.TimeoutError` past the AST timeout.
     pub fn visitTest(self: *Self, node: *nodes.TestExpr, frame: *Frame, ctx: *context.Context) !value_mod.Value {
+        if (hasSpread(node.args.items)) {
+            var expanded = try self.expandArgs(node.args.items, null, frame, ctx);
+            defer expanded.deinit(self.allocator);
+            var test_node: nodes.TestExpr = .{ .base = node.base, .node = node.node, .name = node.name, .args = expanded.args };
+            return self.visitTest(&test_node, frame, ctx);
+        }
         // Check timeout before test execution
         try self.checkTimeout();
 
@@ -2455,6 +2629,12 @@ pub const Compiler = struct {
     ///   `error.RuntimeError` when nothing callable answers to the name and
     ///   `error.SecurityError` when the sandbox forbids the callee.
     pub fn visitCallExpr(self: *Self, node: *nodes.CallExpr, frame: *Frame, ctx: *context.Context) !value_mod.Value {
+        if (hasSpread(node.args.items)) {
+            var expanded = try self.expandArgs(node.args.items, &node.kwargs, frame, ctx);
+            defer expanded.deinit(self.allocator);
+            var call: nodes.CallExpr = .{ .base = node.base, .func = node.func, .args = expanded.args, .kwargs = expanded.kwargs };
+            return self.visitCallExpr(&call, frame, ctx);
+        }
         if (try self.callAttributeSpecial(node, frame, ctx)) |result| return result;
         // Macro names live in the context macro table rather than as ordinary
         // variables. Resolve them before evaluating the callee so strict
@@ -2834,6 +3014,13 @@ pub const Compiler = struct {
         var kwargs = std.StringHashMap(nodes.Expression).init(self.allocator);
         defer kwargs.deinit();
 
+        var expanded: ?ExpandedArgs = null;
+        defer if (expanded) |*e| e.deinit(self.allocator);
+        if (node.call_expr == .call_expr and hasSpread(node.call_expr.call_expr.args.items)) {
+            const call = node.call_expr.call_expr;
+            expanded = try self.expandArgs(call.args.items, &call.kwargs, frame, ctx);
+            return try self.callMacro(macro, expanded.?.args.items, expanded.?.kwargs, frame, ctx, caller_value);
+        }
         if (node.call_expr == .call_expr) {
             const call = node.call_expr.call_expr;
             try args.ensureTotalCapacity(self.allocator, call.args.items.len);

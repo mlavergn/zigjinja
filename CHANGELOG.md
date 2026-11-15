@@ -13,6 +13,7 @@ llamazig's `make jinja-diff`, which started at 26 of 68.
 
 ### Added
 
+- **Comparison chains and argument unpacking**, as llama.cpp v1.0.0 has them (cd2db800d): `a < b <= c` is `a < b and b <= c` with each operand evaluated once (a single comparison stays a `BinExpr`, in both modes, as Jinja2 chains too); `*list` and `**dict` unpack call, filter and test arguments, anywhere in the list; a macro's or a caller's parameters refuse them. Under `llama_cpp_semantics` `**` is no power operator, as llama.cpp has none.
 - **Dict and tuple literals**: `{'a': 1}`, `{}`, `(a, b)`, `(a,)`, with a `}}` inside `{{ }}` closing a dict rather than the tag.
 - **Input provenance**, opt-in (`src/provenance.zig`): with a `Provenance` record active, every bound string can be marked as input and the marks follow llama.cpp's rules through concatenation, case changes, `strip`, `split`, `replace`, `format`, macros and `set` blocks. Rendered output carries the input runs between sentinel bytes; `Provenance.decode` turns them back into parts. A *token* kind lets a caller tell its own BOS/EOS spellings apart from message text that happens to spell them.
 - **Python methods** (`src/methods.zig`): `upper`, `lower`, `title`, `capitalize`, `strip`/`lstrip`/`rstrip` with `chars`, `startswith`/`endswith` with bounds, `split`/`rsplit` with `maxsplit`, `replace`, `format`, `indent`; dict `get`, `keys`, `values`, `items`; list `append` and `pop`, which change the stored list.

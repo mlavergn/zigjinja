@@ -490,6 +490,11 @@ pub const BytecodeGenerator = struct {
             .filter, .test_expr => self.generateFilterExpression(expr),
             .cond_expr => self.generateConditionalExpression(expr),
             .call_expr => self.generateCallExpression(expr),
+            // a comparison chain and an unpacked argument run on the AST
+            .compare_chain, .spread, .value_literal => {
+                self.unsupported = true;
+                try self.bytecode.addInstruction(.LOAD_NULL, 0);
+            },
         };
     }
 

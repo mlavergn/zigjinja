@@ -2073,6 +2073,82 @@ pub const BinExpr = struct {
     }
 };
 
+/// Two or more comparisons in a row, `a < b <= c`: the same as `a < b and
+/// b <= c`, with every operand evaluated at most once and the chain stopping
+/// at the first false comparison (llama.cpp's `comparison_chain_expression`,
+/// Python's and Jinja2's `Compare`). A single comparison stays a `BinExpr`.
+pub const CompareChain = struct {
+    /// Source position.
+    base: Node,
+    /// The operands, one more than `ops`.
+    operands: std.ArrayList(Expression),
+    /// The comparison between operand `i` and operand `i + 1`.
+    ops: std.ArrayList(Op),
+
+    /// One comparison of the chain.
+    pub const Op = struct {
+        /// Comparison token kind (`EQ`, `LT`, `IN`, ...).
+        kind: TokenKind,
+        /// Whether the comparison is negated (`not in`).
+        negate: bool = false,
+    };
+
+    const Self = @This();
+    const TokenKind = @import("lexer.zig").TokenKind;
+
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
+    pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
+        for (self.operands.items) |*operand| operand.deinit(allocator);
+        self.operands.deinit(allocator);
+        self.ops.deinit(allocator);
+    }
+};
+
+/// An unpacked call argument, `*list` or `**dict`. It appears only in the
+/// positional arguments of a call, a filter or a test, and is expanded when
+/// the call is evaluated (llama.cpp's `spread_expression`).
+pub const Spread = struct {
+    /// Source position.
+    base: Node,
+    /// The expression unpacked.
+    argument: Expression,
+    /// `**`: a dict unpacked into keyword arguments; otherwise `*`, a list
+    /// unpacked into positional ones.
+    is_kwargs: bool,
+
+    const Self = @This();
+
+    /// Frees everything the node owns, children included; the node itself is the
+    /// caller's to destroy.
+    ///
+    /// - `allocator`: Allocator the node was built with.
+    pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
+        self.argument.deinit(allocator);
+    }
+};
+
+/// An already evaluated value, standing in for an argument expression once
+/// the arguments of a call with `Spread`s have been expanded. Never produced
+/// by the parser.
+pub const ValueLiteral = struct {
+    /// Source position.
+    base: Node,
+    /// The value, owned by the node.
+    value: value_mod.Value,
+
+    const Self = @This();
+
+    /// Frees the value.
+    ///
+    /// - `allocator`: Allocator the value was drawn from.
+    pub fn deinit(self: *Self, allocator: std.mem.Allocator) void {
+        self.value.deinit(allocator);
+    }
+};
+
 /// Unary expression
 pub const UnaryExpr = struct {
     /// Source position.
@@ -2752,6 +2828,9 @@ pub const Expression = union(enum) {
     internal_name: *InternalName,
     context_reference: *ContextReference,
     derived_context_reference: *DerivedContextReference,
+    compare_chain: *CompareChain,
+    spread: *Spread,
+    value_literal: *ValueLiteral,
 
     /// Deinitializes and destroys the node the expression points at, recursively.
     ///
@@ -2860,6 +2939,18 @@ pub const Expression = union(enum) {
                 d.deinit(allocator);
                 allocator.destroy(d);
             },
+            .compare_chain => |c| {
+                c.deinit(allocator);
+                allocator.destroy(c);
+            },
+            .spread => |sp| {
+                sp.deinit(allocator);
+                allocator.destroy(sp);
+            },
+            .value_literal => |v| {
+                v.deinit(allocator);
+                allocator.destroy(v);
+            },
         }
     }
 
@@ -2903,6 +2994,9 @@ pub const Expression = union(enum) {
             .internal_name => return error.NotImplemented, // Internal names not evaluable
             .context_reference => |c| try self.evalContextReference(c, ctx, allocator),
             .derived_context_reference => |d| try self.evalDerivedContextReference(d, ctx, allocator),
+            .compare_chain => return error.NotImplemented, // Requires compiler
+            .spread => return error.NotImplemented, // Expanded by the call that holds it
+            .value_literal => |v| try copyValue(allocator, v.value),
         };
     }
 
