@@ -260,6 +260,8 @@ pub const BytecodeGenerator = struct {
 
     /// Generate bytecode for set statement
     fn generateSet(self: *Self, set_stmt: *nodes.Set) !void {
+        // a tuple target unpacks on the AST
+        if (set_stmt.tuple_targets != null) self.unsupported = true;
         // Generate value expression
         try self.generateExpression(set_stmt.value);
 

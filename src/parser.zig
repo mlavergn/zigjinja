@@ -2984,6 +2984,39 @@ pub const Parser = struct {
 
         self.skipWhitespace();
 
+        // A tuple target, `{% set a, b = expr %}`, as llama.cpp's
+        // parse_set_statement (parser.cpp:231 @b1b770d90) reads its left side
+        // as an expression sequence. Anything but a plain name in it is
+        // refused when the set runs, not here, as upstream does.
+        var tuple_targets: ?std.ArrayList([]const u8) = null;
+        var tuple_invalid = false;
+        errdefer if (tuple_targets) |*targets| {
+            for (targets.items) |target| self.allocator.free(target);
+            targets.deinit(self.allocator);
+        };
+        if (self.stream.current()) |comma| if (comma.kind == .COMMA) {
+            tuple_targets = .empty;
+            try tuple_targets.?.append(self.allocator, try self.allocator.dupe(u8, var_name));
+            if (target_attr != null) tuple_invalid = true;
+            target_attr = null;
+            while (self.stream.current()) |sep| {
+                if (sep.kind != .COMMA) break;
+                _ = self.stream.next();
+                self.skipWhitespace();
+                const element = self.stream.current() orelse return exceptions.TemplateError.SyntaxError;
+                const next_kind = if (self.stream.peek(1)) |n| n.kind else TokenKind.EOF;
+                if (element.kind == .NAME and (next_kind == .COMMA or next_kind == .ASSIGN or next_kind == .WHITESPACE or next_kind == .BLOCK_END)) {
+                    _ = self.stream.next();
+                    try tuple_targets.?.append(self.allocator, try self.allocator.dupe(u8, element.value));
+                } else {
+                    const other = try self.parseExpression() orelse return exceptions.TemplateError.SyntaxError;
+                    other.deinit(self.allocator);
+                    tuple_invalid = true;
+                }
+                self.skipWhitespace();
+            }
+        };
+
         // Check for block variant ({% set x %}{% endset %})
         if (self.stream.hasNext()) {
             const token = self.stream.current();
@@ -3038,6 +3071,9 @@ pub const Parser = struct {
                         set_stmt.* = try nodes.Set.init(self.allocator, var_name, dummy_expr, set_token.lineno, set_token.filename);
                     }
                     set_stmt.body = body;
+                    set_stmt.tuple_targets = tuple_targets;
+                    set_stmt.tuple_invalid = tuple_invalid;
+                    tuple_targets = null;
 
                     return set_stmt;
                 }
@@ -3053,12 +3089,16 @@ pub const Parser = struct {
         _ = self.stream.next();
         self.skipWhitespace();
 
-        // Parse value expression
-        const value_expr = try self.parseExpression() orelse {
+        // Parse value expression; `a, b` on the right is a list, as
+        // llama.cpp's expression sequence is
+        var value_expr = try self.parseExpression() orelse {
             return exceptions.TemplateError.SyntaxError;
         };
 
         self.skipWhitespace();
+        if (self.stream.current()) |comma| if (comma.kind == .COMMA) {
+            value_expr = try self.parseSequenceTail(value_expr, comma);
+        };
 
         // Expect BLOCK_END
         const end_token = self.stream.current();
@@ -3074,8 +3114,42 @@ pub const Parser = struct {
         } else {
             set_stmt.* = try nodes.Set.init(self.allocator, var_name, value_expr, set_token.lineno, set_token.filename);
         }
+        set_stmt.tuple_targets = tuple_targets;
+        set_stmt.tuple_invalid = tuple_invalid;
+        tuple_targets = null;
 
         return set_stmt;
+    }
+
+    /// The rest of an expression sequence, `first, b, c`, as a list literal.
+    ///
+    /// - `first`: The expression before the first comma; ownership moves in.
+    /// - `comma`: The first comma, not yet consumed.
+    /// - Returns: The list, owned by the caller.
+    fn parseSequenceTail(self: *Self, first: nodes.Expression, comma: Token) (exceptions.TemplateError || std.mem.Allocator.Error)!nodes.Expression {
+        const list = self.allocator.create(nodes.ListLiteral) catch |err| {
+            first.deinit(self.allocator);
+            return err;
+        };
+        list.* = nodes.ListLiteral.init(comma.lineno, comma.filename);
+        const expression: nodes.Expression = .{ .list_literal = list };
+        errdefer expression.deinit(self.allocator);
+        list.elements.append(self.allocator, first) catch |err| {
+            first.deinit(self.allocator);
+            return err;
+        };
+        while (self.stream.current()) |sep| {
+            if (sep.kind != .COMMA) break;
+            _ = self.stream.next();
+            self.skipWhitespace();
+            const element = try self.parseExpression() orelse return exceptions.TemplateError.SyntaxError;
+            list.elements.append(self.allocator, element) catch |err| {
+                element.deinit(self.allocator);
+                return err;
+            };
+            self.skipWhitespace();
+        }
+        return expression;
     }
 
     /// Parse with statement

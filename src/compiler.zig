@@ -2425,7 +2425,15 @@ pub const Compiler = struct {
         if (std.mem.eql(u8, attribute.attr, "append") or std.mem.eql(u8, attribute.attr, "pop")) {
             if (try self.resolveStored(&attribute.node, frame, ctx)) |stored| {
                 try stats.Stats.activeOp(stored, attribute.attr);
-                if (stored == .list) return try methods.Methods.callList(self.allocator, stored.list, attribute.attr, call_args);
+                if (stored == .list) {
+                    const result = try methods.Methods.callList(self.allocator, stored.list, attribute.attr, call_args);
+                    // llama.cpp's append returns the list it appended to (value.cpp:1242 @b1b770d90)
+                    if (self.environment.llama_cpp_semantics and std.mem.eql(u8, attribute.attr, "append")) {
+                        if (result) |r| r.deinit(self.allocator);
+                        return try stored.deepCopy(self.allocator);
+                    }
+                    return result;
+                }
             }
         }
 
@@ -2666,6 +2674,12 @@ pub const Compiler = struct {
         }
         if (self.environment.getGlobal(name)) |global| {
             return try self.callGlobal(global, node, frame, ctx);
+        }
+        // A native function bound as a variable, as llama.cpp's task templates
+        // bind `tts_norm_scan` (chat-tts-norm.cpp:860 @b1b770d90): called as
+        // a global is. `function_value` is this call's copy, freed above.
+        if (function_value == .callable and function_value.callable.func != null) {
+            return try self.callGlobal(function_value, node, frame, ctx);
         }
         return exceptions.TemplateError.RuntimeError;
     }
@@ -3168,6 +3182,21 @@ pub const Compiler = struct {
         } else {
             // Regular set - evaluate expression
             value = try self.visitExpression(&node.value, frame, ctx);
+        }
+
+        // A tuple target, `{% set a, b = expr %}` (llama.cpp's
+        // set_statement, runtime.cpp:660 @b1b770d90): a list of as many
+        // items, each bound to its name.
+        if (node.tuple_targets) |targets| {
+            defer value.deinit(self.allocator);
+            if (value != .list) return exceptions.TemplateError.RuntimeError;
+            const items = value.list.items.items;
+            if (items.len != targets.items.len) return exceptions.TemplateError.RuntimeError;
+            if (node.tuple_invalid) return exceptions.TemplateError.RuntimeError;
+            for (targets.items, items) |target, item| {
+                try frame.set(target, try item.deepCopy(self.allocator));
+            }
+            return try self.allocator.dupe(u8, "");
         }
 
         // Check if this is namespace attribute assignment ({% set ns.attr = val %})

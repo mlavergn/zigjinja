@@ -1373,6 +1373,12 @@ pub const Set = struct {
     value: Expression,
     /// Body statements (for set block variant)
     body: ?std.ArrayList(*Stmt),
+    /// The names of a tuple target, `{% set a, b = expr %}`, owned; null for
+    /// a single name. `name` is then the first of them.
+    tuple_targets: ?std.ArrayList([]const u8) = null,
+    /// Whether a tuple target holds something other than a plain name
+    /// (`ns.attr`, an expression), which llama.cpp refuses when the set runs.
+    tuple_invalid: bool = false,
 
     const Self = @This();
 
@@ -1442,6 +1448,10 @@ pub const Set = struct {
                 deinitStmt(stmt, allocator);
             }
             body.deinit(allocator);
+        }
+        if (self.tuple_targets) |*targets| {
+            for (targets.items) |target| allocator.free(target);
+            targets.deinit(allocator);
         }
     }
 };

@@ -366,3 +366,52 @@ test "* and ** unpack call arguments as llama.cpp v1.0.0's do" {
         "{{ (*[1]) }}",
     });
 }
+
+test "set unpacks a tuple target as llama.cpp's does" {
+    try expectRenders(&.{
+        .{ .source = "{% set a, b = [1, 2] %}{{ a }}-{{ b }}", .expected = "1-2" },
+        .{ .source = "{% set a, b = 3, 4 %}{{ a }}-{{ b }}", .expected = "3-4" },
+        .{ .source = "{% set x = 5, 6 %}{{ x | length }}", .expected = "2" },
+        .{ .source = "{% for p in [[1, 'a'], [2, 'b']] %}{% set n, s = p %}{{ n }}{{ s }}{% endfor %}", .expected = "1a2b" },
+    });
+    try expectRaises(&.{
+        "{% set a, b = [1] %}",
+        "{% set a, b = [1, 2, 3] %}",
+        "{% set a, b = 'ab' %}",
+        "{% set ns = namespace(x=0) %}{% set ns.x, b = [1, 2] %}",
+        "{% set a, b %}xy{% endset %}",
+    });
+}
+
+test "append returns the list, as llama.cpp's does" {
+    try expectRenders(&.{
+        .{ .source = "{% set l = [1] %}{{ l.append(2) }}|{{ l }}", .expected = "[1, 2]|[1, 2]" },
+    });
+}
+
+/// A native function: the number of positional arguments it got.
+fn countArgs(allocator: std.mem.Allocator, args: []zigjinja.value.Value, ctx: ?*anyopaque, env: ?*anyopaque) zigjinja.value.CallError!zigjinja.value.Value {
+    _ = allocator;
+    _ = ctx;
+    _ = env;
+    return .{ .integer = @intCast(args.len) };
+}
+
+test "a native function bound as a variable is called" {
+    const allocator = std.testing.allocator;
+    var env = zigjinja.environment.Environment.init(allocator);
+    defer env.deinit();
+    env.llama_cpp_semantics = true;
+    var rt = zigjinja.runtime.Runtime.init(&env, allocator);
+    defer rt.deinit();
+    var vars = std.StringHashMap(zigjinja.value.Value).init(allocator);
+    defer vars.deinit();
+    const callable = try allocator.create(zigjinja.value.Callable);
+    callable.* = zigjinja.value.Callable.initWithFunc(try allocator.dupe(u8, "nargs"), countArgs, false);
+    const fn_value: zigjinja.value.Value = .{ .callable = callable };
+    defer fn_value.deinit(allocator);
+    try vars.put("nargs", fn_value);
+    const out = try rt.renderString("{{ nargs(1, 2, 3) }}", vars, "llama");
+    defer allocator.free(out);
+    try std.testing.expectEqualStrings("3", out);
+}

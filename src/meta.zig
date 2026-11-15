@@ -289,6 +289,8 @@ fn walkStmt(collector: *Collector, stmt: *nodes.Stmt) std.mem.Allocator.Error!vo
             // rather than introducing a name, so the namespace itself is a read.
             if (node.target_attr != null) {
                 try collector.record(node.name);
+            } else if (node.tuple_targets) |targets| {
+                for (targets.items) |target| try collector.scopes.bind(target);
             } else {
                 try collector.scopes.bind(node.name);
             }

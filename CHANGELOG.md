@@ -13,6 +13,7 @@ llamazig's `make jinja-diff`, which started at 26 of 68.
 
 ### Added
 
+- **Callable variables, tuple `set` targets, `append` returning its list**, as llama.cpp v1.0.0's `chat-tts-norm.cpp` needs them: a native callable bound as a variable is called like any function; `{% set a, b = expr %}` unpacks a list, its length checked and an invalid target raised at run time (runtime.cpp's `set_statement`); under `llama_cpp_semantics` `list.append` returns the list (value.cpp:1242).
 - **Comparison chains and argument unpacking**, as llama.cpp v1.0.0 has them (cd2db800d): `a < b <= c` is `a < b and b <= c` with each operand evaluated once (a single comparison stays a `BinExpr`, in both modes, as Jinja2 chains too); `*list` and `**dict` unpack call, filter and test arguments, anywhere in the list; a macro's or a caller's parameters refuse them. Under `llama_cpp_semantics` `**` is no power operator, as llama.cpp has none.
 - **Dict and tuple literals**: `{'a': 1}`, `{}`, `(a, b)`, `(a,)`, with a `}}` inside `{{ }}` closing a dict rather than the tag.
 - **Input provenance**, opt-in (`src/provenance.zig`): with a `Provenance` record active, every bound string can be marked as input and the marks follow llama.cpp's rules through concatenation, case changes, `strip`, `split`, `replace`, `format`, macros and `set` blocks. Rendered output carries the input runs between sentinel bytes; `Provenance.decode` turns them back into parts. A *token* kind lets a caller tell its own BOS/EOS spellings apart from message text that happens to spell them.
