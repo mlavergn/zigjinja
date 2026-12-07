@@ -21,6 +21,7 @@ const render_arena = @import("render_arena.zig");
 const limited_allocator = @import("limited_allocator.zig");
 const semantics = @import("semantics.zig");
 const filters_mod = @import("filters.zig");
+const tests_mod = @import("tests.zig");
 const time = @import("time.zig");
 
 /// Re-export optimized loop context
@@ -917,16 +918,19 @@ pub const Compiler = struct {
     }
 
     /// Answer a binary operator as llama.cpp's engine does where zigjinja
-    /// would answer otherwise (`binary_expression`, runtime.cpp): `==` and
-    /// `!=` by its equivalence, and an undefined or none operand an error
+    /// would answer otherwise (`exec_binary_op`, runtime.cpp:124 @171527522):
+    /// `==` and `!=` by its equivalence; an undefined or none operand an error
     /// unless the operator is a membership test it allows or a concatenation
-    /// with a string.
+    /// with a string; two numbers by its arithmetic (`llamaArithmetic`); two
+    /// strings compared in byte order; a string repeated by an integer; and
+    /// any other pair an unknown operator.
     ///
     /// - `kind`: The operator's token.
     /// - `left`: The left operand.
     /// - `right`: The right operand.
-    /// - Returns: The result, or null to go on as zigjinja does.
-    fn llamaBinary(kind: lexer.TokenKind, left: value_mod.Value, right: value_mod.Value) !?value_mod.Value {
+    /// - Returns: The result, owned by the caller, or null to go on as
+    ///   zigjinja does (string concatenation, list concatenation, membership).
+    fn llamaBinary(self: *Self, kind: lexer.TokenKind, left: value_mod.Value, right: value_mod.Value) !?value_mod.Value {
         const op = semantics.BinaryOp.fromTokenKind(kind) orelse return null;
         switch (op) {
             .eq => return .{ .boolean = llama_repr.LlamaRepr.equal(left, right) },
@@ -949,7 +953,109 @@ pub const Compiler = struct {
             if (concat_with_string) return null;
             return exceptions.TemplateError.RuntimeError;
         }
-        return null;
+        // An integer or a float, never a boolean (`is_val<value_int>`).
+        const numbers = (left == .integer or left == .float) and (right == .integer or right == .float);
+        switch (op) {
+            .add => {
+                if (numbers) return try llamaArithmetic(op, left, right);
+                if (concat_with_string or (left == .list and right == .list)) return null;
+                return exceptions.TemplateError.RuntimeError;
+            },
+            .sub, .div, .floor_div, .mod => {
+                if (numbers) return try llamaArithmetic(op, left, right);
+                return exceptions.TemplateError.RuntimeError;
+            },
+            .mul => {
+                if (numbers) return try llamaArithmetic(op, left, right);
+                if (isLlamaString(left) and right == .integer) return try self.repeatLlama(llamaStringText(left), right.integer);
+                if (left == .integer and isLlamaString(right)) return try self.repeatLlama(llamaStringText(right), left.integer);
+                return exceptions.TemplateError.RuntimeError;
+            },
+            .lt, .le, .gt, .ge => {
+                if (numbers) return try llamaArithmetic(op, left, right);
+                // UTF-8 byte order, which is code point order, as Python's
+                // (v1.1.0, runtime.cpp:300 @171527522)
+                if (!isLlamaString(left) or !isLlamaString(right)) return exceptions.TemplateError.RuntimeError;
+                const order = std.mem.order(u8, llamaStringText(left), llamaStringText(right));
+                return .{ .boolean = switch (op) {
+                    .lt => order == .lt,
+                    .le => order != .gt,
+                    .gt => order == .gt,
+                    else => order != .lt,
+                } };
+            },
+            else => return null,
+        }
+    }
+
+    /// llama.cpp's arithmetic and comparison of two numbers (runtime.cpp:183
+    /// @171527522): computed in doubles, an integer read as `intAsFloat`
+    /// reads it; `+`, `-`, `*` and `%` give an integer back
+    /// (`value_mod.floatToInt`, saturating) unless an operand is a float, `/`
+    /// always a float, and `//` floors, an integer pair exactly: dividing by
+    /// zero raises and the most negative integer divided by -1 wraps.
+    ///
+    /// - `op`: An arithmetic or ordering operator.
+    /// - `left`, `right`: Integers or floats.
+    /// - Returns: The result.
+    fn llamaArithmetic(op: semantics.BinaryOp, left: value_mod.Value, right: value_mod.Value) exceptions.TemplateError!value_mod.Value {
+        const a = if (left == .float) left.float else llama_repr.LlamaRepr.intAsFloat(left.integer);
+        const b = if (right == .float) right.float else llama_repr.LlamaRepr.intAsFloat(right.integer);
+        const is_float = left == .float or right == .float;
+        switch (op) {
+            .add, .sub, .mul, .mod => {
+                const res = switch (op) {
+                    .add => a + b,
+                    .sub => a - b,
+                    .mul => a * b,
+                    else => cFmod(a, b),
+                };
+                return if (is_float) .{ .float = res } else .{ .integer = value_mod.floatToInt(res) };
+            },
+            .div => return .{ .float = a / b },
+            .floor_div => {
+                if (is_float) return .{ .float = @floor(a / b) };
+                const x = left.integer;
+                const y = right.integer;
+                if (y == 0) return exceptions.TemplateError.DivisionByZero;
+                if (y == -1) return .{ .integer = 0 -% x };
+                var q = @divTrunc(x, y);
+                if (@rem(x, y) != 0 and ((x < 0) != (y < 0))) q -= 1;
+                return .{ .integer = q };
+            },
+            .lt => return .{ .boolean = a < b },
+            .le => return .{ .boolean = a <= b },
+            .gt => return .{ .boolean = a > b },
+            .ge => return .{ .boolean = a >= b },
+            else => return exceptions.TemplateError.RuntimeError,
+        }
+    }
+
+    /// C's `fmod`: the remainder of `a / b` truncated, with `a`'s sign; NaN
+    /// when `b` is zero or `a` infinite.
+    fn cFmod(a: f64, b: f64) f64 {
+        if (b == 0 or std.math.isInf(a) or std.math.isNan(a) or std.math.isNan(b)) return std.math.nan(f64);
+        if (std.math.isInf(b)) return a;
+        return @rem(a, b);
+    }
+
+    /// A string repeated `count` times, Python's `'-' * 3` as llama.cpp
+    /// writes it (runtime.cpp:276 @171527522): nothing for a count below one,
+    /// and the copies keep the string's input marks.
+    ///
+    /// - `text`: The string.
+    /// - `count`: How many times.
+    /// - Returns: The new string, owned by the caller.
+    fn repeatLlama(self: *Self, text: []const u8, count: i64) !value_mod.Value {
+        if (count <= 0) return .{ .string = try self.allocator.dupe(u8, "") };
+        const n: usize = @intCast(count);
+        const pieces = try self.allocator.alloc([]const u8, n);
+        defer self.allocator.free(pieces);
+        @memset(pieces, text);
+        if (provenance.active) |record| {
+            if (try record.concat(pieces)) |joined| return .{ .string = joined };
+        }
+        return .{ .string = try std.mem.concat(self.allocator, u8, pieces) };
     }
 
     /// Write a non-string operand of a string concatenation as llama.cpp's
@@ -1586,7 +1692,16 @@ pub const Compiler = struct {
             }
         }
 
-        return value_mod.Value{ .string = try result.toOwnedSlice(self.allocator) };
+        const sliced = try result.toOwnedSlice(self.allocator);
+        // A slice of input is input, as llama.cpp's string `slice` marks it
+        // (`mark_input_based_on`, value.cpp:1021 @171527522).
+        if (provenance.active) |record| {
+            if (record.allInput(str)) {
+                defer self.allocator.free(sliced);
+                return value_mod.Value{ .string = try record.markInput(sliced) };
+            }
+        }
+        return value_mod.Value{ .string = sliced };
     }
 
     /// Evaluates a binary expression.
@@ -1632,7 +1747,7 @@ pub const Compiler = struct {
     fn binaryValues(self: *Self, op_kind: lexer.TokenKind, left_val: value_mod.Value, right_val: value_mod.Value) (exceptions.TemplateError || std.mem.Allocator.Error || value_mod.CallError || error{ Overflow, InvalidCharacter })!value_mod.Value {
         const node = struct { op: lexer.TokenKind }{ .op = op_kind };
         if (self.environment.llama_cpp_semantics) {
-            if (try llamaBinary(node.op, left_val, right_val)) |result| return result;
+            if (try self.llamaBinary(node.op, left_val, right_val)) |result| return result;
         }
         // A string `+` anything else is llama.cpp's: the other side as its
         // `as_string` writes it, none and undefined as nothing.
@@ -1877,6 +1992,12 @@ pub const Compiler = struct {
             args.appendAssumeCapacity(arg_val);
         }
 
+        // llama.cpp's `test_is_divisibleby` (value.cpp:506 @171527522): two
+        // integers, and a zero divisor raises rather than answering false
+        if (self.environment.llama_cpp_semantics and std.mem.eql(u8, node.name, "divisibleby")) {
+            return value_pool.getBool(try tests_mod.BuiltinTests.divisiblebyLlama(val, args.items));
+        }
+
         // Look up test function from environment
         const test_func = self.environment.getTest(node.name) orelse {
             if (self.debug_trace) {
@@ -2080,6 +2201,7 @@ pub const Compiler = struct {
             try dict_ptr.set(key, val);
             // llama.cpp keeps a float key a float, which `tojson` writes as one.
             if (self.environment.llama_cpp_semantics and key_val == .float) try dict_ptr.setFloatKey(key, key_val.float);
+            if (self.environment.llama_cpp_semantics and key_val == .integer) try dict_ptr.setIntKey(key, key_val.integer);
         }
         return value_mod.Value{ .dict = dict_ptr };
     }
@@ -2445,6 +2567,10 @@ pub const Compiler = struct {
         if (self.environment.llama_cpp_semantics and object != .custom and !llama_repr.LlamaRepr.hasBuiltin(object, attribute.attr) and !(object == .dict and object.dict.get(attribute.attr) != null)) {
             return exceptions.TemplateError.RuntimeError;
         }
+        // a `caller` kept in a mapping or namespace: `{% set ns.f = caller %}{{ ns.f() }}`
+        if (self.environment.llama_cpp_semantics and object == .dict and (object.dict.shared or !llama_repr.LlamaRepr.hasBuiltin(object, attribute.attr))) {
+            if (object.dict.get(attribute.attr)) |member| if (callerText(member)) |text| return try self.callCaller(text);
+        }
         // a namespace has no methods: `ns.items` is the attribute, and it cannot be called
         if (self.environment.llama_cpp_semantics and object == .dict and object.dict.shared) {
             return exceptions.TemplateError.RuntimeError;
@@ -2546,6 +2672,7 @@ pub const Compiler = struct {
         }
         if (std.mem.eql(u8, name, "caller")) {
             const caller = frame.resolve("caller") orelse return exceptions.TemplateError.RuntimeError;
+            if (callerText(caller)) |text| return try self.callCaller(text);
             return try caller.deepCopy(self.allocator);
         }
         const macro_handle = ctx.getMacro(name) orelse return null;
@@ -2653,6 +2780,8 @@ pub const Compiler = struct {
 
         var function_value = try self.visitExpression(&node.func, frame, ctx);
         defer function_value.deinit(self.allocator);
+        // a `caller` kept in a variable: `{% set f = caller %}{{ f() }}`
+        if (callerText(function_value)) |text| return try self.callCaller(text);
         if (self.environment.sandboxed) {
             const sandbox_mod = @import("sandbox.zig");
             if (!sandbox_mod.isSafeCallable(function_value)) return exceptions.TemplateError.SecurityError;
@@ -2680,6 +2809,20 @@ pub const Compiler = struct {
         // a global is. `function_value` is this call's copy, freed above.
         if (function_value == .callable and function_value.callable.func != null) {
             return try self.callGlobal(function_value, node, frame, ctx);
+        }
+        // llama.cpp evaluates the arguments before the callee
+        // (`call_expression`, runtime.cpp:993 @171527522): they are used, as
+        // its capability probe sees, and raise first, though nothing is called.
+        if (self.environment.llama_cpp_semantics) {
+            for (node.args.items) |*argument| {
+                const evaluated = try self.visitExpression(argument, frame, ctx);
+                evaluated.deinit(self.allocator);
+            }
+            var kwargs = node.kwargs.iterator();
+            while (kwargs.next()) |entry| {
+                const evaluated = try self.visitExpression(entry.value_ptr, frame, ctx);
+                evaluated.deinit(self.allocator);
+            }
         }
         return exceptions.TemplateError.RuntimeError;
     }
@@ -2974,6 +3117,52 @@ pub const Compiler = struct {
         return result;
     }
 
+    /// What a `caller` holds under llama.cpp semantics: the call block's
+    /// rendered text, borrowed from the render's arena or the provenance record.
+    const CallerBody = struct { text: []const u8 };
+
+    /// The type of a `caller` under llama.cpp semantics; it has no fields or
+    /// methods, and only `callerText` reads it.
+    const caller_vtable: value_mod.CustomVTable = .{
+        .getField = null,
+        .getMethod = null,
+        .getItem = null,
+        .getLength = null,
+        .getIterator = null,
+        .toString = null,
+        .toBool = null,
+        .deinit = null,
+        .type_name = "caller",
+    };
+
+    /// A `caller` value for `text`, which every copy of it shares.
+    ///
+    /// - `text`: The call block's text; must live as long as the render.
+    /// - Returns: The value; its memory is the render arena's.
+    fn callerValue(self: *Self, text: []const u8) !value_mod.Value {
+        const body = try self.allocator.create(CallerBody);
+        body.* = .{ .text = text };
+        return .{ .custom = try value_mod.CustomObject.init(self.allocator, body, &caller_vtable, false) };
+    }
+
+    /// The text of a `caller` made by `callerValue`.
+    ///
+    /// - `v`: Any value.
+    /// - Returns: The call block's text, borrowed; null for anything else.
+    fn callerText(v: value_mod.Value) ?[]const u8 {
+        if (v != .custom or v.custom.vtable != &caller_vtable) return null;
+        const body: *const CallerBody = @ptrCast(@alignCast(v.custom.ptr));
+        return body.text;
+    }
+
+    /// Calls a `caller`: its text, keeping its input marks.
+    ///
+    /// - `text`: What `callerText` returned.
+    /// - Returns: The string, owned by the caller.
+    fn callCaller(self: *Self, text: []const u8) !value_mod.Value {
+        return .{ .string = if (provenance.Provenance.activeOwns(text)) text else try self.allocator.dupe(u8, text) };
+    }
+
     /// Renders `{% call %}`: the body becomes `caller` for the named macro.
     ///
     /// The body is rendered once, before the call, so `caller()` yields fixed text.
@@ -3017,10 +3206,17 @@ pub const Compiler = struct {
         defer self.allocator.free(caller_str);
 
         // Create caller value; with provenance active its sentinels become its parts.
-        const caller_value = value_mod.Value{ .string = if (provenance.active) |record|
+        const caller_text = if (provenance.active) |record|
             record.decode(caller_str) catch return exceptions.TemplateError.RuntimeError
         else
-            caller_str };
+            caller_str;
+        // Under llama.cpp semantics `caller` is a function that can be kept
+        // and called after the block ends (runtime.cpp:814 @171527522): its
+        // text outlives this call, in the render's arena.
+        const caller_value: value_mod.Value = if (self.environment.llama_cpp_semantics)
+            try self.callerValue(if (provenance.Provenance.activeOwns(caller_text)) caller_text else try self.allocator.dupe(u8, caller_text))
+        else
+            .{ .string = caller_text };
 
         // Extract args from call_expr if it's a CallExpr
         var args = std.ArrayList(nodes.Expression).empty;

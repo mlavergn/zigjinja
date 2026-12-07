@@ -8,6 +8,20 @@ const html_escape = @import("html_escape.zig");
 const provenance = @import("provenance.zig");
 const stats = @import("stats.zig");
 
+/// Converts a float to an integer, truncating toward zero and saturating: a
+/// NaN is 0, anything past the `i64` range its nearest end. This is
+/// llama.cpp's `float_to_int` (common/jinja/value.h:240 @171527522), where a
+/// plain cast would be undefined.
+///
+/// - `f`: The float.
+/// - Returns: The integer.
+pub fn floatToInt(f: f64) i64 {
+    if (std.math.isNan(f)) return 0;
+    if (f >= 9223372036854775808.0) return std.math.maxInt(i64);
+    if (f <= -9223372036854775808.0) return std.math.minInt(i64);
+    return @intFromFloat(f);
+}
+
 /// Callback invoked when an undefined value is accessed.
 pub const UndefinedLogger = struct {
     /// Receives the undefined name and the operation that touched it.
@@ -762,15 +776,14 @@ pub const Value = union(enum) {
 
     /// Converts the value to an integer, if possible.
     ///
-    /// Floats truncate (a NaN, infinite or out-of-range float is illegal
-    /// behaviour), decimal strings parse, booleans are 0 or 1. Hot path - inlined
-    /// for performance.
+    /// Floats truncate and saturate (`floatToInt`: a NaN is 0), decimal
+    /// strings parse, booleans are 0 or 1. Hot path - inlined for performance.
     ///
     /// - Returns: The integer, or null for any other value or an unparsable string.
     pub inline fn toInteger(self: Self) ?i64 {
         return switch (self) {
             .integer => |i| i,
-            .float => |f| @intFromFloat(f),
+            .float => |f| floatToInt(f),
             .string => |s| std.fmt.parseInt(i64, s, 10) catch null,
             .boolean => |b| if (b) 1 else 0,
             else => null,
@@ -1111,6 +1124,7 @@ pub const Value = union(enum) {
                     try new_dict.set(entry.key_ptr.*, val_copy);
                 }
                 for (d.float_keys.keys(), d.float_keys.values()) |k, f| try new_dict.setFloatKey(k, f);
+                for (d.int_keys.keys(), d.int_keys.values()) |k, i| try new_dict.setIntKey(k, i);
 
                 return Self{ .dict = new_dict };
             },
@@ -1301,6 +1315,11 @@ pub const Dict = struct {
     /// `tojson` can write such a key as the float it was. Empty for nearly
     /// every mapping.
     float_keys: std.StringArrayHashMapUnmanaged(f64) = .empty,
+    /// The keys llama.cpp's engine would keep as integers -- `{0: 'a'}`
+    /// under `Environment.llama_cpp_semantics` -- by their stored text, so
+    /// iterating, `items` and `dictsort` give back the integer, and `string`
+    /// writes it unquoted. Empty for nearly every mapping.
+    int_keys: std.StringArrayHashMapUnmanaged(i64) = .empty,
 
     const Self = @This();
 
@@ -1330,6 +1349,8 @@ pub const Dict = struct {
         self.map.deinit(self.allocator);
         for (self.float_keys.keys()) |k| self.allocator.free(k);
         self.float_keys.deinit(self.allocator);
+        for (self.int_keys.keys()) |k| self.allocator.free(k);
+        self.int_keys.deinit(self.allocator);
         allocator.destroy(self);
     }
 
@@ -1356,6 +1377,43 @@ pub const Dict = struct {
     pub fn floatKey(self: *const Self, key: []const u8) ?f64 {
         if (self.float_keys.count() == 0) return null;
         return self.float_keys.get(key);
+    }
+
+    /// Records that `key`, already set, was an integer key `i`.
+    ///
+    /// - `key`: The key as stored; copied the first time it is recorded.
+    /// - `i`: The integer it was written as.
+    /// - Returns: Nothing; fails only on allocation.
+    pub fn setIntKey(self: *Self, key: []const u8, i: i64) !void {
+        const gop = try self.int_keys.getOrPut(self.allocator, key);
+        if (!gop.found_existing) {
+            gop.key_ptr.* = self.allocator.dupe(u8, key) catch |err| {
+                _ = self.int_keys.pop();
+                return err;
+            };
+        }
+        gop.value_ptr.* = i;
+    }
+
+    /// Looks up the integer a key was written as.
+    ///
+    /// - `key`: The key as stored.
+    /// - Returns: The integer `key` was written as, or null for any other key.
+    pub fn intKey(self: *const Self, key: []const u8) ?i64 {
+        if (self.int_keys.count() == 0) return null;
+        return self.int_keys.get(key);
+    }
+
+    /// A key as a value: the integer or float it was written as
+    /// (`setIntKey`, `setFloatKey`), else the string.
+    ///
+    /// - `allocator`: Allocator a string key's copy is drawn from.
+    /// - `key`: The key as stored.
+    /// - Returns: The key, owned by the caller.
+    pub fn keyValue(self: *const Self, allocator: std.mem.Allocator, key: []const u8) !Value {
+        if (self.intKey(key)) |i| return .{ .integer = i };
+        if (self.floatKey(key)) |f| return .{ .float = f };
+        return .{ .string = try allocator.dupe(u8, key) };
     }
 
     /// Binds `key` to `value`, taking ownership of `value`.

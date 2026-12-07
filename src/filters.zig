@@ -1681,7 +1681,7 @@ pub const BuiltinFilters = struct {
                 const result_list = try createList(allocator, d.map.count());
                 errdefer (Value{ .list = result_list }).deinit(allocator);
                 for (d.map.keys()) |key| {
-                    result_list.items.appendAssumeCapacity(Value{ .string = try allocator.dupe(u8, key) });
+                    result_list.items.appendAssumeCapacity(try d.keyValue(allocator, key));
                 }
                 return Value{ .list = result_list };
             },
@@ -1830,9 +1830,11 @@ pub const BuiltinFilters = struct {
         if (lookup_attr and args[0] != .string) return exceptions.TemplateError.TypeError;
 
         var test_fn: ?tests_mod.TestFn = null;
+        var divisibleby = false;
         if (args.len > test_pos) {
             if (args[test_pos] != .string) return exceptions.TemplateError.TypeError;
             test_fn = tests_mod.BuiltinTestMap.get(args[test_pos].string) orelse return exceptions.TemplateError.RuntimeError;
+            divisibleby = std.mem.eql(u8, args[test_pos].string, "divisibleby");
         }
 
         const list_items = val.list.items.items;
@@ -1843,7 +1845,9 @@ pub const BuiltinFilters = struct {
                 .dict => |dict| dict.get(args[0].string) orelse .{ .undefined = .{ .name = args[0].string, .behavior = .lenient } },
                 else => .{ .undefined = .{ .name = args[0].string, .behavior = .lenient } },
             } else item;
-            var selected = if (test_fn) |f| f(subject, args[test_pos + 1 ..], ctx, env) else subject.isTruthy() catch false;
+            var selected = if (divisibleby)
+                try tests_mod.BuiltinTests.divisiblebyLlama(subject, args[test_pos + 1 ..])
+            else if (test_fn) |f| f(subject, args[test_pos + 1 ..], ctx, env) else subject.isTruthy() catch false;
             if (is_reject) selected = !selected;
             if (selected) try appendOwnedCopy(allocator, result_list, item);
         }
@@ -2271,67 +2275,162 @@ pub const BuiltinFilters = struct {
         const result = try createList(allocator, val.list.items.items.len);
         errdefer result.deinit(allocator);
         for (val.list.items.items) |item| {
-            const got: Value = switch (attribute) {
-                .integer => |i| if (item == .list) blk: {
-                    const n: i64 = @intCast(item.list.items.items.len);
-                    const k = if (i < 0) i + n else i;
-                    break :blk if (k >= 0 and k < n) item.list.items.items[@intCast(k)] else default_val;
-                } else default_val,
-                else => if (item == .dict) (item.dict.get(attribute.string) orelse default_val) else default_val,
-            };
+            const got: Value = attributeLlama(item, attribute) orelse default_val;
             result.items.appendAssumeCapacity(try got.deepCopy(allocator));
         }
         return Value{ .list = result };
     }
 
-    /// Sum the numeric items of a list.
+    /// llama.cpp's `get_attribute` (value.cpp:296 @171527522): a list item
+    /// by an integer, a boolean or a string of digits as its index (negative
+    /// from the end), a mapping's item by key, nothing of anything else.
+    ///
+    /// - `item`: The value the attribute is read from.
+    /// - `attribute`: The attribute, not undefined.
+    /// - Returns: The attribute, borrowed from `item`; null when missing.
+    fn attributeLlama(item: Value, attribute: Value) ?Value {
+        switch (item) {
+            .list => |l| {
+                const index: i64 = switch (attribute) {
+                    .integer => |i| i,
+                    .boolean => |b| @intFromBool(b),
+                    .string => |text| blk: {
+                        if (text.len == 0) return null;
+                        for (text) |c| if (!std.ascii.isDigit(c)) return null;
+                        break :blk std.fmt.parseInt(i64, text, 10) catch return null;
+                    },
+                    else => return null,
+                };
+                const n: i64 = @intCast(l.items.items.len);
+                const k = if (index < 0) index + n else index;
+                return if (k >= 0 and k < n) l.items.items[@intCast(k)] else null;
+            },
+            .dict => |d| return if (attribute == .string) d.get(attribute.string) else null,
+            else => return null,
+        }
+    }
+
+    /// llama.cpp's `sum` (value.cpp:1102 @171527522, new in v1.1.0): the
+    /// items, or their `attribute`, added to `start` as `+` adds them -- in
+    /// doubles, an integer result unless `start` or an item is a float -- and
+    /// any item that is not an integer or a float, or lacks the attribute,
+    /// raises. An undefined input sums to 0.
+    ///
+    /// - `val`: The filter's input.
+    /// - `args`: `attribute` and `start`, positionally.
+    /// - `kwargs`: `attribute` and `start`.
+    /// - Returns: The sum.
+    fn sumLlama(val: Value, args: []Value, kwargs: *const std.StringHashMap(Value)) !Value {
+        if (val == .undefined) return Value{ .integer = 0 };
+        if (val != .list) return exceptions.TemplateError.TypeError;
+        var keys = kwargs.keyIterator();
+        while (keys.next()) |key| {
+            if (!std.mem.eql(u8, key.*, "attribute") and !std.mem.eql(u8, key.*, "start")) return exceptions.TemplateError.RuntimeError;
+        }
+        if (1 + args.len + kwargs.count() > 3) return exceptions.TemplateError.RuntimeError;
+        const attribute: ?Value = if (llamaArg(args, kwargs, "attribute", 1)) |a| (if (a == .undefined) null else a) else null;
+        const start: ?Value = if (llamaArg(args, kwargs, "start", 2)) |a| (if (a == .undefined) null else a) else null;
+        var is_float = start != null and start.? == .float;
+        var total: f64 = if (start) |s| switch (s) {
+            .integer => |i| llama_repr.LlamaRepr.intAsFloat(i),
+            .float => |f| f,
+            .boolean => |b| if (b) 1.0 else 0.0,
+            else => return exceptions.TemplateError.TypeError,
+        } else 0.0;
+        for (val.list.items.items) |item| {
+            const v = if (attribute) |a| (attributeLlama(item, a) orelse return exceptions.TemplateError.RuntimeError) else item;
+            switch (v) {
+                .integer => |i| total += llama_repr.LlamaRepr.intAsFloat(i),
+                .float => |f| {
+                    is_float = true;
+                    total += f;
+                },
+                else => return exceptions.TemplateError.RuntimeError,
+            }
+        }
+        return if (is_float) Value{ .float = total } else Value{ .integer = value_mod.floatToInt(total) };
+    }
+
+    /// Sum the numeric items of a list, as Jinja2's `sum(iterable,
+    /// attribute=None, start=0)`.
     ///
     /// - `allocator`: Allocator the result is drawn from.
-    /// - `val`: List to sum; items that convert to neither number are skipped.
-    /// - `args`: Unused.
-    /// - `kwargs`: Unused.
+    /// - `val`: List to sum; items (or attributes) that convert to neither
+    ///   number are skipped.
+    /// - `args`: `attribute`, then `start`, positionally.
+    /// - `kwargs`: `attribute` -- a key, an index, or a dotted path of them --
+    ///   and `start`, the number the sum starts from.
     /// - `ctx`: Unused.
-    /// - `env`: Unused.
-    /// - Returns: An integer, or a float once any item converts only to a float (a
-    ///   float string); a float item converts to an integer first and so is truncated.
-    ///   A non-list comes back as a deep copy, owned by the caller.
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's behaviour.
+    /// - Returns: An integer, or a float once `start` or any item is a float (or
+    ///   only converts to one), or once integers overflow. A non-list comes back
+    ///   as a deep copy, owned by the caller.
     pub fn sum(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = args;
-        _ = kwargs;
         _ = ctx;
-        _ = env;
+        if (llamaMode(env)) return sumLlama(val, args, kwargs);
+        if (val != .list) return try val.deepCopy(allocator);
 
-        return switch (val) {
-            .list => |l| {
-                var total_int: i64 = 0;
-                var total_float: f64 = 0.0;
-                var has_float = false;
+        const attribute: ?Value = kwargs.get("attribute") orelse if (args.len > 0) args[0] else null;
+        const start: ?Value = kwargs.get("start") orelse if (args.len > 1) args[1] else null;
 
-                for (l.items.items) |item| {
-                    // Sum converts list ITEMS to integers for totalling; no template argument reaches a loop bound.
-                    if (item.toInteger()) |int_val| {
-                        if (has_float) {
-                            total_float += @as(f64, @floatFromInt(int_val));
-                        } else {
-                            total_int += int_val;
-                        }
-                    } else if (item.toFloat()) |float_val| {
-                        if (!has_float) {
-                            total_float = @as(f64, @floatFromInt(total_int));
-                            has_float = true;
-                        }
-                        total_float += float_val;
-                    }
-                }
-
-                if (has_float) {
-                    return Value{ .float = total_float };
-                } else {
-                    return Value{ .integer = total_int };
-                }
+        var total_int: i64 = 0;
+        var total_float: f64 = 0.0;
+        var has_float = false;
+        if (start) |s| switch (s) {
+            .float => |f| {
+                total_float = f;
+                has_float = true;
             },
-            else => try val.deepCopy(allocator),
+            else => total_int = s.toInteger() orelse 0,
         };
+
+        for (val.list.items.items) |item| {
+            const v = if (attribute) |a| (attributePath(item, a) orelse continue) else item;
+            const number: Value = switch (v) {
+                .integer, .float => v,
+                else => if (v.toInteger()) |i| Value{ .integer = i } else if (v.toFloat()) |f| Value{ .float = f } else continue,
+            };
+            if (number == .integer and !has_float) {
+                if (std.math.add(i64, total_int, number.integer)) |added| {
+                    total_int = added;
+                    continue;
+                } else |_| {}
+            }
+            if (!has_float) {
+                total_float = @floatFromInt(total_int);
+                has_float = true;
+            }
+            total_float += if (number == .float) number.float else @floatFromInt(number.integer);
+        }
+        return if (has_float) Value{ .float = total_float } else Value{ .integer = total_int };
+    }
+
+    /// Jinja2's `make_attrgetter` lookup: `attribute` as a mapping key or a
+    /// list index, a string split on dots into a path of them.
+    ///
+    /// - `item`: The value to read from.
+    /// - `attribute`: A string (path) or an integer.
+    /// - Returns: The value found, borrowed from `item`; null when missing.
+    fn attributePath(item: Value, attribute: Value) ?Value {
+        var buffer: [24]u8 = undefined;
+        const path = switch (attribute) {
+            .string => |text| text,
+            .integer => |i| std.fmt.bufPrint(&buffer, "{d}", .{i}) catch return null,
+            else => return null,
+        };
+        var current = item;
+        var steps = std.mem.splitScalar(u8, path, '.');
+        while (steps.next()) |step| {
+            current = switch (current) {
+                .dict => |d| d.get(step),
+                .list => |l| blk: {
+                    const index = std.fmt.parseInt(usize, step, 10) catch break :blk null;
+                    break :blk if (index < l.items.items.len) l.items.items[index] else null;
+                },
+                else => null,
+            } orelse return null;
+        }
+        return current;
     }
 
     /// Get unique items, keeping first occurrences in order.
@@ -2460,7 +2559,7 @@ pub const BuiltinFilters = struct {
             return Value{ .integer = i };
         }
         if (val.toFloat()) |f| {
-            return Value{ .integer = @intFromFloat(f) };
+            return Value{ .integer = value_mod.floatToInt(f) };
         }
         return Value{ .integer = 0 };
     }
@@ -2491,7 +2590,7 @@ pub const BuiltinFilters = struct {
         const rounded = @round(float_val * multiplier) / multiplier;
 
         if (precision == 0) {
-            return Value{ .integer = @intFromFloat(rounded) };
+            return Value{ .integer = value_mod.floatToInt(rounded) };
         } else {
             return Value{ .float = rounded };
         }
@@ -2554,14 +2653,13 @@ pub const BuiltinFilters = struct {
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: Dict to sort.
     /// - `args`: `case_sensitive` (default false), then `by`: `key` or `value` (default `key`).
-    /// - `kwargs`: Unused.
+    /// - `kwargs`: Used only under llama.cpp semantics: `case_sensitive`, `by`, `reverse`.
     /// - `ctx`: Unused.
-    /// - `env`: Unused.
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's ordering.
     /// - Returns: A list of two-item lists, owned by the caller; a deep copy of a non-dict; fails with `error.TypeError` when `by` is neither `key` nor `value`.
     pub fn dictsort(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
         _ = ctx;
-        _ = env;
+        if (llamaMode(env) and val == .dict) return dictsortLlama(allocator, val.dict, args, kwargs);
 
         if (val != .dict) return try val.deepCopy(allocator);
         const case_sensitive = args.len > 0 and try args[0].toBoolean();
@@ -2614,8 +2712,68 @@ pub const BuiltinFilters = struct {
             const pair = try createList(allocator, 2);
             errdefer pair.deinit(allocator);
             // Each returned pair must own its key and value independently of the source mapping.
-            pair.items.appendAssumeCapacity(.{ .string = try allocator.dupe(u8, entry.key) });
+            pair.items.appendAssumeCapacity(try val.dict.keyValue(allocator, entry.key));
             pair.items.appendAssumeCapacity(try entry.value.deepCopy(allocator));
+            result.items.appendAssumeCapacity(.{ .list = pair });
+        }
+        return .{ .list = result };
+    }
+
+    /// llama.cpp's `dictsort` (value.cpp:1487 @171527522): by key, or by
+    /// value with `by='value'`, as `value_compare` orders them -- numbers as
+    /// numbers, a string against a number or a string as strings, always
+    /// case-sensitive -- descending with `reverse`; two booleans raise.
+    ///
+    /// - `allocator`: Owns the returned value.
+    /// - `dict`: The mapping.
+    /// - `args`: `case_sensitive` (ignored), `by`, `reverse`, positionally.
+    /// - `kwargs`: The same by keyword.
+    /// - Returns: A list of `(key, value)` pairs, owned by the caller; a key
+    ///   written as an integer or a float comes back as one.
+    fn dictsortLlama(allocator: std.mem.Allocator, dict: *value_mod.Dict, args: []Value, kwargs: *const std.StringHashMap(Value)) !Value {
+        const by_value = if (llamaArg(args, kwargs, "by", 2)) |by| by == .string and std.mem.eql(u8, by.string, "value") else false;
+        const descending = if (llamaArg(args, kwargs, "reverse", 3)) |r| try r.isTruthy() else false;
+        const n = dict.map.count();
+        const keys = try allocator.alloc(Value, n);
+        var made: usize = 0;
+        defer {
+            for (keys[0..made]) |k| k.deinit(allocator);
+            allocator.free(keys);
+        }
+        for (dict.map.keys()) |key| {
+            keys[made] = try dict.keyValue(allocator, key);
+            made += 1;
+        }
+        const order = try allocator.alloc(usize, n);
+        defer allocator.free(order);
+        for (order, 0..) |*slot, i| slot.* = i;
+        const SortContext = struct {
+            sort_keys: []const Value,
+            reverse: bool,
+            allocator: std.mem.Allocator,
+            failed: ?llama_repr.LlamaRepr.Error = null,
+
+            fn lessThan(self: *@This(), a: usize, b: usize) bool {
+                const x = self.sort_keys[a];
+                const y = self.sort_keys[b];
+                const less = llama_repr.LlamaRepr.compareLess(self.allocator, if (self.reverse) y else x, if (self.reverse) x else y) catch |err| {
+                    self.failed = err;
+                    return false;
+                };
+                return less;
+            }
+        };
+        var sort_context: SortContext = .{ .sort_keys = if (by_value) dict.map.values() else keys, .reverse = descending, .allocator = allocator };
+        std.sort.insertion(usize, order, &sort_context, SortContext.lessThan);
+        if (sort_context.failed) |err| return err;
+
+        const result = try createList(allocator, n);
+        errdefer (Value{ .list = result }).deinit(allocator);
+        for (order) |at| {
+            const pair = try createList(allocator, 2);
+            errdefer pair.deinit(allocator);
+            pair.items.appendAssumeCapacity(try keys[at].deepCopy(allocator));
+            pair.items.appendAssumeCapacity(try dict.map.values()[at].deepCopy(allocator));
             result.items.appendAssumeCapacity(.{ .list = pair });
         }
         return .{ .list = result };
@@ -2647,7 +2805,7 @@ pub const BuiltinFilters = struct {
                     const entry_list = try createList(allocator, 2);
                     errdefer entry_list.deinit(allocator);
                     // Items result owns the copied key string in each returned pair.
-                    entry_list.items.appendAssumeCapacity(Value{ .string = try allocator.dupe(u8, entry.key_ptr.*) });
+                    entry_list.items.appendAssumeCapacity(try d.keyValue(allocator, entry.key_ptr.*));
                     entry_list.items.appendAssumeCapacity(try entry.value_ptr.*.deepCopy(allocator));
                     result_list.items.appendAssumeCapacity(Value{ .list = entry_list });
                 }
@@ -2989,7 +3147,8 @@ pub const BuiltinFilters = struct {
         if (llamaArg(args, kwargs, "indent", 2)) |v| if (v == .integer) {
             json_indent = v.integer;
         };
-        if (llamaArg(args, kwargs, "sort_keys", 4)) |v| if (try v.isTruthy()) return exceptions.TemplateError.RuntimeError;
+        // since llama.cpp v1.1.0 (value.cpp:285 @171527522)
+        const sort_keys = if (llamaArg(args, kwargs, "sort_keys", 4)) |v| try v.isTruthy() else false;
         const ensure_ascii = if (llamaArg(args, kwargs, "ensure_ascii", 1)) |v| try v.isTruthy() else false;
         var item_sep: []const u8 = if (json_indent < 0) ", " else ",";
         var key_sep: []const u8 = ": ";
@@ -3006,7 +3165,7 @@ pub const BuiltinFilters = struct {
                 key_sep = owned[1].?;
             }
         };
-        const text = try llama_repr.LlamaRepr.json(allocator, val, json_indent, item_sep, key_sep);
+        const text = try llama_repr.LlamaRepr.jsonSortKeys(allocator, val, json_indent, item_sep, key_sep, sort_keys);
         if (!ensure_ascii) return .{ .string = text };
         defer allocator.free(text);
         return .{ .string = try llama_repr.LlamaRepr.ensureAscii(allocator, text) };

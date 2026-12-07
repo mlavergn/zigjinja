@@ -351,7 +351,25 @@ pub const BuiltinTests = struct {
         if (divisor == 0) {
             return false;
         }
-        return @rem(num, divisor) == 0;
+        // -1 divides everything; `@rem(minInt, -1)` would overflow
+        return divisor == -1 or @rem(num, divisor) == 0;
+    }
+
+    /// `divisibleby` as llama.cpp's `test_is_divisibleby` answers it
+    /// (value.cpp:506 @171527522), which `llama_cpp_semantics` uses: both
+    /// integers -- not booleans or floats -- and a zero divisor an error, not
+    /// false; -1 divides everything.
+    ///
+    /// - `val`: Value under test.
+    /// - `args`: The divisor, first.
+    /// - Returns: Whether the divisor divides `val`; fails with
+    ///   `error.TypeError` on anything but two integers and
+    ///   `error.DivisionByZero` on a zero divisor.
+    pub fn divisiblebyLlama(val: Value, args: []const Value) error{ TypeError, DivisionByZero }!bool {
+        if (args.len == 0 or val != .integer or args[0] != .integer) return error.TypeError;
+        const divisor = args[0].integer;
+        if (divisor == 0) return error.DivisionByZero;
+        return divisor == -1 or @rem(val.integer, divisor) == 0;
     }
 
     /// Reports whether a value's string form has no uppercase ASCII letter.

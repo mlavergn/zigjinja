@@ -450,6 +450,47 @@ test "filter sum" {
     try std.testing.expect(result.integer == 21);
 }
 
+/// Renders `source` in Jinja2 mode, with no variables.
+fn renderJinja2(allocator: std.mem.Allocator, source: []const u8) ![]const u8 {
+    var env = environment.Environment.init(allocator);
+    defer env.deinit();
+    var rt = runtime.Runtime.init(&env, allocator);
+    defer rt.deinit();
+    var vars = std.StringHashMap(value.Value).init(allocator);
+    defer vars.deinit();
+    return rt.renderString(source, vars, "test");
+}
+
+test "filter sum adds floats, an attribute and a start, as Jinja2's" {
+    const allocator = std.testing.allocator;
+    const out = try renderJinja2(allocator, "{{ [1, 2.5]|sum }}|{{ [{'w': 1}, {'w': 2}]|sum(attribute='w') }}|{{ [1, 2]|sum(start=10) }}|{{ [{'a': {'b': 3}}]|sum('a.b') }}");
+    defer allocator.free(out);
+    try std.testing.expectEqualStrings("3.5|3|13|3", out);
+}
+
+test "filter int saturates a float and takes NaN as 0" {
+    const allocator = std.testing.allocator;
+    const cases = [_]struct { in: f64, out: i64 }{
+        .{ .in = std.math.nan(f64), .out = 0 },
+        .{ .in = std.math.inf(f64), .out = std.math.maxInt(i64) },
+        .{ .in = -std.math.inf(f64), .out = std.math.minInt(i64) },
+        .{ .in = 1e300, .out = std.math.maxInt(i64) },
+        .{ .in = -2.9, .out = -2 },
+    };
+    for (cases) |case| {
+        var result = try callFilter(filters.BuiltinFilters.int, allocator, .{ .float = case.in }, &[_]value.Value{});
+        defer result.deinit(allocator);
+        try std.testing.expectEqual(case.out, result.integer);
+    }
+}
+
+test "a keyword is an attribute name after a dot" {
+    const allocator = std.testing.allocator;
+    const out = try renderJinja2(allocator, "{% set a = {'else': 3, 'if': 4, 'true': 5} %}{{ a.else - 1 }}{{ a.if }}{{ a.true }}");
+    defer allocator.free(out);
+    try std.testing.expectEqualStrings("245", out);
+}
+
 // ============================================================================
 // Sort Filter (Jinja2 test_sort)
 // ============================================================================

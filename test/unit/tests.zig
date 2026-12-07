@@ -106,6 +106,9 @@ test "test divisibleby" {
 
     // No args should return false
     try std.testing.expect(!tests.BuiltinTests.divisibleby(value.Value{ .integer = 10 }, &[_]value.Value{}, null, null));
+
+    // -1 divides the most negative integer, whose remainder would overflow
+    try std.testing.expect(tests.BuiltinTests.divisibleby(value.Value{ .integer = std.math.minInt(i64) }, &[_]value.Value{value.Value{ .integer = -1 }}, null, null));
 }
 
 test "test lower" {

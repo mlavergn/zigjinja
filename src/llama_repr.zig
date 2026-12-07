@@ -34,7 +34,7 @@ pub const LlamaRepr = struct {
     const string_builtins = [_][]const u8{ "default", "upper", "lower", "strip", "rstrip", "lstrip", "title", "capitalize", "length", "startswith", "endswith", "split", "rsplit", "replace", "format", "int", "float", "string", "slice", "safe", "tojson", "indent", "join" };
     const number_builtins = [_][]const u8{ "default", "abs", "int", "float", "safe", "string", "tojson" };
     const bool_builtins = [_][]const u8{ "default", "int", "float", "safe", "string", "tojson" };
-    const array_builtins = [_][]const u8{ "default", "list", "first", "last", "length", "slice", "selectattr", "select", "rejectattr", "reject", "join", "string", "tojson", "map", "append", "pop", "sort", "reverse", "min", "max", "unique" };
+    const array_builtins = [_][]const u8{ "default", "list", "first", "last", "length", "slice", "selectattr", "select", "rejectattr", "reject", "join", "string", "tojson", "map", "append", "pop", "sort", "reverse", "min", "max", "unique", "sum" };
     const object_builtins = [_][]const u8{ "default", "get", "keys", "values", "items", "list", "tojson", "string", "length", "dictsort", "join" };
     const none_builtins = [_][]const u8{ "default", "tojson", "string", "safe", "items", "map", "reject", "rejectattr", "select", "selectattr", "unique" };
     const undefined_builtins = [_][]const u8{ "default", "capitalize", "first", "items", "join", "last", "length", "list", "lower", "map", "max", "min", "reject", "rejectattr", "replace", "reverse", "safe", "select", "selectattr", "sort", "string", "strip", "sum", "title", "truncate", "unique", "upper", "wordcount" };
@@ -83,11 +83,37 @@ pub const LlamaRepr = struct {
     /// - `key_sep`: Written between a key and its value.
     /// - Returns: The JSON text, owned by the caller; fails only on allocation.
     pub fn json(allocator: std.mem.Allocator, v: value_mod.Value, indent: i64, item_sep: []const u8, key_sep: []const u8) Error![]u8 {
+        return jsonSortKeys(allocator, v, indent, item_sep, key_sep, false);
+    }
+
+    /// Writes `v` as llama.cpp's `value_to_json(val, indent, item_sep,
+    /// key_sep, sort_keys)` does (value.cpp:1857 @171527522): `json`, with
+    /// every mapping's keys in UTF-8 byte order when `sort_keys` is set, as
+    /// Python's `json.dumps(sort_keys=True)` orders them (byte order is code
+    /// point order), equal keys -- a float key written like a string one --
+    /// in insertion order.
+    ///
+    /// - `allocator`: Owns the returned string.
+    /// - `v`: The value to write.
+    /// - `indent`: Spaces per level, or negative for one line.
+    /// - `item_sep`: Written between items.
+    /// - `key_sep`: Written between a key and its value.
+    /// - `sort_keys`: Whether to sort each mapping's keys.
+    /// - Returns: The JSON text, owned by the caller; fails only on allocation.
+    pub fn jsonSortKeys(allocator: std.mem.Allocator, v: value_mod.Value, indent: i64, item_sep: []const u8, key_sep: []const u8, sort_keys: bool) Error![]u8 {
         var out: std.ArrayList(u8) = .empty;
         errdefer out.deinit(allocator);
-        try appendJson(&out, allocator, v, 0, indent, item_sep, key_sep);
+        try appendJson(&out, allocator, v, 0, .{ .indent = indent, .item_sep = item_sep, .key_sep = key_sep, .sort_keys = sort_keys });
         return out.toOwnedSlice(allocator);
     }
+
+    /// How `appendJson` lays out what it writes: `jsonSortKeys`'s arguments.
+    const JsonLayout = struct {
+        indent: i64,
+        item_sep: []const u8,
+        key_sep: []const u8,
+        sort_keys: bool = false,
+    };
 
     /// Escapes every non-ASCII code point inside the strings of JSON text,
     /// keeping its layout.
@@ -315,6 +341,45 @@ pub const LlamaRepr = struct {
         return 1 + n_positional + kwargs.count() <= rule.max_count;
     }
 
+    /// llama.cpp's `value_compare(a, b, lt)` (value.cpp:1612 @171527522),
+    /// which `dictsort` orders by: two numbers by their doubles; a string
+    /// against a number or another string by their strings; anything else
+    /// is never less.
+    ///
+    /// - `allocator`: Scratch for the strings compared.
+    /// - `a`, `b`: The values.
+    /// - Returns: Whether `a` comes before `b`; fails with
+    ///   `error.RuntimeError` for two booleans, which it cannot order.
+    pub fn compareLess(allocator: std.mem.Allocator, a: value_mod.Value, b: value_mod.Value) Error!bool {
+        const a_num = a == .integer or a == .float;
+        const b_num = b == .integer or b == .float;
+        if (a_num and b_num) return numberPair(a).?.f < numberPair(b).?.f;
+        const a_str = a == .string or a == .markup;
+        const b_str = b == .string or b == .markup;
+        if ((a_str and (b_num or b_str)) or (b_str and a_num)) {
+            const x = try asString(allocator, a);
+            defer allocator.free(x);
+            const y = try asString(allocator, b);
+            defer allocator.free(y);
+            return std.mem.order(u8, x, y) == .lt;
+        }
+        if (a == .boolean and b == .boolean) return exceptions.TemplateError.RuntimeError;
+        return false;
+    }
+
+    /// An integer as llama.cpp's `value_int_t` keeps its double (value.h:438
+    /// @171527522): the nearest double, or an infinity of its sign when that
+    /// double does not truncate back to it -- 2^53 + 1 is `inf` -- so
+    /// arithmetic on such an integer saturates.
+    ///
+    /// - `i`: The integer.
+    /// - Returns: Its double as llama.cpp computes with it.
+    pub fn intAsFloat(i: i64) f64 {
+        const f: f64 = @floatFromInt(i);
+        if (value_mod.floatToInt(f) != i) return if (i < 0) -std.math.inf(f64) else std.math.inf(f64);
+        return f;
+    }
+
     /// Whether `gather_string_parts_recursive()` (runtime.h) would refuse `v`:
     /// a list holding lists nested `recursive_limit` deep. A mapping ends the
     /// walk, as it gathers nothing.
@@ -513,7 +578,11 @@ pub const LlamaRepr = struct {
                 var i: usize = 0;
                 while (it.next()) |e| : (i += 1) {
                     if (i > 0) try out.appendSlice(allocator, ", ");
-                    if (d.floatKey(e.key_ptr.*)) |f| try appendFloat(out, allocator, f) else try appendRepr(out, allocator, .{ .string = e.key_ptr.* });
+                    if (d.floatKey(e.key_ptr.*)) |f| {
+                        try appendFloat(out, allocator, f);
+                    } else if (d.intKey(e.key_ptr.*)) |k| {
+                        try out.print(allocator, "{d}", .{k});
+                    } else try appendRepr(out, allocator, .{ .string = e.key_ptr.* });
                     try out.appendSlice(allocator, ": ");
                     try appendRepr(out, allocator, e.value_ptr.*);
                 }
@@ -526,7 +595,7 @@ pub const LlamaRepr = struct {
     fn appendRepr(out: *std.ArrayList(u8), allocator: std.mem.Allocator, v: value_mod.Value) Error!void {
         switch (v) {
             .string => |s| {
-                if (std.mem.indexOfScalar(u8, s, '\'') != null) return appendJson(out, allocator, v, 0, -1, ", ", ": ");
+                if (std.mem.indexOfScalar(u8, s, '\'') != null) return appendJson(out, allocator, v, 0, .{ .indent = -1, .item_sep = ", ", .key_sep = ": " });
                 try out.append(allocator, '\'');
                 try out.appendSlice(allocator, s);
                 try out.append(allocator, '\'');
@@ -560,10 +629,12 @@ pub const LlamaRepr = struct {
     }
 
     /// `value_to_json_internal()` (value.cpp): a mapping in insertion order,
-    /// a float as `std::ostream` writes a double, and a container nested past
+    /// or its keys in byte order with `layout.sort_keys`, a float as
+    /// `std::ostream` writes a double, and a container nested past
     /// `recursive_limit` refused.
-    fn appendJson(out: *std.ArrayList(u8), allocator: std.mem.Allocator, v: value_mod.Value, lvl: i64, indent: i64, item_sep: []const u8, key_sep: []const u8) Error!void {
+    fn appendJson(out: *std.ArrayList(u8), allocator: std.mem.Allocator, v: value_mod.Value, lvl: i64, layout: JsonLayout) Error!void {
         if ((v == .list or v == .dict) and lvl >= recursive_limit) return exceptions.TemplateError.RuntimeError;
+        const indent = layout.indent;
         const newline = indent >= 0;
         switch (v) {
             .null, .undefined => try out.appendSlice(allocator, "null"),
@@ -578,8 +649,8 @@ pub const LlamaRepr = struct {
                     if (newline) try out.append(allocator, '\n');
                     for (l.items.items, 0..) |item, i| {
                         if (indent > 0) try appendIndent(out, allocator, lvl * indent + indent);
-                        try appendJson(out, allocator, item, lvl + 1, indent, item_sep, key_sep);
-                        if (i < l.items.items.len - 1) try out.appendSlice(allocator, item_sep);
+                        try appendJson(out, allocator, item, lvl + 1, layout);
+                        if (i < l.items.items.len - 1) try out.appendSlice(allocator, layout.item_sep);
                         if (newline) try out.append(allocator, '\n');
                     }
                     if (indent > 0) try appendIndent(out, allocator, lvl * indent);
@@ -590,21 +661,39 @@ pub const LlamaRepr = struct {
                 try out.append(allocator, '{');
                 const n = d.map.count();
                 if (n != 0) {
+                    // each key as it is written: a float key as `float_json` writes it
+                    const keys = try allocator.alloc([]const u8, n);
+                    defer allocator.free(keys);
+                    var owned: std.ArrayList([]u8) = .empty;
+                    defer {
+                        for (owned.items) |k| allocator.free(k);
+                        owned.deinit(allocator);
+                    }
+                    const order = try allocator.alloc(usize, n);
+                    defer allocator.free(order);
+                    for (d.map.keys(), keys, order, 0..) |key, *written, *slot, i| {
+                        slot.* = i;
+                        if (d.floatKey(key)) |f| {
+                            var text: std.ArrayList(u8) = .empty;
+                            errdefer text.deinit(allocator);
+                            try appendFloatJson(&text, allocator, f);
+                            const owned_key = try text.toOwnedSlice(allocator);
+                            owned.append(allocator, owned_key) catch |err| {
+                                allocator.free(owned_key);
+                                return err;
+                            };
+                            written.* = owned_key;
+                        } else written.* = key;
+                    }
+                    if (layout.sort_keys) std.sort.insertion(usize, order, keys, keyLessThan);
                     if (newline) try out.append(allocator, '\n');
-                    var it = d.map.iterator();
-                    var i: usize = 0;
-                    while (it.next()) |e| : (i += 1) {
+                    const values = d.map.values();
+                    for (order, 0..) |at, i| {
                         if (indent > 0) try appendIndent(out, allocator, lvl * indent + indent);
-                        if (d.floatKey(e.key_ptr.*)) |f| {
-                            // a float key as `float_json` writes it, then quoted
-                            var key: std.ArrayList(u8) = .empty;
-                            defer key.deinit(allocator);
-                            try appendFloatJson(&key, allocator, f);
-                            try appendJsonString(out, allocator, key.items);
-                        } else try appendJsonString(out, allocator, e.key_ptr.*);
-                        try out.appendSlice(allocator, key_sep);
-                        try appendJson(out, allocator, e.value_ptr.*, lvl + 1, indent, item_sep, key_sep);
-                        if (i < n - 1) try out.appendSlice(allocator, item_sep);
+                        try appendJsonString(out, allocator, keys[at]);
+                        try out.appendSlice(allocator, layout.key_sep);
+                        try appendJson(out, allocator, values[at], lvl + 1, layout);
+                        if (i < n - 1) try out.appendSlice(allocator, layout.item_sep);
                         if (newline) try out.append(allocator, '\n');
                     }
                     if (indent > 0) try appendIndent(out, allocator, lvl * indent);
@@ -613,6 +702,12 @@ pub const LlamaRepr = struct {
             },
             else => try out.appendSlice(allocator, "null"),
         }
+    }
+
+    /// Byte order of two written keys, by their index: `std::stable_sort`'s
+    /// comparison in `value_to_json_internal`.
+    fn keyLessThan(keys: []const []const u8, a: usize, b: usize) bool {
+        return std.mem.order(u8, keys[a], keys[b]) == .lt;
     }
 
     /// One code point as `\uXXXX`, a pair of them past the BMP.
@@ -662,12 +757,12 @@ pub const LlamaRepr = struct {
         };
     }
 
-    /// A number as llama.cpp keeps it: an integer and its double, a double
-    /// and its truncation (0 when not finite).
+    /// A number as llama.cpp keeps it: an integer and its double (`intAsFloat`),
+    /// a double and its saturating truncation (0 when not finite).
     fn numberPair(v: value_mod.Value) ?struct { i: i64, f: f64 } {
         return switch (v) {
-            .integer => |i| .{ .i = i, .f = @floatFromInt(i) },
-            .float => |f| .{ .i = if (std.math.isFinite(f) and @abs(f) < 9.2e18) @intFromFloat(f) else 0, .f = f },
+            .integer => |i| .{ .i = i, .f = intAsFloat(i) },
+            .float => |f| .{ .i = if (std.math.isFinite(f)) value_mod.floatToInt(f) else 0, .f = f },
             .boolean => |b| .{ .i = @intFromBool(b), .f = if (b) 1 else 0 },
             else => null,
         };

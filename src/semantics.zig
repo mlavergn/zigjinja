@@ -349,7 +349,7 @@ pub fn collectIterationItems(allocator: std.mem.Allocator, iterable: Value) !*va
             try items.items.ensureTotalCapacity(allocator, dict.map.count());
             var iterator = dict.map.iterator();
             while (iterator.next()) |entry| {
-                items.items.appendAssumeCapacity(.{ .string = try allocator.dupe(u8, entry.key_ptr.*) });
+                items.items.appendAssumeCapacity(try dict.keyValue(allocator, entry.key_ptr.*));
             }
         },
         else => {},

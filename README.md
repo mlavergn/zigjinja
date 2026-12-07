@@ -141,7 +141,8 @@ defer allocator.free(output);
 - a list, mapping, none or boolean concatenated to a string, given to a string filter, or passed to `string` reads as Python writes it (`{'k': 'v'}`, `None`, `True`)
 - `tojson` keeps a mapping's insertion order and takes Hugging Face's arguments
 - `sort`, `indent`, `map`, `join`, `select`, `reject`, `selectattr`, `rejectattr` and `unique` follow llama.cpp
-- `==` uses llama.cpp's equivalence rules
+- `==` uses llama.cpp's equivalence rules; arithmetic is computed in doubles (an integer result saturates), `//` floors, `%` is C's `fmod`, strings order by bytes, and comparing other mixed types is an error
+- `sum`, `dictsort` and `divisibleby` follow llama.cpp, and a `caller` can be kept and called after its block
 - a filter or method the value's type lacks is an error
 - `namespace()` is one shared object, not a copy
 - a template, macro call chain or output value nested deeper than llama.cpp's limit of 128 levels is an error

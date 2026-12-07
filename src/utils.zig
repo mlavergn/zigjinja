@@ -687,7 +687,7 @@ pub fn rangeGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque
             // range(stop)
             stop = switch (args[0]) {
                 .integer => |i| i,
-                .float => |f| @intFromFloat(f),
+                .float => |f| value_mod.floatToInt(f),
                 else => return error.TypeError,
             };
         },
@@ -695,12 +695,12 @@ pub fn rangeGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque
             // range(start, stop)
             start = switch (args[0]) {
                 .integer => |i| i,
-                .float => |f| @intFromFloat(f),
+                .float => |f| value_mod.floatToInt(f),
                 else => return error.TypeError,
             };
             stop = switch (args[1]) {
                 .integer => |i| i,
-                .float => |f| @intFromFloat(f),
+                .float => |f| value_mod.floatToInt(f),
                 else => return error.TypeError,
             };
         },
@@ -708,17 +708,17 @@ pub fn rangeGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque
             // range(start, stop, step)
             start = switch (args[0]) {
                 .integer => |i| i,
-                .float => |f| @intFromFloat(f),
+                .float => |f| value_mod.floatToInt(f),
                 else => return error.TypeError,
             };
             stop = switch (args[1]) {
                 .integer => |i| i,
-                .float => |f| @intFromFloat(f),
+                .float => |f| value_mod.floatToInt(f),
                 else => return error.TypeError,
             };
             step = switch (args[2]) {
                 .integer => |i| i,
-                .float => |f| @intFromFloat(f),
+                .float => |f| value_mod.floatToInt(f),
                 else => return error.TypeError,
             };
             // Step cannot be zero

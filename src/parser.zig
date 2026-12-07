@@ -493,8 +493,9 @@ pub const Parser = struct {
         _ = self.stream.next();
         self.skipWhitespace();
 
-        // Parse expression
-        const expr = try self.parseExpression() orelse return null;
+        // Parse expression; llama.cpp's parser has no empty `{{ }}`
+        const expr = try self.parseExpression() orelse
+            return if (self.llama_cpp_semantics) exceptions.TemplateError.SyntaxError else null;
 
         self.skipWhitespace();
 
@@ -1199,10 +1200,20 @@ pub const Parser = struct {
     /// Parse unary expression
     fn parseUnary(self: *Self) (exceptions.TemplateError || std.mem.Allocator.Error)!?nodes.Expression {
         if (self.llama_cpp_semantics) {
-            // llama.cpp's parse_filter_expression over parse_unary_expression:
-            // the filters apply to the whole unary expression.
+            // llama.cpp's parse_test_expression over parse_filter_expression
+            // over parse_unary_expression (parser.cpp:449 @171527522): the
+            // filters apply to the whole unary expression, and the tests to
+            // that, binding tighter than `*`: `-x|abs is number`, and
+            // `x is divisibleby -1` is `(x is divisibleby) - 1`.
             const operand = try self.parseUnaryLlama() orelse return null;
-            return try self.parseFilter(operand);
+            var tested = try self.parseFilter(operand);
+            while (true) {
+                self.skipWhitespace();
+                const token = self.stream.current() orelse break;
+                if (token.kind != .IS) break;
+                tested = try self.parseTest(tested);
+            }
+            return tested;
         }
         if (self.stream.hasNext()) {
             const token = self.stream.current();
@@ -1247,12 +1258,14 @@ pub const Parser = struct {
         self.expr_depth += 1;
         defer self.expr_depth -= 1;
         const t = self.stream.current() orelse return null;
+        // `~` is no unary operator there: `{{ ~x }}` fails to parse
+        if (t.kind == .TILDE) return exceptions.TemplateError.SyntaxError;
         if (t.kind != .ADD and t.kind != .SUB) return try self.parsePrimary();
-        // llama.cpp's lexer folds a sign into the number right after it, so
-        // that one is no unary operator and takes no `depth_guard`
-        const signed_number = if (self.stream.peek(1)) |n| n.kind == .INTEGER or n.kind == .FLOAT else false;
-        if (!signed_number) try self.enterDepth();
-        defer if (!signed_number) self.leaveDepth(1);
+        // Since v1.1.0 the sign is the parser's, not the lexer's (parser.cpp:486
+        // @171527522): `-1` is a unary expression with its own `depth_guard`,
+        // and a sign after a keyword (`x if c else -1`, `not -1`) is unary.
+        try self.enterDepth();
+        defer self.leaveDepth(1);
         _ = self.stream.next();
         self.skipWhitespace();
         const operand = try self.parseUnaryLlama() orelse return exceptions.TemplateError.SyntaxError;
@@ -1926,7 +1939,7 @@ pub const Parser = struct {
                 self.skipWhitespace();
 
                 const attr_token = self.stream.current() orelse return exceptions.TemplateError.SyntaxError;
-                if (attr_token.kind != .NAME) {
+                if (!isWordToken(attr_token)) {
                     return exceptions.TemplateError.SyntaxError;
                 }
                 _ = self.stream.next();
@@ -2974,7 +2987,7 @@ pub const Parser = struct {
             if (tok.kind == .DOT) {
                 _ = self.stream.next(); // consume DOT
                 const attr_token = self.stream.current() orelse return exceptions.TemplateError.SyntaxError;
-                if (attr_token.kind != .NAME) {
+                if (!isWordToken(attr_token)) {
                     return exceptions.TemplateError.SyntaxError;
                 }
                 target_attr = attr_token.value;
@@ -3855,6 +3868,17 @@ fn exprContainsNameReference(expr: *const nodes.Expression, name: []const u8, de
         },
         else => false,
     };
+}
+
+/// Whether `token` spells a name after a dot: a name, a keyword or a literal
+/// word (`true`, `none`), as in Jinja2 and llama.cpp, whose test "binary minus
+/// after keyword attribute" reads `a.else - 1` (test-jinja.cpp @171527522).
+///
+/// - `token`: The token after the dot.
+/// - Returns: True when it is a word.
+fn isWordToken(token: Token) bool {
+    return token.kind == .NAME or token.kind == .BOOLEAN or token.kind == .NULL or
+        @backingInt(token.kind) >= @backingInt(TokenKind.FOR);
 }
 
 /// Parses `stream` into a template in one call; see `Parser.parse`.

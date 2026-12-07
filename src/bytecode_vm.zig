@@ -913,7 +913,7 @@ pub const BytecodeVM = struct {
         const val = self.stack.pop() orelse Value{ .null = {} };
         const int_val: i64 = switch (val) {
             .integer => |i| i,
-            .float => |f| @intFromFloat(f),
+            .float => |f| value_mod.floatToInt(f),
             .string => |s| std.fmt.parseInt(i64, s, 10) catch 0,
             .boolean => |b| if (b) @as(i64, 1) else 0,
             else => 0,

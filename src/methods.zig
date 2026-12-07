@@ -118,7 +118,7 @@ pub const Methods = struct {
             errdefer (value_mod.Value{ .list = list }).deinit(allocator);
             var it = dict.map.iterator();
             while (it.next()) |entry| {
-                const key: value_mod.Value = .{ .string = try allocator.dupe(u8, entry.key_ptr.*) };
+                const key = try dict.keyValue(allocator, entry.key_ptr.*);
                 if (name[0] == 'k') {
                     try list.append(key);
                     continue;

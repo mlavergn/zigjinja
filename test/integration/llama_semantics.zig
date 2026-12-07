@@ -176,8 +176,13 @@ test "tojson keeps insertion order and takes Hugging Face's arguments" {
         .{ .source = "{{ ['x', 'y'] | tojson(separators=(',', ':')) }}", .expected = "[\"x\",\"y\"]" },
         .{ .source = "{{ '\xc3\xa9' | tojson(ensure_ascii=true) }}", .expected = "\"\\u00e9\"" },
         .{ .source = "{{ 1000000.0 | tojson }}", .expected = "1000000.0" },
+        // sort_keys since v1.1.0: every mapping's keys in byte order (test-jinja.cpp @171527522)
+        .{ .source = "{{ {'name': 'f', 'args': {'z': 1, 'a': [{'y': 2, 'b': 3}]}} | tojson(sort_keys=true, separators=(',', ':')) }}", .expected = "{\"args\":{\"a\":[{\"b\":3,\"y\":2}],\"z\":1},\"name\":\"f\"}" },
+        .{ .source = "{{ {'b': 1, 'a': 2, 'B': 3, '\xc3\xa9': 4, '': 5, 'aa': 6} | tojson(sort_keys=true) }}", .expected = "{\"\": 5, \"B\": 3, \"a\": 2, \"aa\": 6, \"b\": 1, \"\xc3\xa9\": 4}" },
+        .{ .source = "{{ {'b': 1, 'a': 2} | tojson(sort_keys=true, indent=2) }}", .expected = "{\n  \"a\": 2,\n  \"b\": 1\n}" },
+        .{ .source = "{{ {'b': 1, 'a': 2} | tojson(none, none, none, true) }}|{{ {'b': 1, 'a': 2} | tojson(sort_keys=false) }}", .expected = "{\"a\": 2, \"b\": 1}|{\"b\": 1, \"a\": 2}" },
+        .{ .source = "{{ {2: 'a', 10: 'b', 1.5: 'c'} | tojson(sort_keys=true) }}", .expected = "{\"1.5\": \"c\", \"10\": \"b\", \"2\": \"a\"}" },
     });
-    try expectRaises(&.{"{{ {'b': 1} | tojson(sort_keys=true) }}"});
 }
 
 test "a float writes as Python does: string and safe as str(), tojson as json.dumps" {
@@ -186,7 +191,7 @@ test "a float writes as Python does: string and safe as str(), tojson as json.du
         .{ .source = "{{ '' ~ (1.0 / 3.0) ~ '|' ~ ('1e23' | float) ~ '|' ~ 0.00001 }}", .expected = "0.333333|99999999999999991611392.0|0.00001" },
         .{ .source = "{{ (1.0 / 3.0) | string }}|{{ 0.00001 | string }}|{{ ('1e16' | float) | safe }}|{{ ('1e15' | float) | string }}", .expected = "0.3333333333333333|1e-05|1e+16|1000000000000000.0" },
         .{ .source = "{{ ('nan' | float) | string }}|{{ ('-inf' | float) | safe }}|{{ 5 | float | string }}", .expected = "nan|-inf|5.0" },
-        .{ .source = "{{ [0.1 + 0.2, ('nan' | float), ('inf' | float), ('-inf' | float), 1e-5 * 1.0] | tojson }}", .expected = "[0.30000000000000004, NaN, Infinity, -Infinity, 1e-05]" },
+        .{ .source = "{{ [0.1 + 0.2, ('nan' | float), ('inf' | float), ('-inf' | float), ('1e-5' | float) * 1.0] | tojson }}", .expected = "[0.30000000000000004, NaN, Infinity, -Infinity, 1e-05]" },
         // a float key stays a float
         .{ .source = "{{ {0.5: 'a', ('1e-5' | float): 'b', ('nan' | float): 'c', 'k': 1.5} | tojson }}", .expected = "{\"0.5\": \"a\", \"1e-05\": \"b\", \"NaN\": \"c\", \"k\": 1.5}" },
         .{ .source = "{% set d = {('1e-5' | float): 'b'} %}{% set e = [d] %}{{ e | tojson }}{{ d | string }}", .expected = "[{\"1e-05\": \"b\"}]{0.00001: 'b'}" },
@@ -300,7 +305,6 @@ test "case filters take no arguments, strip only chars, join only d and attribut
         "{{ []|join(typo='name') }}",
         "{{ missing|join(typo='name') }}",
         "{{ missing|join('a', 'b', 'c') }}",
-        "{{ [1, 2]|sum }}",
         "{% filter upper(attribute='x') %}hi{% endfilter %}",
         "{{ 'hello'.strip('h', 'o') }}",
         "{{ ['a', 'b']|map('upper', 'x')|join }}",
@@ -319,13 +323,14 @@ test "map applies a filter by name to each item (v0.9.0)" {
         .{ .source = "{{ ['', 'value']|map('d', 'fallback', true)|join(',') }}", .expected = "fallback,value" },
         .{ .source = "{{ [1, none]|map('trim')|join(',') }}", .expected = "1,None" },
         .{ .source = "{{ ('a', 'b')|map('upper')|join(',') }}", .expected = "A,B" },
+        // `sum` exists since v1.1.0
+        .{ .source = "{{ [[1, 2]]|map('sum')|join(',') }}", .expected = "3" },
     });
     try expectRaises(&.{
         "{{ [{'name': 'alice'}]|map('upper', attribute='name')|join(',') }}",
         "{{ [missing]|map('lower', attribute='name')|join(',') }}",
         "{{ [1]|map(1)|join(',') }}",
         "{{ [1]|map('nope')|join(',') }}",
-        "{{ [[1, 2]]|map('sum')|join(',') }}",
         "{{ [1]|map()|join(',') }}",
     });
 }
@@ -414,4 +419,179 @@ test "a native function bound as a variable is called" {
     const out = try rt.renderString("{{ nargs(1, 2, 3) }}", vars, "llama");
     defer allocator.free(out);
     try std.testing.expectEqualStrings("3", out);
+}
+
+// llama.cpp v1.1.0 (common/jinja @171527522); expectations from its
+// test-jinja.cpp and from its engine, through llamazig's jinja-diff probes.
+
+test "arithmetic is computed in doubles, // floors and % is fmod (v1.1.0)" {
+    try expectRenders(&.{
+        .{ .source = "{% set a = 10 %}{% set b = 3 %}{{ 7 // 2 }},{{ -7 // 2 }},{{ 7 // -2 }},{{ (7.5 // 2) | string }},{{ a // b }}", .expected = "3,-4,-4,3.0,3" },
+        // the most negative integer divided by -1 wraps
+        .{ .source = "{% set m = -9223372036854775807 - 1 %}{{ m // -1 }}|{{ m // 2 }}", .expected = "-9223372036854775808|-4611686018427387904" },
+        .{ .source = "{{ -7 % 3 }},{{ 7 % -3 }},{{ 5 % 0 }},{{ (7.5 % 2) | string }}", .expected = "-1,1,0,1.5" },
+        .{ .source = "{{ (1 / 0) | string }},{{ (1.0 // 0) | string }},{{ (7 / 2) | string }}", .expected = "inf,inf,3.5" },
+        // an integer's double is infinite when it does not round-trip, and
+        // an integer result saturates
+        .{ .source = "{{ 9007199254740993 + 0 }},{{ 3037000500 * 3037000500 }},{{ -9223372036854775807 - 10 }},{{ 3 * 4 }}", .expected = "9223372036854775807,9223372036854775807,-9223372036854775808,12" },
+        .{ .source = "{{ '-' * 3 }}|{{ 2 * 'ab' }}|{{ 'x' * 0 }}|{{ 'x' * -1 }}", .expected = "---|abab||" },
+    });
+    try expectRaises(&.{
+        "{{ 1 // 0 }}",
+        "{{ true + 1 }}",
+        "{{ 1 - true }}",
+        "{{ [1] + 1 }}",
+        "{{ {} + {} }}",
+        "{{ 'x' * true }}",
+        "{{ 'x' * 2.0 }}",
+    });
+}
+
+test "strings compare in byte order, other mixed pairs raise (v1.1.0)" {
+    try expectRenders(&.{
+        .{ .source = "{{ 'b' > 'a' }},{{ 'VBD' > 'VB' }},{{ 'a' <= 'a' }},{{ 'Z' < 'a' }},{{ 'ab' >= 'b' }},{{ '\xc3\xa9' > 'z' }},{{ '' < 'a' }}", .expected = "true,true,true,true,false,true,true" },
+        .{ .source = "{{ 'a' < 'b' < 'c' }},{{ 'a' < 'c' < 'b' }}", .expected = "true,false" },
+    });
+    try expectRaises(&.{
+        "{{ 'a' < 1 }}",
+        "{{ true < 2 }}",
+        "{{ [1] < [2] }}",
+        "{{ none < 1 }}",
+        "{{ {} < {} }}",
+    });
+}
+
+/// `{{ ` and `n` minus signs before `1 }}`; called at compile time.
+fn signedOne(comptime n: usize) []const u8 {
+    const minus: [n]u8 = @splat('-');
+    return "{{ " ++ minus ++ "1 }}";
+}
+
+test "a sign is unary wherever an operand starts (v1.1.0)" {
+    try expectRenders(&.{
+        .{ .source = "{% set x = true %}{{ 1 if false else -1 }},{{ not -1 }},{{ x and -2 }},{{ -3 if x }}", .expected = "-1,false,-2,-3" },
+        .{ .source = "{% if false %}a{% elif -1 < 0 %}b{% endif %}", .expected = "b" },
+        .{ .source = "{% set x = 3 %}{{ -x }},{{ - 1 }},{{ --x }},{{ 1 - -x }},{{ 1 -1 }},{{ x -1 }},{{ [x, -1][-1] }},{{ +x }},{{ -x|abs }}", .expected = "-3,-1,3,4,0,2,-1,3,3" },
+        .{ .source = "{% set a = {'else': 3} %}{{ a.else - 1 }}", .expected = "2" },
+        // a filter or a test takes the whole unary expression
+        .{ .source = "{{ -1|abs }},{{ -(3|abs) }},{{ -2 is number }},{{ 4 is divisibleby(-2) }}", .expected = "1,-3,true,true" },
+        .{ .source = comptime signedOne(126), .expected = "1" },
+    });
+    try expectRaises(&.{
+        "{{ ~1 }}",
+        "{{ }}",
+        "{{ -'a' }}",
+        "{{ -[1, 2]|length }}",
+        // a test takes a bare argument only when a literal, list, dict or
+        // name follows, and a sign is none: `(4 is divisibleby) - 2`
+        "{{ 4 is divisibleby -2 }}",
+        // every sign is a level of the parser's depth guard now
+        comptime signedOne(127),
+    });
+}
+
+test "sum adds the items or an attribute of them to start (v1.1.0)" {
+    try expectRenders(&.{
+        .{ .source = "{{ ([1, 2.5, 3]|sum) | string }},{{ [1, 2]|sum(start=10) }},{{ [{'w': 1}, {'w': 2}]|sum(attribute='w') }},{{ []|sum }}", .expected = "6.5,13,3,0" },
+        .{ .source = "{{ [[1, 2], [3]]|sum(attribute='0') }},{{ [[1, 2], [3]]|sum(attribute=0) }},{{ [{'w': 1}]|sum('w', 5) }},{{ [1, 2]|sum(start=true) }},{{ missing|sum }},{{ [1, 2].sum() }}", .expected = "4,4,6,4,0,3" },
+        .{ .source = "{{ ([1, 2]|sum(start=1.5)) | string }},{{ ([0.1, 0.2]|sum) | string }}", .expected = "4.5,0.30000000000000004" },
+    });
+    try expectRaises(&.{
+        "{{ [true, 1]|sum }}",
+        "{{ ['a']|sum }}",
+        "{{ [{'w': 1}, {'x': 2}]|sum(attribute='w') }}",
+        "{{ [1, 2]|sum(attribute='w') }}",
+        "{{ [1, 2]|sum(foo=1) }}",
+        "{{ [1]|sum('w', 1, 2) }}",
+        "{{ [1, 2]|sum(start='a') }}",
+        "{{ [1, 2]|sum(start=none) }}",
+        "{{ {'a': 1}|sum }}",
+        "{{ 'abc'|sum }}",
+    });
+}
+
+test "divisibleby takes two integers and refuses zero (v1.1.0)" {
+    try expectRenders(&.{
+        .{ .source = "{% set m = -9223372036854775807 - 1 %}{{ m is divisibleby(-1) }},{{ 9 is divisibleby 3 }},{{ 10 is divisibleby 3 }},{{ -9 is divisibleby(-3) }}", .expected = "true,true,false,true" },
+        .{ .source = "{{ [1, 2, 3, 4]|select('divisibleby', 2)|list }}", .expected = "[2, 4]" },
+    });
+    try expectRaises(&.{
+        "{{ 10 is divisibleby(0) }}",
+        "{{ 10 is not divisibleby 0 }}",
+        "{{ 10 is divisibleby 2.5 }}",
+        "{{ 10.0 is divisibleby 2 }}",
+        "{{ 10 is divisibleby true }}",
+        "{{ [1, 2]|select('divisibleby', 0)|list }}",
+    });
+}
+
+test "a float becomes an integer saturating, NaN as 0 (v1.1.0)" {
+    try expectRenders(&.{
+        .{ .source = "{% set big = 1.0 * 9223372036854775807 * 4 %}{{ big|int }},{{ (-big)|int }},{{ (0.0 / 0)|int }},{{ (1.0 / 0)|int }},{{ 2.9|int }},{{ -2.9|int }}", .expected = "9223372036854775807,-9223372036854775808,0,9223372036854775807,2,-2" },
+    });
+}
+
+test "a caller can be kept and called after its block (v1.1.0)" {
+    try expectRenders(&.{
+        .{ .source = "{% set ns = namespace(f=none) %}{% macro keep() %}{% set ns.f = caller %}{% endmacro %}{% macro outer(p) %}{% call keep() %}[{{ p }}]{% endcall %}{% endmacro %}{{ outer('a') }}{{ outer('b') }}{{ ns.f() }}{{ ns.f() }}", .expected = "[b][b]" },
+        .{ .source = "{% macro m() %}{% set f = caller %}{{ f() }}{{ caller() }}{% set d = {'g': caller} %}{{ d.g() }}{% endmacro %}{% call m() %}x{% endcall %}", .expected = "xxx" },
+    });
+}
+
+test "an integer mapping key stays an integer" {
+    try expectRenders(&.{
+        .{ .source = "{% set d = {16: 'c', 2: 'a', 10: 'b'} %}{% for k, v in d|dictsort %}{{ k + 1 }}{{ v }}{% endfor %}|{{ d|string }}|{% for k in d %}{{ k * 2 }},{% endfor %}|{{ d.keys()|list }}|{% for k, v in d|dictsort(reverse=true) %}{{ k }}{% endfor %}", .expected = "3a11b17c|{16: 'c', 2: 'a', 10: 'b'}|32,4,20,|[16, 2, 10]|16102" },
+        // ByteDance Seed-OSS's thinking budget table: the first gear at or past the budget
+        .{ .source = "{% set ns = namespace(interval=none) %}{% for k, v in {0: 0, 512: 128, 1024: 256, 16384: 1024}|dictsort %}{% if ns.interval is none and 600 <= k %}{% set ns.interval = v %}{% endif %}{% endfor %}{{ ns.interval }}", .expected = "256" },
+        // dictsort is case-sensitive there
+        .{ .source = "{% for k, v in {'b': 1, 'B': 2, 'a': 3}|dictsort %}{{ k }}{% endfor %}", .expected = "Bab" },
+    });
+}
+
+test "a failed call still evaluates its arguments first, as llama.cpp's does" {
+    try expectRaises(&.{"{{ nofn(1 // 0) }}"});
+    const allocator = std.testing.allocator;
+    var env = zigjinja.environment.Environment.init(allocator);
+    defer env.deinit();
+    env.llama_cpp_semantics = true;
+    var record = zigjinja.stats.Stats.init(allocator);
+    defer record.deinit();
+    zigjinja.stats.active = &record;
+    defer zigjinja.stats.active = null;
+    var rt = zigjinja.runtime.Runtime.init(&env, allocator);
+    defer rt.deinit();
+    var vars = std.StringHashMap(zigjinja.value.Value).init(allocator);
+    defer vars.deinit();
+    const bound: zigjinja.value.Value = .{ .string = "hi" };
+    try vars.put("x", bound);
+    try std.testing.expectError(error.RuntimeError, rt.renderString("{{ nofn(x) }}", vars, "llama"));
+    try std.testing.expect(record.isUsed(bound));
+}
+
+test "a slice of input or a repeated input string stays input" {
+    const allocator = std.testing.allocator;
+    var env = zigjinja.environment.Environment.init(allocator);
+    defer env.deinit();
+    env.llama_cpp_semantics = true;
+    var record = zigjinja.provenance.Provenance.init(allocator);
+    defer record.deinit();
+    zigjinja.provenance.active = &record;
+    defer zigjinja.provenance.active = null;
+    var rt = zigjinja.runtime.Runtime.init(&env, allocator);
+    defer rt.deinit();
+    var vars = std.StringHashMap(zigjinja.value.Value).init(allocator);
+    defer vars.deinit();
+    try vars.put("x", .{ .string = try record.markInput("hello") });
+    const out = try rt.renderString("{{ x[1:3] }}|{{ x * 2 }}|{{ x[0] }}", vars, "llama");
+    defer allocator.free(out);
+    const text = try record.decode(out);
+    try std.testing.expectEqualStrings("el|hellohello|h", text);
+    // "el" and "hellohello" are input; the separators and a single
+    // character, which llama.cpp builds anew, are not
+    const parts = record.partsOf(text).?;
+    try std.testing.expectEqual(@as(usize, 4), parts.len);
+    try std.testing.expectEqual(zigjinja.provenance.Part{ .len = 2, .input = true }, parts[0]);
+    try std.testing.expectEqual(zigjinja.provenance.Part{ .len = 1, .input = false }, parts[1]);
+    try std.testing.expectEqual(zigjinja.provenance.Part{ .len = 10, .input = true }, parts[2]);
+    try std.testing.expectEqual(zigjinja.provenance.Part{ .len = 2, .input = false }, parts[3]);
 }

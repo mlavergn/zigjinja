@@ -337,6 +337,10 @@ pub const Lexer = struct {
     /// Kind of the last token other than whitespace, which decides whether
     /// a statement keyword is one: see `soft_keywords`.
     last_kind: TokenKind = .EOF,
+    /// `llama_cpp_semantics`, when `env` has it: a number is digits with an
+    /// optional fraction, as llama.cpp's `consume_numeric` reads one
+    /// (lexer.cpp:114 @171527522), so `1e5` is `1` then the name `e5`.
+    llama_numbers: bool = false,
 
     // State
     /// Which kind of region the cursor is in.
@@ -376,6 +380,7 @@ pub const Lexer = struct {
             .line_comment_prefix = env.line_comment_prefix,
             .trim_blocks = if (@hasField(@TypeOf(env.*), "trim_blocks")) env.trim_blocks else false,
             .lstrip_blocks = if (@hasField(@TypeOf(env.*), "lstrip_blocks")) env.lstrip_blocks else false,
+            .llama_numbers = if (@hasField(@TypeOf(env.*), "llama_cpp_semantics")) env.llama_cpp_semantics else false,
             .state = .initial,
         };
     }
@@ -951,6 +956,20 @@ pub const Lexer = struct {
         while (self.cursor < self.source.len and std.ascii.isDigit(self.peek())) {
             self.cursor += 1;
             self.column += 1;
+        }
+
+        // llama.cpp reads no exponent, and a point only before a digit
+        if (self.llama_numbers) {
+            if (self.cursor + 1 < self.source.len and self.peek() == '.' and std.ascii.isDigit(self.source[self.cursor + 1])) {
+                self.cursor += 1;
+                self.column += 1;
+                while (self.cursor < self.source.len and std.ascii.isDigit(self.peek())) {
+                    self.cursor += 1;
+                    self.column += 1;
+                }
+                return Token.init(.FLOAT, self.source[start..self.cursor], lineno, column, self.filename);
+            }
+            return Token.init(.INTEGER, self.source[start..self.cursor], lineno, column, self.filename);
         }
 
         // Check for decimal point
