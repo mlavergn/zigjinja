@@ -24,7 +24,6 @@ pub const Backend = enum {
     ///
     /// - Returns: A human-readable name, a static string.
     pub fn label(self: Backend) []const u8 {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         return switch (self) {
             .bytecode => "bytecode VM",
             .ast => "AST interpreter",
@@ -50,7 +49,6 @@ pub const Outcome = struct {
 
     /// Releases the outcome.
     pub fn deinit(self: *Self) void {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         self.allocator.free(self.output);
         self.output = &.{};
     }
@@ -86,7 +84,6 @@ pub const Report = struct {
     /// - `undefined_behavior`: How an undefined variable is treated.
     /// - Returns: The outcome, owned by the caller.
     pub fn render(allocator: std.mem.Allocator, source: []const u8, vars: mod.Vars, name: []const u8, undefined_behavior: mod.jinja.value.UndefinedBehavior) !Outcome {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var timer: mod.jinja.time.Timer = .start();
 
         var environment = mod.jinja.Environment.init(allocator);
@@ -132,7 +129,6 @@ pub const Report = struct {
     /// - `name`: The mode name.
     /// - Returns: The mode, or null when the name is not one of the four.
     pub fn behaviorFrom(name: []const u8) ?mod.jinja.value.UndefinedBehavior {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const known = .{
             .{ "strict", mod.jinja.value.UndefinedBehavior.strict },
             .{ "lenient", mod.jinja.value.UndefinedBehavior.lenient },
@@ -148,6 +144,11 @@ pub const Report = struct {
 
 // -----------------------------------------------------------------------------
 // Unit Tests
+
+test {
+    // Nothing here does I/O to trace.
+    _ = log;
+}
 
 test "the bundled template is embedded and is the report" {
     try std.testing.expect(Report.template.len > 0);

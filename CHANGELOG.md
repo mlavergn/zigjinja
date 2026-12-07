@@ -49,6 +49,10 @@ llamazig's `make jinja-diff`, which started at 26 of 68.
 - **`x is divisibleby -1` overflowed** for the most negative integer.
 - **`sum` truncated a float item and took no arguments**; it adds floats as floats and takes Jinja2's `attribute` (a dotted path) and `start`.
 - **A slice of an input string lost its input mark** under provenance; it keeps it, as llama.cpp's string `slice` does (`mark_input_based_on`).
+- **The web demo dropped the connection on a body over 4 MB** instead of answering; it answers `413` with the usual `{"ok":false,"error":...}`, before reading when `Content-Length` declares the size and without inviting the upload with `100 Continue`.
+- **The web demo's own error answers did not escape their reason**; every failure is now written by one JSON writer, `Reply.writeFailure`.
+- **The demos' directory listing kept the first 64 entries the filesystem returned**, not the first 64 by name, so a large directory reported a different 64 per filesystem. Running out of memory while listing is now an error rather than an empty listing.
+- **The demos traced every function entry**, about 80 lines of standard error per report in a debug build; they trace only `main` and the server's startup and shutdown (ZIGSTYLE D.3.a). They are declared only for the root build, so a project depending on zigjinja for the library no longer compiles them or receives a `zigjinja_demo` module (ZIGSTYLE B.4.e).
 
 ### llama.cpp departures
 

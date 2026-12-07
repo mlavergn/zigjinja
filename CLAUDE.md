@@ -69,8 +69,8 @@ make doc                        # zig build docs: autodoc into zig-out/docs
 - No namespace shorteners (B.4.a): `std.testing.expect`, never `const testing = std.testing`. Tests too.
 - Tests sit below the `// ---` / `// Unit Tests` divider (E.4.a); private constants are snake_case (C.2).
 - Tests take `std.testing.allocator` (E.4.a, D.2.b). The one exception builds its own, because `test/unit/environment.zig` is asserting which allocator frees what. Benchmark `main`s take `init.gpa`.
-- **`cli/` and `web/` hold to everything `src/` is excused from below**: barrels, one primary struct per file with its supporting types above it, `const Self = @This();` in every struct, `*const Self` for read-only methods. A struct that stores an allocator never asks for one again (D.2.b), so `deinit` takes only `self`; what still takes an `allocator` has no `self` yet (`init`, `Facts.readUser`, `Facts.readEntries`, `Server.portFrom`) or is stateless (`Facts.release`, `Report.render`).
-- **Every file in `cli/` and `web/` declares a scoped logger and every function traces entry (D.3.a)**: `std.log.scoped(.zigjinja_demo_<file>)` or `.zigjinja_web_<file>`, then `log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name })` as the first line. A barrel has nothing to log, so its test block says `_ = log;`. `Entry.lessThan` alone goes untraced: a sort comparator would trace once per comparison. A debug build of either demo therefore fills standard error (~80 lines per report); standard output stays clean, and `-Doptimize=fast` compiles the traces out.
+- **`cli/` and `web/` hold to everything `src/` is excused from below**: barrels, one primary struct per file with its supporting types above it, `const Self = @This();` in every struct, `*const Self` for read-only methods. A struct that stores an allocator never asks for one again (D.2.b), so `deinit` takes only `self`; what still takes an `allocator` has no `self` yet (`init`, `Facts.readUser`, `Facts.readEntries`, `Facts.listEntries`, `Server.portFrom`) or is stateless (`Facts.release`, `Report.render`).
+- **Every file in `cli/` and `web/` declares a scoped logger, and only entry points trace (D.3.a)**: `std.log.scoped(.zigjinja_demo_<file>)` or `.zigjinja_web_<file>`, then `log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name })` as the first line of `main`, of the once-per-process lifecycle (`Server.init`/`deinit`, `Handler.init`/`deinit`), and of `Server.run`. Helpers, request handlers, per-connection paths and conversions do not trace, and neither does the lifecycle of a type the server makes per request (`Facts`, `Outcome`, `Reply`): a debug build logs `debug` by default, so a trace there would print once per request. A file with nothing to trace (both barrels, `options.zig`, `page.zig`, `report.zig`, `reply.zig`) keeps its logger with `_ = log;` and `// Nothing here does I/O to trace.` in its test block. Diagnostic `log.debug`s on failure paths (`accept failed`, `render failed`, `listing unavailable`) are not entry traces and stay. A debug run of the CLI demo prints one line to standard error; standard output stays clean, and `-Doptimize=fast` compiles them out.
 
 These rules are deliberately not applied, each because the published API or the hot path depends on it. Do not "fix" them in passing:
 
@@ -152,7 +152,7 @@ Otherwise the conventions are the ordinary ones: allocator first and stored as a
 
 ## Adding tests
 
-`build.zig` is ~790 lines of one repeated block per test root — `b.addModule` → `addImport("zigjinja", root_module)` → `b.addTest` → `b.addRunArtifact` → wire into steps. Follow the block above yours verbatim.
+`build.zig` is ~800 lines of one repeated block per test root — `b.addModule` → `addImport("zigjinja", root_module)` → `b.addTest` → `b.addRunArtifact` → wire into steps. Follow the block above yours verbatim.
 
 **Wire every new root into both its group step and `test_step`.** They are separate `dependOn` calls; a file registered only in the focused step silently never runs under `zig build test`. Symptom of a missed registration: your new test file never appears in `--summary all`.
 
@@ -167,7 +167,11 @@ Two front ends over one fixture, `fixtures/report.md.jinja` — a markdown envir
 
 Both directories follow ZIGSTYLE's `module.zig` barrel rule; `src/` keeps `root.zig`, which is the published module path.
 
+**The demos are declared only for the root build (B.4.e).** `build()` calls `addFrontEnds` under `if (b.isRoot())`, and it builds its modules with `b.createModule`, not `b.addModule`. A package that depends on zigjinja for the library (llamazig) therefore neither compiles `cli/` and `web/` nor is handed a `zigjinja_demo` module. `addFrontEnds` wires `test:demo` and the demos' half of `test_step` itself, so a new demo test root goes there and not in `build()`.
+
 **The server serves one request per connection with keep-alive off**, and that is load bearing, not a simplification: it accepts one connection at a time, and a browser opens several at once. Held open, the first connection starves the rest and the page hangs half-loaded — a sequential client like `curl` never sees it. The engine's render arena is thread-local, which is why the server stays single-connection rather than going concurrent.
+
+Every failure the server answers has one shape, `{"ok":false,"error":"..."}`, written by `Reply.writeFailure` for both the handler's heap-built replies and `Server.fail`'s stack buffer, which is what still answers when the handler ran out of memory. A body over `body_max` is a `413`: refused before reading when `Content-Length` declares it (with the `Expect: 100-continue` cleared, since `respond` would otherwise invite the upload), and after reading when a chunked body runs over. The listing keeps the first `entry_max` names in byte order, not the first ones the filesystem returns.
 
 The page's JSON field names are a contract it does not share a compiler with: `web/handler.zig` has a test asserting every reply field also appears in `web/index.html`, because a rename on the Zig side is otherwise silent until someone opens the page.
 

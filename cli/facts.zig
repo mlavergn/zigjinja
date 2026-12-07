@@ -20,9 +20,9 @@ const Entry = struct {
 
     /// Orders two entries by name, case-sensitively.
     ///
-    /// The template sorts as well, through the `sort` filter, but a stable order
-    /// out of the directory iterator keeps the bound below meaningful: an
-    /// arbitrary 64 of the entries would otherwise be a different 64 per run.
+    /// The template sorts as well, through the `sort` filter, but the listing
+    /// is bounded by this same order, so the context it hands over is already
+    /// in it.
     ///
     /// - `_`: Unused sort context.
     /// - `left`: First entry.
@@ -76,7 +76,6 @@ const Clock = struct {
     /// - `epoch_seconds`: Seconds since the Unix epoch.
     /// - Returns: The broken-down reading; a negative input clamps to the epoch.
     pub fn fromEpoch(epoch_seconds: i64) !Self {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const seconds: u64 = @intCast(@max(0, epoch_seconds));
         const epoch: std.time.epoch.EpochSeconds = .{ .secs = seconds };
         const day_seconds = epoch.getDaySeconds();
@@ -106,7 +105,6 @@ const Clock = struct {
     /// - `buffer`: Scratch to format into.
     /// - Returns: The reading, borrowed from `buffer`.
     pub fn iso(self: *const Self, buffer: *Buffer) []const u8 {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         return std.mem.print(buffer, "{d:0>4}-{d:0>2}-{d:0>2}T{d:0>2}:{d:0>2}:{d:0>2}Z", .{
             self.year, self.month, self.day, self.hour, self.minute, self.second,
         }) catch "";
@@ -117,7 +115,6 @@ const Clock = struct {
     /// - `buffer`: Scratch to format into.
     /// - Returns: The date, borrowed from `buffer`.
     pub fn date(self: *const Self, buffer: *Buffer) []const u8 {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         return std.mem.print(buffer, "{d:0>4}-{d:0>2}-{d:0>2}", .{
             self.year, self.month, self.day,
         }) catch "";
@@ -128,7 +125,6 @@ const Clock = struct {
     /// - `buffer`: Scratch to format into.
     /// - Returns: The time, borrowed from `buffer`.
     pub fn time(self: *const Self, buffer: *Buffer) []const u8 {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         return std.mem.print(buffer, "{d:0>2}:{d:0>2}:{d:0>2}", .{
             self.hour, self.minute, self.second,
         }) catch "";
@@ -138,7 +134,6 @@ const Clock = struct {
     ///
     /// - Returns: The name, a static string.
     pub fn monthName(self: *const Self) []const u8 {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         return Self.month_names[self.month - 1];
     }
 
@@ -146,7 +141,6 @@ const Clock = struct {
     ///
     /// - Returns: The name, a static string.
     pub fn weekdayName(self: *const Self) []const u8 {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         return Self.weekday_names[self.epoch_day % 7];
     }
 };
@@ -214,7 +208,6 @@ pub const Facts = struct {
     /// - `environ`: Process environment the username is read from.
     /// - Returns: The facts, owned by the caller; fails only on allocation.
     pub fn init(allocator: std.mem.Allocator, io: std.Io, environ: std.process.Environ) !Self {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const user = try Self.readUser(allocator, environ);
         errdefer allocator.free(user);
 
@@ -225,9 +218,14 @@ pub const Facts = struct {
         const cwd = try allocator.dupe(u8, current);
         errdefer allocator.free(cwd);
 
-        const entries = Self.readEntries(allocator, io) catch |err| blk: {
-            log.debug("{s}:{d} :: listing unavailable [{t}]", .{ @src().file, @src().line, err });
-            break :blk try allocator.alloc(Entry, 0);
+        const entries = Self.readEntries(allocator, io) catch |err| switch (err) {
+            // Running out of memory is a failure like any other allocation here;
+            // only the directory itself is best effort.
+            error.OutOfMemory => return error.OutOfMemory,
+            else => blk: {
+                log.debug("{s}:{d} :: listing unavailable [{t}]", .{ @src().file, @src().line, err });
+                break :blk try allocator.alloc(Entry, 0);
+            },
         };
 
         return .{
@@ -243,7 +241,6 @@ pub const Facts = struct {
 
     /// Releases the facts.
     pub fn deinit(self: *Self) void {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         for (self.entries) |entry| self.allocator.free(entry.name);
         self.allocator.free(self.entries);
         self.allocator.free(self.cwd);
@@ -261,7 +258,6 @@ pub const Facts = struct {
     /// - `version`: Engine version to report, borrowed for the call only.
     /// - Returns: The variable map, owned by the caller.
     pub fn toVars(self: *const Self, version: []const u8) !mod.Vars {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var vars: mod.Vars = .init(self.allocator);
         errdefer Self.release(self.allocator, &vars);
 
@@ -295,7 +291,6 @@ pub const Facts = struct {
     /// - `allocator`: The allocator the values were drawn from.
     /// - `vars`: The map to release.
     pub fn release(allocator: std.mem.Allocator, vars: *mod.Vars) void {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var iterator = vars.iterator();
         while (iterator.next()) |entry| entry.value_ptr.deinit(allocator);
         vars.deinit();
@@ -309,7 +304,6 @@ pub const Facts = struct {
     /// - `version`: Engine version to report.
     /// - Returns: The JSON document, owned by the caller.
     pub fn toJson(self: *const Self, version: []const u8) ![]u8 {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var body: std.Io.Writer.Allocating = .init(self.allocator);
         errdefer body.deinit();
         const out = &body.writer;
@@ -374,7 +368,6 @@ pub const Facts = struct {
     /// - `environ`: Process environment to read.
     /// - Returns: The name, owned by the caller.
     fn readUser(allocator: std.mem.Allocator, environ: std.process.Environ) ![]const u8 {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         for (Self.user_variables) |key| {
             const value = environ.getAlloc(allocator, key) catch continue;
             if (value.len > 0) return value;
@@ -385,19 +378,30 @@ pub const Facts = struct {
 
     /// Lists the working directory.
     ///
-    /// Read-only, bounded by `entry_max`, and hidden entries are skipped: a demo
-    /// that printed someone's dotfiles would be reporting more than it was asked
-    /// to. An entry whose size cannot be read is reported at zero rather than
-    /// dropped, since its name is the interesting part.
+    /// - `allocator`: Allocator the entries are drawn from.
+    /// - `io`: I/O implementation the directory is read under.
+    /// - Returns: The entries, as `listEntries` reports them, owned by the caller.
+    fn readEntries(allocator: std.mem.Allocator, io: std.Io) ![]Entry {
+        var directory = try std.Io.Dir.cwd().openDir(io, ".", .{ .iterate = true });
+        defer directory.close(io);
+        return Self.listEntries(allocator, io, directory);
+    }
+
+    /// Lists a directory's visible entries: the first `entry_max` by name.
+    ///
+    /// Read-only, and hidden entries are skipped: a demo that printed someone's
+    /// dotfiles would be reporting more than it was asked to. The bound is
+    /// applied by name rather than by arrival, because the iterator's order is
+    /// the filesystem's, and stopping at the 64th entry it happened to return
+    /// would report a different 64 per filesystem. An entry whose size cannot be
+    /// read is reported at zero rather than dropped, since its name is the
+    /// interesting part.
     ///
     /// - `allocator`: Allocator the entries are drawn from.
     /// - `io`: I/O implementation the directory is read under.
+    /// - `directory`: The directory to list, opened for iteration.
     /// - Returns: The entries, sorted by name and owned by the caller.
-    fn readEntries(allocator: std.mem.Allocator, io: std.Io) ![]Entry {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
-        var directory = try std.Io.Dir.cwd().openDir(io, ".", .{ .iterate = true });
-        defer directory.close(io);
-
+    fn listEntries(allocator: std.mem.Allocator, io: std.Io, directory: std.Io.Dir) ![]Entry {
         var collected: std.ArrayList(Entry) = .empty;
         errdefer {
             for (collected.items) |entry| allocator.free(entry.name);
@@ -406,8 +410,19 @@ pub const Facts = struct {
 
         var iterator = directory.iterate();
         while (try iterator.next(io)) |entry| {
-            if (collected.items.len >= Self.entry_max) break;
             if (entry.name.len == 0 or entry.name[0] == '.') continue;
+
+            // Once full, a newcomer takes the place of the last name kept, and
+            // only when it sorts before it; the rest are never stat'd or copied.
+            var replaced: ?usize = null;
+            if (collected.items.len >= Self.entry_max) {
+                var last: usize = 0;
+                for (collected.items, 0..) |kept, index| {
+                    if (std.mem.order(u8, kept.name, collected.items[last].name) == .gt) last = index;
+                }
+                if (std.mem.order(u8, entry.name, collected.items[last].name) != .lt) continue;
+                replaced = last;
+            }
 
             const is_file = entry.kind == .file;
             // Best effort: a broken symlink or a directory denied to this user
@@ -419,12 +434,19 @@ pub const Facts = struct {
 
             const name = try allocator.dupe(u8, entry.name);
             errdefer allocator.free(name);
-            try collected.append(allocator, .{
+            const listed: Entry = .{
                 .name = name,
                 .kind = if (is_file) "file" else if (entry.kind == .directory) "directory" else "other",
                 .size = size,
                 .is_file = is_file,
-            });
+            };
+
+            if (replaced) |index| {
+                allocator.free(collected.items[index].name);
+                collected.items[index] = listed;
+            } else {
+                try collected.append(allocator, listed);
+            }
         }
 
         const entries = try collected.toOwnedSlice(allocator);
@@ -436,7 +458,6 @@ pub const Facts = struct {
     ///
     /// - Returns: The dictionary, owned by the caller.
     fn clockDict(self: *const Self) !*mod.jinja.value.Dict {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const clock = try Clock.fromEpoch(self.epoch_seconds);
         var buffer: Clock.Buffer = undefined;
 
@@ -462,7 +483,6 @@ pub const Facts = struct {
     /// - `version`: Engine version to report.
     /// - Returns: The dictionary, owned by the caller.
     fn engineDict(self: *const Self, version: []const u8) !*mod.jinja.value.Dict {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const dict = try self.newDict();
         errdefer dict.deinit(self.allocator);
 
@@ -476,7 +496,6 @@ pub const Facts = struct {
     ///
     /// - Returns: The list, owned by the caller.
     fn entryList(self: *const Self) !*mod.jinja.value.List {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const list = try self.newList();
         errdefer list.deinit(self.allocator);
 
@@ -499,7 +518,6 @@ pub const Facts = struct {
     ///
     /// - Returns: The list, owned by the caller.
     fn sectionList(self: *const Self) !*mod.jinja.value.List {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const list = try self.newList();
         errdefer list.deinit(self.allocator);
 
@@ -524,7 +542,6 @@ pub const Facts = struct {
     ///
     /// - Returns: The dictionary, owned by the caller.
     fn newDict(self: *const Self) !*mod.jinja.value.Dict {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const dict = try self.allocator.create(mod.jinja.value.Dict);
         dict.* = .init(self.allocator);
         return dict;
@@ -534,7 +551,6 @@ pub const Facts = struct {
     ///
     /// - Returns: The list, owned by the caller.
     fn newList(self: *const Self) !*mod.jinja.value.List {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const list = try self.allocator.create(mod.jinja.value.List);
         list.* = .init(self.allocator);
         return list;
@@ -549,7 +565,6 @@ pub const Facts = struct {
     /// - `key`: Key to store under.
     /// - `text`: Text to copy.
     fn setString(self: *const Self, dict: *mod.jinja.value.Dict, key: []const u8, text: []const u8) !void {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const owned = try self.allocator.dupe(u8, text);
         errdefer self.allocator.free(owned);
         try dict.set(key, .{ .string = owned });
@@ -561,7 +576,6 @@ pub const Facts = struct {
     /// - `key`: Variable name, borrowed — the map does not own its keys.
     /// - `text`: Text to copy.
     fn putString(self: *const Self, vars: *mod.Vars, key: []const u8, text: []const u8) !void {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const owned = try self.allocator.dupe(u8, text);
         errdefer self.allocator.free(owned);
         try vars.put(key, .{ .string = owned });
@@ -617,6 +631,41 @@ test "the listing is bounded and skips hidden entries" {
 
     try std.testing.expect(entries.len <= Facts.entry_max);
     for (entries) |entry| try std.testing.expect(entry.name[0] != '.');
+}
+
+test "a listing over the bound keeps the first entries by name, not by arrival" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{ .iterate = true });
+    defer tmp.cleanup();
+
+    // Created last-name-first, so a listing that stopped at the bound in
+    // arrival order would keep the wrong end on a filesystem that returns
+    // creation order.
+    const count = Facts.entry_max + 6;
+    var index: usize = count;
+    while (index > 0) {
+        index -= 1;
+        var name_buffer: [16]u8 = undefined;
+        const name = try std.mem.print(&name_buffer, "f{d:0>3}", .{index});
+        const file = try tmp.dir.createFile(io, name, .{});
+        file.close(io);
+    }
+    const hidden = try tmp.dir.createFile(io, ".hidden", .{});
+    hidden.close(io);
+
+    const entries = try Facts.listEntries(std.testing.allocator, io, tmp.dir);
+    defer {
+        for (entries) |entry| std.testing.allocator.free(entry.name);
+        std.testing.allocator.free(entries);
+    }
+
+    try std.testing.expectEqual(Facts.entry_max, entries.len);
+    for (entries, 0..) |entry, position| {
+        var expected_buffer: [16]u8 = undefined;
+        const expected = try std.mem.print(&expected_buffer, "f{d:0>3}", .{position});
+        try std.testing.expectEqualStrings(expected, entry.name);
+        try std.testing.expect(entry.is_file);
+    }
 }
 
 test "every value the map holds is owned, so releasing it leaks nothing" {

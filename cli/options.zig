@@ -45,7 +45,6 @@ pub const Options = struct {
     ///   `error.MissingTemplatePath` or `error.MissingOutputPath` for a flag missing its
     ///   value and `error.UnknownArgument` for anything unrecognised.
     pub fn parse(arguments: []const []const u8) !Self {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var options: Self = .{};
 
         var index: usize = 0;
@@ -81,6 +80,11 @@ pub const Options = struct {
 
 // -----------------------------------------------------------------------------
 // Unit Tests
+
+test {
+    // Nothing here does I/O to trace.
+    _ = log;
+}
 
 test "no arguments means the built-in template to standard output" {
     const options = try Options.parse(&.{});

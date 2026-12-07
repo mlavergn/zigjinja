@@ -3,6 +3,11 @@ const std = @import("std");
 /// The package version, read from `build.zig.zon` so nothing else declares one.
 const package_version: []const u8 = @import("build.zig.zon").version;
 
+/// Declares the `zigjinja` module and library, the chat-template CLI, the test
+/// graph and the benchmarks, plus the demo front ends when this is the root
+/// package.
+///
+/// - `b`: The build graph.
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
 
@@ -30,11 +35,6 @@ pub fn build(b: *std.Build) void {
     const docs_step = b.step("docs", "Generate API documentation into zig-out/docs");
     docs_step.dependOn(&install_docs.step);
 
-    // Compile-time constants handed to the demos. The version originates in
-    // build.zig.zon so nothing else declares one.
-    const options = b.addOptions();
-    options.addOption([]const u8, "version", package_version);
-
     const chat_template_cli_module = b.addModule("chat_template_cli", .{
         .root_source_file = b.path("src/chat_template_cli.zig"),
         .target = target,
@@ -59,96 +59,6 @@ pub fn build(b: *std.Build) void {
     run_cli.setStdIn(.{ .bytes = cli_payload });
     const cli_step = b.step("cli", "Render a sample chat template through the CLI");
     cli_step.dependOn(&run_cli.step);
-
-    // -------------------------------------------------------------------------
-    // Demos
-    //
-    // Two front ends over one fixture: a walkthrough that renders it once, and a
-    // server that lets a visitor edit it. The fixture reaches both as a declared
-    // anonymous import rather than a relative `@embedFile`, so neither module
-    // reaches up out of its own directory to find it.
-
-    const cli_demo_module = b.addModule("zigjinja_demo", .{
-        .root_source_file = b.path("cli/module.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    cli_demo_module.addImport("zigjinja", root_module);
-    cli_demo_module.addOptions("build_options", options);
-    cli_demo_module.addAnonymousImport("report_template", .{
-        .root_source_file = b.path("fixtures/report.md.jinja"),
-    });
-
-    const cli_demo_exe_module = b.addModule("zigjinja_demo_exe", .{
-        .root_source_file = b.path("cli/main.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    cli_demo_exe_module.addImport("zigjinja", root_module);
-    cli_demo_exe_module.addOptions("build_options", options);
-    cli_demo_exe_module.addAnonymousImport("report_template", .{
-        .root_source_file = b.path("fixtures/report.md.jinja"),
-    });
-
-    const cli_demo = b.addExecutable(.{
-        .name = "zigjinja-demo",
-        .root_module = cli_demo_exe_module,
-    });
-    const install_cli_demo = b.addInstallArtifact(cli_demo, .{});
-    const cli_demo_step = b.step("cli-demo", "Build the markdown report walkthrough");
-    cli_demo_step.dependOn(&install_cli_demo.step);
-
-    const run_cli_demo = b.addRunArtifact(cli_demo);
-    run_cli_demo.step.dependOn(&install_cli_demo.step);
-    run_cli_demo.addPassthruArgs();
-    const run_cli_demo_step = b.step("run-demo", "Render the markdown report from live process facts");
-    run_cli_demo_step.dependOn(&run_cli_demo.step);
-
-    const web_module = b.addModule("zigjinja_web", .{
-        .root_source_file = b.path("web/main.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    web_module.addImport("zigjinja", root_module);
-    // The process facts and the render wrapper come from the CLI demo rather than
-    // a second copy: both front ends answer the same question from the same data.
-    web_module.addImport("zigjinja_demo", cli_demo_module);
-
-    const web_exe = b.addExecutable(.{
-        .name = "zigjinja-web",
-        .root_module = web_module,
-    });
-    const install_web = b.addInstallArtifact(web_exe, .{});
-    const web_step = b.step("web", "Build the web playground");
-    web_step.dependOn(&install_web.step);
-
-    const run_web = b.addRunArtifact(web_exe);
-    run_web.step.dependOn(&install_web.step);
-    run_web.addPassthruArgs();
-
-    // `demo` runs it rather than only building it: a server nobody started is not
-    // a demo, and the walkthrough is one step away as `run-demo`.
-    const demo_step = b.step("demo", "Build and serve the web playground");
-    demo_step.dependOn(&run_web.step);
-
-    // Rooted at the barrels, not at either `main.zig`: nothing references a
-    // `main`, so tests reachable only through one would never be analysed.
-    const cli_demo_tests = b.addTest(.{ .root_module = cli_demo_module });
-    const run_cli_demo_tests = b.addRunArtifact(cli_demo_tests);
-
-    const web_test_module = b.addModule("zigjinja_web_test", .{
-        .root_source_file = b.path("web/module.zig"),
-        .target = target,
-        .optimize = optimize,
-    });
-    web_test_module.addImport("zigjinja", root_module);
-    web_test_module.addImport("zigjinja_demo", cli_demo_module);
-    const web_tests = b.addTest(.{ .root_module = web_test_module });
-    const run_web_tests = b.addRunArtifact(web_tests);
-
-    const demo_test_step = b.step("test:demo", "Run the CLI and web demo tests");
-    demo_test_step.dependOn(&run_cli_demo_tests.step);
-    demo_test_step.dependOn(&run_web_tests.step);
 
     const lib_unit_tests = b.addTest(.{
         .root_module = root_module,
@@ -496,9 +406,11 @@ pub fn build(b: *std.Build) void {
     const run_public_api_tests = addTestRoot(b, root_module, target, optimize, "public_api_test", "test/public_api.zig");
 
     const test_step = b.step("test", "Run all tests");
+    // The demos are this repository's own front ends, not part of the package:
+    // a project that takes zigjinja for the library runs this `build` too, and
+    // must neither compile nor be handed `cli/` and `web/` (ZIGSTYLE B.4.e).
+    if (b.isRoot()) addFrontEnds(b, root_module, target, optimize, test_step);
     test_step.dependOn(&run_lib_unit_tests.step);
-    test_step.dependOn(&run_cli_demo_tests.step);
-    test_step.dependOn(&run_web_tests.step);
     test_step.dependOn(&run_parser_tests.step);
     test_step.dependOn(&run_compiler_tests.step);
     test_step.dependOn(&run_filters_tests.step);
@@ -775,6 +687,110 @@ pub fn build(b: *std.Build) void {
     const run_aot_bench = b.addRunArtifact(aot_bench);
     const aot_bench_step = b.step("bench-aot", "Run AOT vs JIT benchmark (Phase 7)");
     aot_bench_step.dependOn(&run_aot_bench.step);
+}
+
+/// Declares the demo front ends, `cli/` and `web/`, with their steps and tests.
+///
+/// Two front ends over one fixture: a walkthrough that renders it once, and a
+/// server that lets a visitor edit it. The fixture reaches both as a declared
+/// anonymous import rather than a relative `@embedFile`, so neither module
+/// reaches up out of its own directory to find it. The modules are created,
+/// not added, so nothing here is published to a package that depends on this one.
+///
+/// - `b`: The build graph.
+/// - `root_module`: The `zigjinja` library module both front ends import.
+/// - `target`: The target to build for.
+/// - `optimize`: The optimisation mode to build with.
+/// - `test_step`: The complete test step the demo tests join.
+fn addFrontEnds(b: *std.Build, root_module: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, test_step: *std.Build.Step) void {
+    // Compile-time constants handed to the demos. The version originates in
+    // build.zig.zon so nothing else declares one.
+    const options = b.addOptions();
+    options.addOption([]const u8, "version", package_version);
+
+    // The barrel roots the tests and `main.zig` the executable; both compile
+    // the same files, so both need the same imports.
+    const cli_demo_module = createDemoModule(b, root_module, target, optimize, "cli/module.zig");
+    const cli_demo_exe_module = createDemoModule(b, root_module, target, optimize, "cli/main.zig");
+    for ([_]*std.Build.Module{ cli_demo_module, cli_demo_exe_module }) |module| {
+        module.addOptions("build_options", options);
+        module.addAnonymousImport("report_template", .{
+            .root_source_file = b.path("fixtures/report.md.jinja"),
+        });
+    }
+
+    const cli_demo = b.addExecutable(.{
+        .name = "zigjinja-demo",
+        .root_module = cli_demo_exe_module,
+    });
+    const install_cli_demo = b.addInstallArtifact(cli_demo, .{});
+    const cli_demo_step = b.step("cli-demo", "Build the markdown report walkthrough");
+    cli_demo_step.dependOn(&install_cli_demo.step);
+
+    const run_cli_demo = b.addRunArtifact(cli_demo);
+    run_cli_demo.step.dependOn(&install_cli_demo.step);
+    run_cli_demo.addPassthruArgs();
+    const run_cli_demo_step = b.step("run-demo", "Render the markdown report from live process facts");
+    run_cli_demo_step.dependOn(&run_cli_demo.step);
+
+    // Rooted at the barrel for the tests and at `main.zig` for the executable,
+    // like the CLI pair. The process facts and the render wrapper come from the
+    // CLI demo rather than a second copy: both front ends answer the same
+    // question from the same data.
+    const web_module = createDemoModule(b, root_module, target, optimize, "web/main.zig");
+    const web_test_module = createDemoModule(b, root_module, target, optimize, "web/module.zig");
+    for ([_]*std.Build.Module{ web_module, web_test_module }) |module| {
+        module.addImport("zigjinja_demo", cli_demo_module);
+    }
+
+    const web_exe = b.addExecutable(.{
+        .name = "zigjinja-web",
+        .root_module = web_module,
+    });
+    const install_web = b.addInstallArtifact(web_exe, .{});
+    const web_step = b.step("web", "Build the web playground");
+    web_step.dependOn(&install_web.step);
+
+    const run_web = b.addRunArtifact(web_exe);
+    run_web.step.dependOn(&install_web.step);
+    run_web.addPassthruArgs();
+
+    // `demo` runs it rather than only building it: a server nobody started is not
+    // a demo, and the walkthrough is one step away as `run-demo`.
+    const demo_step = b.step("demo", "Build and serve the web playground");
+    demo_step.dependOn(&run_web.step);
+
+    // Rooted at the barrels, not at either `main.zig`: nothing references a
+    // `main`, so tests reachable only through one would never be analysed.
+    const cli_demo_tests = b.addTest(.{ .root_module = cli_demo_module });
+    const run_cli_demo_tests = b.addRunArtifact(cli_demo_tests);
+
+    const web_tests = b.addTest(.{ .root_module = web_test_module });
+    const run_web_tests = b.addRunArtifact(web_tests);
+
+    const demo_test_step = b.step("test:demo", "Run the CLI and web demo tests");
+    demo_test_step.dependOn(&run_cli_demo_tests.step);
+    demo_test_step.dependOn(&run_web_tests.step);
+    test_step.dependOn(&run_cli_demo_tests.step);
+    test_step.dependOn(&run_web_tests.step);
+}
+
+/// Creates an unpublished demo module rooted at `path` that imports the library.
+///
+/// - `b`: The build graph.
+/// - `root_module`: The `zigjinja` library module, imported as `zigjinja`.
+/// - `target`: The target to build for.
+/// - `optimize`: The optimisation mode to build with.
+/// - `path`: The module's root source file.
+/// - Returns: The module, owned by the build graph.
+fn createDemoModule(b: *std.Build, root_module: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, path: []const u8) *std.Build.Module {
+    const module = b.createModule(.{
+        .root_source_file = b.path(path),
+        .target = target,
+        .optimize = optimize,
+    });
+    module.addImport("zigjinja", root_module);
+    return module;
 }
 
 fn addTestRoot(b: *std.Build, root_module: *std.Build.Module, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, name: []const u8, path: []const u8) *std.Build.Step.Run {

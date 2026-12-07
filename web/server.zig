@@ -118,7 +118,6 @@ pub const Server = struct {
     ///
     /// - `listener`: The bound listening socket.
     pub fn acceptOne(self: *Self, listener: *std.Io.net.Server) void {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const stream = listener.accept(self.io) catch |err| {
             log.debug("{s}:{d} :: accept failed [{t}]", .{ @src().file, @src().line, err });
             return;
@@ -141,7 +140,6 @@ pub const Server = struct {
     /// - `environ`: Process environment the port is read from.
     /// - Returns: The port named, or null to pick one at random.
     pub fn portFrom(allocator: std.mem.Allocator, environ: std.process.Environ) ?u16 {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const text = environ.getAlloc(allocator, Self.port_variable) catch return null;
         defer allocator.free(text);
         return std.fmt.parseInt(u16, text, 10) catch null;
@@ -161,7 +159,6 @@ pub const Server = struct {
     ///
     /// - `stream`: The accepted connection.
     fn serve(self: *Self, stream: std.Io.net.Stream) !void {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var read_buffer: [Self.buffer_size]u8 = undefined;
         var write_buffer: [Self.buffer_size]u8 = undefined;
         var reader = stream.reader(self.io, &read_buffer);
@@ -184,7 +181,6 @@ pub const Server = struct {
     ///
     /// - `request`: The request to answer.
     fn dispatch(self: *Self, request: *std.http.Server.Request) !void {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const path = Self.pathOf(request.head.target);
         const method = request.head.method;
 
@@ -221,7 +217,22 @@ pub const Server = struct {
             if (method != .POST and method != .PUT) {
                 return Self.fail(request, .method_not_allowed, "a render takes POST");
             }
-            const body = try self.readBody(request);
+            // Refused before reading when the client declares the length, and
+            // after when a chunked body runs over: either way a 413 goes out
+            // rather than a connection dropped with no answer.
+            const too_large = "the request body is too large";
+            if (request.head.content_length) |length| {
+                if (length > Self.body_max) {
+                    // Declined, not deferred: `respond` would otherwise send
+                    // `100 Continue` first and invite the upload it refuses.
+                    request.head.expect = null;
+                    return Self.fail(request, .payload_too_large, too_large);
+                }
+            }
+            const body = self.readBody(request) catch |err| switch (err) {
+                error.StreamTooLong => return Self.fail(request, .payload_too_large, too_large),
+                else => return err,
+            };
             defer self.allocator.free(body);
             return Self.answer(request, self.handler.render(body));
         }
@@ -237,7 +248,6 @@ pub const Server = struct {
     /// - `request`: The request being answered.
     /// - `outcome`: What the handler produced.
     fn answer(request: *std.http.Server.Request, outcome: anyerror!mod.Reply) !void {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var reply = outcome catch |err| {
             log.debug("{s}:{d} :: handler failed [{t}]", .{ @src().file, @src().line, err });
             return Self.fail(request, .internal_server_error, @errorName(err));
@@ -261,10 +271,10 @@ pub const Server = struct {
     /// - `status`: The status to report.
     /// - `reason`: A short human-readable explanation.
     fn fail(request: *std.http.Server.Request, status: std.http.Status, reason: []const u8) !void {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var buffer: [256]u8 = undefined;
-        const body = std.mem.print(&buffer, "{{\"ok\":false,\"error\":\"{s}\"}}", .{reason}) catch
-            "{\"ok\":false,\"error\":\"failed\"}";
+        var out: std.Io.Writer = .fixed(&buffer);
+        // A reason too long for the buffer still answers in the same shape.
+        const body = if (mod.Reply.writeFailure(&out, reason)) out.buffered() else |_| "{\"ok\":false,\"error\":\"failed\"}";
         try request.respond(body, .{
             .status = status,
             .keep_alive = false,
@@ -282,7 +292,6 @@ pub const Server = struct {
     /// - `request`: The request whose body is read.
     /// - Returns: The body, owned by the caller.
     fn readBody(self: *Self, request: *std.http.Server.Request) ![]u8 {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var buffer: [Self.buffer_size]u8 = undefined;
         const reader = try request.readerExpectContinue(&buffer);
         return reader.allocRemaining(self.allocator, .limited(Self.body_max));
@@ -298,7 +307,6 @@ pub const Server = struct {
     /// - `environ`: Process environment the setting is read from.
     /// - Returns: Whether a browser should be launched.
     fn wantsBrowser(self: *const Self, environ: std.process.Environ) bool {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const text = environ.getAlloc(self.allocator, Self.open_variable) catch return true;
         defer self.allocator.free(text);
         return !std.mem.eql(u8, text, "0");
@@ -312,7 +320,6 @@ pub const Server = struct {
     ///
     /// - `url`: The address to open.
     fn openInBrowser(self: *const Self, url: []const u8) void {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const argv: []const []const u8 = if (mod.is_darwin)
             &.{ "open", url }
         else if (mod.is_windows)
@@ -355,7 +362,6 @@ pub const Server = struct {
     /// - `io`: I/O implementation supplying the entropy.
     /// - Returns: A port in `min_port...max_port`.
     fn randomPort(io: std.Io) u16 {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var bytes: [2]u8 = undefined;
         io.random(&bytes);
 
@@ -372,7 +378,6 @@ pub const Server = struct {
     /// - `target`: The request target as sent.
     /// - Returns: The path, borrowed from `target`.
     fn pathOf(target: []const u8) []const u8 {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         const mark = std.mem.findScalar(u8, target, '?') orelse return target;
         return target[0..mark];
     }
@@ -416,13 +421,16 @@ test "a browser is launched unless the environment opts out" {
     try std.testing.expect(server.wantsBrowser(.{ .block = .empty }));
 }
 
-test "a response closes the connection, which a serial server requires" {
-    // The regression this guards is total, not cosmetic: with keep-alive on, a
-    // browser's first connection stays open, the parallel ones it opens for the
-    // page's two startup fetches are never accepted, and the playground hangs
-    // half-loaded. A sequential client like curl never sees it.
-    const io = std.testing.io;
-
+/// Sends one raw request to a freshly bound server and reads the start of its
+/// answer, so a test asserts on the bytes a client actually receives.
+///
+/// - `io`: I/O implementation the server and the client run under.
+/// - `request`: The request, head and any body, as sent on the wire.
+/// - `seen`: Where the answer is read into.
+/// - Returns: The answer's leading bytes, borrowed from `seen`, lowercased so
+///   a header written by std.http matches whatever its case; skips the test
+///   when no port could be bound.
+fn exchange(io: std.Io, request: []const u8, seen: *[512]u8) ![]const u8 {
     var server: Server = .init(std.testing.allocator, io, .{ .block = .empty }, null);
     defer server.deinit();
 
@@ -443,32 +451,54 @@ test "a response closes the connection, which a serial server requires" {
     const Client = struct {
         const Self = @This();
 
-        fn run(client_io: std.Io, target: std.Io.net.IpAddress, seen: *[512]u8, length: *usize) void {
+        fn run(client_io: std.Io, target: std.Io.net.IpAddress, bytes: []const u8, into: *[512]u8, length: *usize) void {
             var stream = target.connect(client_io, .{ .mode = .stream }) catch return;
             defer stream.close(client_io);
 
             var write_buffer: [256]u8 = undefined;
             var writer = stream.writer(client_io, &write_buffer);
-            writer.interface.writeAll("GET /api/template HTTP/1.1\r\nHost: x\r\n\r\n") catch return;
+            writer.interface.writeAll(bytes) catch return;
             writer.interface.flush() catch return;
 
             var read_buffer: [512]u8 = undefined;
             var reader = stream.reader(client_io, &read_buffer);
-            length.* = reader.interface.readSliceShort(seen) catch 0;
+            length.* = reader.interface.readSliceShort(into) catch 0;
         }
     };
 
-    var seen: [512]u8 = undefined;
     var length: usize = 0;
-    var thread = try std.Thread.spawn(.{}, Client.run, .{ io, address, &seen, &length });
+    var thread = try std.Thread.spawn(.{}, Client.run, .{ io, address, request, seen, &length });
 
     server.acceptOne(&listener);
     thread.join();
 
-    try std.testing.expect(length > 0);
-    const head = seen[0..length];
-    // Case-insensitive: the header is written by std.http, not by this file.
-    var lowered: [512]u8 = undefined;
-    for (head, 0..) |byte, index| lowered[index] = std.ascii.toLower(byte);
-    try std.testing.expect(std.mem.find(u8, lowered[0..length], "connection: close") != null);
+    for (seen[0..length]) |*byte| byte.* = std.ascii.toLower(byte.*);
+    return seen[0..length];
+}
+
+test "a response closes the connection, which a serial server requires" {
+    // The regression this guards is total, not cosmetic: with keep-alive on, a
+    // browser's first connection stays open, the parallel ones it opens for the
+    // page's two startup fetches are never accepted, and the playground hangs
+    // half-loaded. A sequential client like curl never sees it.
+    var seen: [512]u8 = undefined;
+    const answer = try exchange(std.testing.io, "GET /api/template HTTP/1.1\r\nHost: x\r\n\r\n", &seen);
+
+    try std.testing.expect(answer.len > 0);
+    try std.testing.expect(std.mem.find(u8, answer, "connection: close") != null);
+}
+
+test "an oversized body is refused with a 413, not a dropped connection" {
+    var request_buffer: [128]u8 = undefined;
+    const request = try std.mem.print(
+        &request_buffer,
+        "POST /api/render HTTP/1.1\r\nHost: x\r\nContent-Length: {d}\r\n\r\n",
+        .{Server.body_max + 1},
+    );
+
+    var seen: [512]u8 = undefined;
+    const answer = try exchange(std.testing.io, request, &seen);
+
+    try std.testing.expect(std.mem.startsWith(u8, answer, "http/1.1 413"));
+    try std.testing.expect(std.mem.find(u8, answer, "too large") != null);
 }

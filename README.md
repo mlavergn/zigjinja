@@ -220,9 +220,12 @@ zig build demo
 ```
 
 `zig build cli-demo` and `zig build web` build the two executables without
-running them. A debug build, which is the default, traces every function entry
-to standard error; standard output stays clean, so redirecting the report still
-captures only the markdown. Add `-Doptimize=fast` to silence the trace.
+running them. A debug build, which is the default, traces each entry point
+(`main`, and the server's startup and shutdown) to standard error, never once
+per request. Standard output stays clean, so redirecting the report still captures
+only the markdown. Add `-Doptimize=fast` to silence the trace. The demos are
+declared only when zigjinja is the root build, so a project that depends on
+it for the library never builds them.
 
 Both report **which backend executed the render**. `compile` picks bytecode
 unless the template uses a form on the fallback list, and nothing else in the

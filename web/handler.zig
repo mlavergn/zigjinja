@@ -52,7 +52,6 @@ pub const Handler = struct {
     ///
     /// - Returns: The template source, owned by the caller.
     pub fn templateSource(self: *const Self) !mod.Reply {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         return .{
             .allocator = self.allocator,
             .content_type = "text/plain; charset=utf-8",
@@ -68,7 +67,6 @@ pub const Handler = struct {
     ///
     /// - Returns: The context as JSON, owned by the caller.
     pub fn context(self: *const Self) !mod.Reply {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var facts: mod.Facts = try .init(self.allocator, self.io, self.environ);
         defer facts.deinit();
 
@@ -88,7 +86,6 @@ pub const Handler = struct {
     /// - `body`: The request body.
     /// - Returns: The outcome as JSON, owned by the caller.
     pub fn render(self: *const Self, body: []const u8) !mod.Reply {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var parsed = std.json.parseFromSlice(std.json.Value, self.allocator, body, .{}) catch {
             return self.failure(.bad_request, "the request body is not valid JSON");
         };
@@ -120,7 +117,10 @@ pub const Handler = struct {
 
         var outcome = mod.Report.render(self.allocator, source, vars, "playground", behavior) catch |err| {
             log.debug("{s}:{d} :: render failed [{t}]", .{ @src().file, @src().line, err });
-            return self.renderFailure(@errorName(err));
+            // `200` with `ok:false` rather than a 4xx: the request was well
+            // formed and the server did its job — the template is what failed,
+            // and that is the demo working, not the demo breaking.
+            return self.failure(.ok, @errorName(err));
         };
         defer outcome.deinit();
 
@@ -149,7 +149,6 @@ pub const Handler = struct {
     /// - `value`: The `vars` member; anything but an object yields an empty map.
     /// - Returns: The map, owned by the caller.
     fn varsFrom(self: *const Self, value: std.json.Value) !mod.Vars {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var vars: mod.Vars = .init(self.allocator);
         errdefer mod.Facts.release(self.allocator, &vars);
 
@@ -170,39 +169,17 @@ pub const Handler = struct {
         return vars;
     }
 
-    /// Builds the answer for a template that would not render.
-    ///
-    /// `200` with `ok:false` rather than a 4xx: the request was well formed and
-    /// the server did its job — the template is what failed, and that is the
-    /// demo working, not the demo breaking.
-    ///
-    /// - `name`: The error's name.
-    /// - Returns: The reply, owned by the caller.
-    fn renderFailure(self: *const Self, name: []const u8) !mod.Reply {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
-        var document: std.Io.Writer.Allocating = .init(self.allocator);
-        errdefer document.deinit();
-
-        try document.writer.writeAll("{\"ok\":false,\"error\":");
-        try std.json.Stringify.value(name, .{}, &document.writer);
-        try document.writer.writeAll("}");
-
-        return .{ .allocator = self.allocator, .body = try document.toOwnedSlice() };
-    }
-
-    /// Builds the answer for a malformed request.
+    /// Builds a failure answer: a malformed request, or a template that would
+    /// not render.
     ///
     /// - `status`: The status to report.
     /// - `reason`: A short human-readable explanation.
     /// - Returns: The reply, owned by the caller.
     fn failure(self: *const Self, status: std.http.Status, reason: []const u8) !mod.Reply {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         var document: std.Io.Writer.Allocating = .init(self.allocator);
         errdefer document.deinit();
 
-        try document.writer.writeAll("{\"ok\":false,\"error\":");
-        try std.json.Stringify.value(reason, .{}, &document.writer);
-        try document.writer.writeAll("}");
+        try mod.Reply.writeFailure(&document.writer, reason);
 
         return .{ .allocator = self.allocator, .status = status, .body = try document.toOwnedSlice() };
     }

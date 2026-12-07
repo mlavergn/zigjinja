@@ -39,7 +39,6 @@ pub const Page = struct {
     ///
     /// - Returns: The `Content-Type` value for `html`, a static string.
     pub fn contentType() []const u8 {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         return "text/html; charset=utf-8";
     }
 
@@ -47,13 +46,17 @@ pub const Page = struct {
     ///
     /// - Returns: The `Content-Type` value for `marked`, a static string.
     pub fn scriptContentType() []const u8 {
-        log.debug("{s}:{d} :: {s}", .{ @src().file, @src().line, @src().fn_name });
         return "text/javascript; charset=utf-8";
     }
 };
 
 // -----------------------------------------------------------------------------
 // Unit Tests
+
+test {
+    // Nothing here does I/O to trace.
+    _ = log;
+}
 
 test "the page is embedded and is a document" {
     try std.testing.expect(Page.html.len > 0);

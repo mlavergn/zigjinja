@@ -50,7 +50,7 @@ pub const is_windows = builtin.os.tag == .windows;
 // Unit Tests
 
 test {
-    // The logger ZIGSTYLE asks every file for; a barrel has nothing to log.
+    // Nothing here does I/O to trace.
     _ = log;
     std.testing.refAllDecls(@This());
 }
