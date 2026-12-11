@@ -237,6 +237,18 @@ pub const Frame = struct {
     }
 };
 
+/// Sets this thread's string style to the one `env` renders in, so values
+/// are written as Jinja2 writes them, or as llama.cpp's engine does under
+/// `llama_cpp_semantics`.
+///
+/// - `env`: The environment rendering.
+/// - Returns: The style to restore when the render ends.
+fn enterStringStyle(env: *const environment.Environment) value_mod.StringStyle {
+    const saved = value_mod.string_style;
+    value_mod.string_style = .of(env.llama_cpp_semantics);
+    return saved;
+}
+
 /// A template ready to render, with bytecode when the VM can run it.
 ///
 /// With `bytecode` null, rendering walks the AST.
@@ -265,6 +277,8 @@ pub const CompiledTemplate = struct {
     /// - Returns: The rendered text, owned by the caller; fails with the
     ///   template's runtime error or on allocation.
     pub fn render(self: *Self, ctx: *context.Context, allocator: std.mem.Allocator) ![]const u8 {
+        const saved_style = enterStringStyle(self.environment);
+        defer value_mod.string_style = saved_style;
         // Reuse the thread-local arena across renders: steady-state renders
         // touch the backing allocator only for the returned result string.
         var scoped = try render_arena.acquire(allocator);
@@ -309,6 +323,8 @@ pub const CompiledTemplate = struct {
         if (!self.environment.enable_async) {
             return error.AsyncNotEnabled;
         }
+        const saved_style = enterStringStyle(self.environment);
+        defer value_mod.string_style = saved_style;
 
         // Reuse the thread-local arena across renders (see render()).
         var scoped = try render_arena.acquire(allocator);
@@ -362,6 +378,8 @@ pub const CompiledTemplate = struct {
     ///   render allocated past `max_bytes`, template rendering errors, or
     ///   `error.OutOfMemory`.
     pub fn renderWithOptions(self: *Self, ctx: *context.Context, allocator: std.mem.Allocator, options: environment.RenderOptions) ![]const u8 {
+        const saved_style = enterStringStyle(self.environment);
+        defer value_mod.string_style = saved_style;
         // Record start time for timeout checking
         const render_timer = time.Timer.start();
 
@@ -989,11 +1007,14 @@ pub const Compiler = struct {
     }
 
     /// llama.cpp's arithmetic and comparison of two numbers (runtime.cpp:183
-    /// @171527522): computed in doubles, an integer read as `intAsFloat`
-    /// reads it; `+`, `-`, `*` and `%` give an integer back
+    /// @1579b0254): computed in doubles, an integer read as `intAsFloat`
+    /// reads it; `+`, `-` and `*` give an integer back
     /// (`value_mod.floatToInt`, saturating) unless an operand is a float, `/`
     /// always a float, and `//` floors, an integer pair exactly: dividing by
-    /// zero raises and the most negative integer divided by -1 wraps.
+    /// zero raises and the most negative integer divided by -1 wraps. `%`
+    /// follows Python (v1.1.1, runtime.cpp:218 @1579b0254): the result takes
+    /// the divisor's sign, an integer pair exactly (`llamaModInt`), any other
+    /// pair a float (`llamaModFloat`).
     ///
     /// - `op`: An arithmetic or ordering operator.
     /// - `left`, `right`: Integers or floats.
@@ -1003,14 +1024,17 @@ pub const Compiler = struct {
         const b = if (right == .float) right.float else llama_repr.LlamaRepr.intAsFloat(right.integer);
         const is_float = left == .float or right == .float;
         switch (op) {
-            .add, .sub, .mul, .mod => {
+            .add, .sub, .mul => {
                 const res = switch (op) {
                     .add => a + b,
                     .sub => a - b,
-                    .mul => a * b,
-                    else => cFmod(a, b),
+                    else => a * b,
                 };
                 return if (is_float) .{ .float = res } else .{ .integer = value_mod.floatToInt(res) };
+            },
+            .mod => {
+                if (!is_float) return .{ .integer = try llamaModInt(left.integer, right.integer) };
+                return .{ .float = llamaModFloat(a, b) };
             },
             .div => return .{ .float = a / b },
             .floor_div => {
@@ -1029,6 +1053,38 @@ pub const Compiler = struct {
             .ge => return .{ .boolean = a >= b },
             else => return exceptions.TemplateError.RuntimeError,
         }
+    }
+
+    /// Python's `x % y` of two integers, as llama.cpp computes it
+    /// (runtime.cpp:220 @1579b0254): the remainder takes `y`'s sign, a zero
+    /// `y` raises, and `y` of -1 gives 0 (C's `INT64_MIN % -1` is undefined).
+    ///
+    /// - `x`: The dividend.
+    /// - `y`: The divisor.
+    /// - Returns: The remainder; `DivisionByZero` when `y` is zero.
+    fn llamaModInt(x: i64, y: i64) exceptions.TemplateError!i64 {
+        if (y == 0) return exceptions.TemplateError.DivisionByZero;
+        if (y == -1) return 0;
+        var r = @rem(x, y);
+        if (r != 0 and ((r < 0) != (y < 0))) r += y;
+        return r;
+    }
+
+    /// Python's `a % b` of two numbers, one a float, as llama.cpp computes
+    /// it (runtime.cpp:236 @1579b0254): C's `fmod`, moved by `b` when its
+    /// sign differs from `b`'s, and a zero signed as `b`.
+    ///
+    /// - `a`: The dividend.
+    /// - `b`: The divisor.
+    /// - Returns: The remainder; NaN when `b` is zero or `a` infinite.
+    fn llamaModFloat(a: f64, b: f64) f64 {
+        var rem = cFmod(a, b);
+        if (rem != 0) {
+            if ((rem < 0) != (b < 0)) rem += b;
+        } else {
+            rem = std.math.copysign(@as(f64, 0.0), b);
+        }
+        return rem;
     }
 
     /// C's `fmod`: the remainder of `a / b` truncated, with `a`'s sign; NaN
@@ -1147,18 +1203,18 @@ pub const Compiler = struct {
         try stats.Stats.activeUsed(result);
     }
 
-    /// Whether llama.cpp's `strip` takes `chars` here: filter `name` is
-    /// `strip` or `trim` and has an argument. zigjinja's own `trim` filter
-    /// ignores its arguments, so the call goes to the string method.
+    /// Whether filter `name` on an unmarked string goes to the string method
+    /// rather than zigjinja's own filter, which differs from llama.cpp's
+    /// builtin: `strip` and `trim`, which strip Python's Unicode whitespace
+    /// and take `chars` (v1.1.1, string.cpp:240 @1579b0254), and `replace`,
+    /// whose count of 0 replaces nothing (value.cpp:881 @1579b0254).
     ///
     /// - `name`: The filter's name, as written.
-    /// - `n_positional`: Positional arguments after the input.
-    /// - `kwargs`: Keyword arguments.
     /// - Returns: True to call the method.
-    fn stripsCharsLlama(self: *const Self, name: []const u8, n_positional: usize, kwargs: *const std.StringHashMap(value_mod.Value)) bool {
+    fn filterIsMethodLlama(self: *const Self, name: []const u8) bool {
         if (!self.environment.llama_cpp_semantics) return false;
-        if (!std.mem.eql(u8, llama_repr.LlamaRepr.canonicalFilter(name), "strip")) return false;
-        return n_positional > 0 or kwargs.count() > 0;
+        const canonical = llama_repr.LlamaRepr.canonicalFilter(name);
+        return std.mem.eql(u8, canonical, "strip") or std.mem.eql(u8, canonical, "replace");
     }
 
     /// Replaces `input` with its `as_string` where llama.cpp coerces it for
@@ -1200,7 +1256,7 @@ pub const Compiler = struct {
         if (!llama_repr.LlamaRepr.hasBuiltin(item, canonical)) return exceptions.TemplateError.RuntimeError;
         if (!llama_repr.LlamaRepr.builtinArgsOk(item, canonical, args.len, kwargs)) return exceptions.TemplateError.RuntimeError;
         if (std.mem.eql(u8, canonical, "map") and item == .list and args.len > 0) return self.mapByFilterLlama(item, args, kwargs, ctx);
-        if (item == .string and methods.string_builtins.has(name) and (provenance.Provenance.activePartsOf(item.string) != null or self.stripsCharsLlama(name, args.len, kwargs))) {
+        if (item == .string and methods.string_builtins.has(name) and (provenance.Provenance.activePartsOf(item.string) != null or self.filterIsMethodLlama(name))) {
             if (try methods.Methods.callString(self.allocator, item.string, name, .{ .pos = args, .kw = kwargs })) |result| return result;
         }
         const filter = self.environment.getFilter(name) orelse self.environment.getFilter(canonical) orelse return exceptions.TemplateError.RuntimeError;
@@ -1337,8 +1393,9 @@ pub const Compiler = struct {
 
         // A marked string's string filters are llama.cpp's builtins, which
         // carry the mark: `content|trim` is `content.strip()`. See methods.zig.
-        // So is `strip` given its `chars`, marked or not.
-        if (base_val == .string and methods.string_builtins.has(node.name) and (provenance.Provenance.activePartsOf(base_val.string) != null or self.stripsCharsLlama(node.name, args.len, &kwargs))) {
+        // So are `strip`, `trim` and `replace` on any string, whose
+        // builtins differ from zigjinja's filters (`filterIsMethodLlama`).
+        if (base_val == .string and methods.string_builtins.has(node.name) and (provenance.Provenance.activePartsOf(base_val.string) != null or self.filterIsMethodLlama(node.name))) {
             if (try methods.Methods.callString(self.allocator, base_val.string, node.name, .{ .pos = args, .kw = &kwargs })) |result| return result;
         }
 
@@ -1423,8 +1480,13 @@ pub const Compiler = struct {
         if (val == .undefined) {
             // llama.cpp keeps an unknown name undefined, which a loop takes
             // as empty and an operator other than `+` with a string rejects.
-            if (self.environment.llama_cpp_semantics and val.undefined.behavior != .strict) {
-                return .{ .undefined = .{ .name = node.name, .behavior = val.undefined.behavior } };
+            if (self.environment.llama_cpp_semantics) {
+                // a macro is a function there, defined and truthy (v1.1.1,
+                // value.h:774 @1579b0254), whatever the undefined behavior
+                if (ctx.getMacro(node.name) != null) return self.newFunctionLlama(node.name, .macro);
+                if (val.undefined.behavior != .strict) {
+                    return .{ .undefined = .{ .name = node.name, .behavior = val.undefined.behavior } };
+                }
             }
             return switch (val.undefined.behavior) {
                 .strict => exceptions.TemplateError.UndefinedError,
@@ -1513,7 +1575,7 @@ pub const Compiler = struct {
             const sandbox_mod = @import("sandbox.zig");
             if (!sandbox_mod.isSafeAttribute(object, node.attr)) return exceptions.TemplateError.SecurityError;
         }
-        const result = try self.attributeFromValue(object, node.attr);
+        const result = if (try self.builtinMemberLlama(object, node.attr)) |builtin| builtin else try self.attributeFromValue(object, node.attr);
         errdefer result.deinit(self.allocator);
         if (stats.active != null) {
             try stats.Stats.activeOp(object, node.attr);
@@ -1553,10 +1615,52 @@ pub const Compiler = struct {
         if (self.environment.llama_cpp_semantics and obj_val == .dict and (index_val == .list or index_val == .dict)) {
             return exceptions.TemplateError.RuntimeError;
         }
-        const result = try semantics.getItem(self.allocator, obj_val, index_val, self.environment.undefined_behavior);
+        const builtin: ?value_mod.Value = if (index_val == .string) try self.builtinMemberLlama(obj_val, index_val.string) else null;
+        const result = builtin orelse try semantics.getItem(self.allocator, obj_val, index_val, self.environment.undefined_behavior);
         errdefer result.deinit(self.allocator);
         if (stats.active != null) try recordGetItem(obj_val, index_val, result);
         return result;
+    }
+
+    /// A member llama.cpp answers with one of its builtin functions, where
+    /// zigjinja would answer undefined (`member_expression`, runtime.cpp:889
+    /// @1579b0254): `name` on a string or a list that has a builtin of that
+    /// name, or on a mapping that has no such key but the builtin -- truthy and
+    /// defined, as a function is (v1.1.1, value.h:774 @1579b0254) -- and any
+    /// member of a function, which has no attributes (value.cpp:1570
+    /// @1579b0254): undefined.
+    ///
+    /// - `object`: The value whose member is read.
+    /// - `name`: The member's name.
+    /// - Returns: The member, owned by the caller; null to read it as
+    ///   zigjinja does.
+    fn builtinMemberLlama(self: *Self, object: value_mod.Value, name: []const u8) !?value_mod.Value {
+        if (!self.environment.llama_cpp_semantics) return null;
+        switch (object) {
+            .callable => return .{ .undefined = .{ .name = "object_property", .behavior = self.environment.undefined_behavior } },
+            .string, .markup, .list, .dict => {},
+            else => return null,
+        }
+        // nearly every member read names no builtin, so this answers it
+        // before a mapping pays for a key lookup
+        if (!llama_repr.LlamaRepr.hasBuiltin(object, name)) return null;
+        // a mapping's `default` is commented out of its builtins there
+        // (value.cpp:1409 @1579b0254), though `|default` applies
+        if (object == .dict and (std.mem.eql(u8, name, "default") or object.dict.map.contains(name))) return null;
+        return try self.newFunctionLlama(name, .method);
+    }
+
+    /// A function value named `name`, as llama.cpp answers a macro or a
+    /// builtin read as a value rather than called.
+    ///
+    /// - `name`: The function's name; borrowed and copied.
+    /// - `kind`: `.macro` for a macro, `.method` for a builtin.
+    /// - Returns: A `.callable` owned by the caller.
+    fn newFunctionLlama(self: *Self, name: []const u8, kind: value_mod.Callable.CallableType) !value_mod.Value {
+        const callable = try self.allocator.create(value_mod.Callable);
+        errdefer self.allocator.destroy(callable);
+        callable.* = value_mod.Callable.init(try self.allocator.dupe(u8, name), kind, false);
+        return .{ .callable = callable };
     }
 
     /// Evaluate slice expression on a value
@@ -1937,6 +2041,10 @@ pub const Compiler = struct {
         }
         const resolved = ctx.resolve(name);
         if (resolved != .undefined) try stats.Stats.activeUsed(resolved);
+        // a macro is a defined function there (`visitName`)
+        if (resolved == .undefined and self.environment.llama_cpp_semantics and ctx.getMacro(name) != null) {
+            return self.newFunctionLlama(name, .macro);
+        }
         return resolved.deepCopy(self.allocator);
     }
 
@@ -2245,21 +2353,7 @@ pub const Compiler = struct {
     // optimizer paths cannot drift.
     // Unary expression evaluation methods
     fn evalUnarySub(_: *Self, val: value_mod.Value) !value_mod.Value {
-        // Check actual type to preserve float vs integer distinction
-        // This must be done before calling toInteger/toFloat since those
-        // methods will convert between types (float->int truncates)
-        return switch (val) {
-            .float => |f| value_mod.Value{ .float = -f },
-            .integer => |i| value_mod.Value{ .integer = -i },
-            else => {
-                // Try to convert string or boolean to number
-                const float_val = val.toFloat();
-                if (float_val) |f| {
-                    return value_mod.Value{ .float = -f };
-                }
-                return exceptions.TemplateError.TypeError;
-            },
-        };
+        return semantics.negate(val);
     }
 
     fn evalUnaryTilde(_: *Self, val: value_mod.Value) !value_mod.Value {
@@ -2323,10 +2417,17 @@ pub const Compiler = struct {
         defer iter_val.deinit(self.allocator);
         try stats.Stats.activeOp(iter_val, "array_access");
         if (iter_val == .dict) try stats.Stats.activeOp(iter_val, "object_access");
-        // llama.cpp iterates only a list or a mapping; an undefined is
-        // empty, anything else -- none, a string -- an error.
-        if (self.environment.llama_cpp_semantics and iter_val != .list and iter_val != .dict and iter_val != .undefined) {
+        // llama.cpp iterates a list, a mapping or a string, a string by its
+        // bytes, each a new string without marks (v1.1.1, runtime.cpp:559
+        // @1579b0254); an undefined is empty, anything else -- none, a number
+        // -- an error.
+        if (self.environment.llama_cpp_semantics and iter_val != .list and iter_val != .dict and iter_val != .undefined and !isLlamaString(iter_val)) {
             return exceptions.TemplateError.RuntimeError;
+        }
+        if (self.environment.llama_cpp_semantics and iter_val == .markup) {
+            const text = try self.allocator.dupe(u8, llamaStringText(iter_val));
+            iter_val.deinit(self.allocator);
+            iter_val = .{ .string = text };
         }
 
         const source_items = try semantics.collectIterationItems(self.allocator, iter_val);
@@ -2680,6 +2781,14 @@ pub const Compiler = struct {
         return try self.renderedToValue(try self.callMacro(macro, node.args.items, node.kwargs, frame, ctx, null));
     }
 
+    /// Calls a filter as a function, `truncate(s, 5)` as `s | truncate(5)`.
+    ///
+    /// - `filter`: The filter named by the call.
+    /// - `node`: The call; its first argument is the filter's input.
+    /// - `frame`: Scope the arguments evaluate in.
+    /// - `ctx`: Render context.
+    /// - Returns: The filter's result, owned by the caller; none when the call
+    ///   has no arguments.
     fn callFilterAsFunction(self: *Self, filter: *filters_mod.Filter, node: *nodes.CallExpr, frame: *Frame, ctx: *context.Context) !value_mod.Value {
         var args = std.ArrayList(value_mod.Value).empty;
         defer {
@@ -2704,9 +2813,10 @@ pub const Compiler = struct {
             kwargs.putAssumeCapacity(entry.key_ptr.*, try self.visitExpression(&expression, frame, ctx));
         }
 
-        var empty = value_mod.Value{ .string = try self.allocator.dupe(u8, "") };
-        defer empty.deinit(self.allocator);
-        return filter.func(self.allocator, empty, args.items, &kwargs, ctx, self.environment);
+        // the first argument is the filter's input, as the VM's
+        // `executeGlobalCall` passes it; with none there is nothing to filter
+        if (args.items.len == 0) return .{ .null = {} };
+        return filter.func(self.allocator, args.items[0], args.items[1..], &kwargs, ctx, self.environment);
     }
 
     fn callGlobal(self: *Self, global: value_mod.Value, node: *nodes.CallExpr, frame: *Frame, ctx: *context.Context) !value_mod.Value {
@@ -2726,6 +2836,7 @@ pub const Compiler = struct {
         if (node.kwargs.count() > 0) {
             const kwargs = try self.allocator.create(value_mod.Dict);
             kwargs.* = value_mod.Dict.init(self.allocator);
+            kwargs.is_kwargs = true;
             errdefer kwargs.deinit(self.allocator);
             try kwargs.map.ensureTotalCapacity(self.allocator, @intCast(node.kwargs.count()));
 
@@ -2785,6 +2896,16 @@ pub const Compiler = struct {
         if (self.environment.sandboxed) {
             const sandbox_mod = @import("sandbox.zig");
             if (!sandbox_mod.isSafeCallable(function_value)) return exceptions.TemplateError.SecurityError;
+        }
+        // a macro kept in a variable, as llama.cpp's semantics read one
+        // (`visitName`): `{% set f = mm %}{{ f() }}` calls `mm`
+        if (function_value == .callable and function_value.callable.callable_type == .macro) {
+            if (function_value.callable.name) |macro_name| {
+                if (ctx.getMacro(macro_name)) |macro_handle| {
+                    const macro: *nodes.Macro = @ptrCast(@alignCast(macro_handle));
+                    return try self.renderedToValue(try self.callMacro(macro, node.args.items, node.kwargs, frame, ctx, null));
+                }
+            }
         }
 
         var owned_name: ?[]const u8 = null;

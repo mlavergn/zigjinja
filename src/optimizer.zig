@@ -158,7 +158,7 @@ pub const Optimizer = struct {
         const val = try self.optimizeExpression(@constCast(&unary.node));
         if (val) |v| {
             defer v.deinit(self.allocator);
-            return try self.foldUnaryExpr(v, unary.op);
+            return self.foldUnaryExpr(v, unary.op);
         }
         return null;
     }
@@ -183,24 +183,21 @@ pub const Optimizer = struct {
         return semantics.evalBinary(self.allocator, left, right, binary_op);
     }
 
-    /// Fold unary expression with constant value
-    fn foldUnaryExpr(self: *Self, val: value_mod.Value, op: @import("lexer.zig").TokenKind) !value_mod.Value {
+    /// Folds a unary expression over a constant.
+    ///
+    /// - `val`: The constant operand, borrowed.
+    /// - `op`: The operator.
+    /// - Returns: The folded value, or null to leave the expression for the
+    ///   render, as for an operand `-` cannot negate, which it then rejects.
+    fn foldUnaryExpr(self: *Self, val: value_mod.Value, op: @import("lexer.zig").TokenKind) ?value_mod.Value {
         _ = self;
+        // the caller frees `val`, so only a value that owns nothing is
+        // returned as it is
         return switch (op) {
-            .ADD => val, // Unary plus - no change
-            .SUB => {
-                const int_val = val.toInteger();
-                if (int_val) |i| {
-                    return value_mod.Value{ .integer = -i };
-                }
-                const float_val = val.toFloat();
-                if (float_val) |f| {
-                    return value_mod.Value{ .float = -f };
-                }
-                return value_mod.Value{ .null = {} };
-            },
+            .ADD => if (val == .integer or val == .float) val else null,
+            .SUB => semantics.negate(val) catch null,
             .NOT => value_mod.Value{ .boolean = !(val.isTruthy() catch false) },
-            else => val,
+            else => null,
         };
     }
 

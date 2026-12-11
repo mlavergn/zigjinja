@@ -31,7 +31,7 @@ test "in operator with list" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try std.testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("True", result);
 }
 
 test "not in operator with list" {
@@ -51,7 +51,7 @@ test "not in operator with list" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try std.testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("True", result);
 }
 
 test "in operator with string" {
@@ -71,7 +71,7 @@ test "in operator with string" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try std.testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("True", result);
 }
 
 test "in operator with dict keys" {
@@ -103,7 +103,7 @@ test "in operator with dict keys" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try std.testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("True", result);
 }
 
 test "comparison operators" {
@@ -123,5 +123,5 @@ test "comparison operators" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try std.testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("True", result);
 }

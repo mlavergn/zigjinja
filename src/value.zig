@@ -7,6 +7,7 @@ const std = @import("std");
 const html_escape = @import("html_escape.zig");
 const provenance = @import("provenance.zig");
 const stats = @import("stats.zig");
+const llama_repr = @import("llama_repr.zig");
 
 /// Converts a float to an integer, truncating toward zero and saturating: a
 /// NaN is 0, anything past the `i64` range its nearest end. This is
@@ -527,6 +528,35 @@ pub const CustomObject = struct {
     }
 };
 
+/// How `Value.toString` writes none, booleans, floats, and the values inside a
+/// list or mapping.
+pub const StringStyle = enum {
+    /// Python's `str()`, as Jinja2 writes values: `None`, `True`, `3.0`,
+    /// `[1, 'a', None]`, `{'k': True}`.
+    python,
+    /// The form `llama_cpp_semantics` writes, as llama.cpp's engine does for
+    /// none and booleans: none empty, booleans lower-case, a float in its
+    /// shortest digits (`3`), the items of a list or mapping unquoted.
+    llamaCpp,
+
+    /// The style an environment's renders write in.
+    ///
+    /// - `llama_cpp_semantics`: The environment's flag.
+    /// - Returns: `.llamaCpp` when it is set, else `.python`.
+    pub fn of(llama_cpp_semantics: bool) StringStyle {
+        return if (llama_cpp_semantics) .llamaCpp else .python;
+    }
+};
+
+/// What writing a value as text can fail with: a strict undefined, a cycle or
+/// nesting too deep (`error.Overflow`), or allocation.
+const ToStringError = llama_repr.LlamaRepr.Error || error{Overflow};
+
+/// The style `Value.toString` writes in on this thread: Python's, unless a
+/// render or parse under `llama_cpp_semantics` has set it for its duration
+/// (`CompiledTemplate.render`, `Environment.parse`), which restores it after.
+pub threadlocal var string_style: StringStyle = .python;
+
 /// Value type for template variables and expressions
 ///
 /// This union type can represent all Jinja value types including strings, numbers,
@@ -687,8 +717,8 @@ pub const Value = union(enum) {
             .string => |string| allocator.dupe(u8, string),
             .markup => |markup| allocator.dupe(u8, markup.content),
             .integer => |integer| allocator.print("{d}", .{integer}),
-            .float => |float| allocator.print("{d}", .{float}),
-            .boolean => |boolean| allocator.dupe(u8, if (boolean) "true" else "false"),
+            .float => |float| if (string_style == .python) llama_repr.LlamaRepr.floatRepr(allocator, float) else allocator.print("{d}", .{float}),
+            .boolean => |boolean| allocator.dupe(u8, if (string_style == .python) (if (boolean) "True" else "False") else (if (boolean) "true" else "false")),
             .undefined => |undefined_value| {
                 undefined_value.logAccess("toString");
                 return switch (undefined_value.behavior) {
@@ -697,7 +727,7 @@ pub const Value = union(enum) {
                     .debug => allocator.print("{{ undefined variable '{s}' }}", .{undefined_value.name}),
                 };
             },
-            .null => allocator.dupe(u8, ""),
+            .null => allocator.dupe(u8, if (string_style == .python) "None" else ""),
             .callable => |callable| allocator.print("<{s} {s}>", .{
                 switch (callable.callable_type) {
                     .filter => "filter",
@@ -730,9 +760,7 @@ pub const Value = union(enum) {
                 try result.append(allocator, '[');
                 for (l.items.items, 0..) |item, i| {
                     if (i > 0) try result.appendSlice(allocator, ", ");
-                    const item_str = try item.toStringWithState(allocator, state);
-                    defer allocator.free(item_str);
-                    try result.appendSlice(allocator, item_str);
+                    try item.appendItem(&result, allocator, state);
                 }
                 try result.append(allocator, ']');
                 return try result.toOwnedSlice(allocator);
@@ -749,12 +777,9 @@ pub const Value = union(enum) {
                 while (iter.next()) |entry| {
                     if (!first) try result.appendSlice(allocator, ", ");
                     first = false;
-                    try result.append(allocator, '"');
-                    try result.appendSlice(allocator, entry.key_ptr.*);
-                    try result.appendSlice(allocator, "\": ");
-                    const val_str = try entry.value_ptr.*.toStringWithState(allocator, state);
-                    defer allocator.free(val_str);
-                    try result.appendSlice(allocator, val_str);
+                    try appendKey(&result, allocator, d, entry.key_ptr.*);
+                    try result.appendSlice(allocator, ": ");
+                    try entry.value_ptr.*.appendItem(&result, allocator, state);
                 }
                 try result.append(allocator, '}');
                 return try result.toOwnedSlice(allocator);
@@ -772,6 +797,75 @@ pub const Value = union(enum) {
                 return try allocator.print("<async pending:{d}>", .{ar.id});
             },
         };
+    }
+
+    /// Appends a list item or mapping value as the string style writes it
+    /// there: Python's `repr()` -- a string quoted, markup as `Markup('...')`
+    /// -- or, under `.llamaCpp`, as `toString` writes it.
+    ///
+    /// - `result`: The text being built.
+    /// - `allocator`: Allocator `result` grows from.
+    /// - `state`: The containers being written, for cycle detection.
+    /// - Returns: Nothing; fails on allocation, an undefined under strict, or
+    ///   a cycle (`error.Overflow`).
+    fn appendItem(self: Self, result: *std.ArrayList(u8), allocator: std.mem.Allocator, state: *TraversalState) ToStringError!void {
+        if (string_style == .python) switch (self) {
+            .string => |text| return appendPythonQuoted(result, allocator, text),
+            .markup => |markup| {
+                try result.appendSlice(allocator, "Markup(");
+                try appendPythonQuoted(result, allocator, markup.content);
+                return result.append(allocator, ')');
+            },
+            .undefined => return result.appendSlice(allocator, "Undefined"),
+            else => {},
+        };
+        const text = try self.toStringWithState(allocator, state);
+        defer allocator.free(text);
+        try result.appendSlice(allocator, text);
+    }
+
+    /// Appends a mapping key as the string style writes it: Python's
+    /// `repr()`, a key written as an integer or float bare and any other
+    /// quoted, or under `.llamaCpp` in double quotes.
+    ///
+    /// - `result`: The text being built.
+    /// - `allocator`: Allocator `result` grows from.
+    /// - `dict`: The mapping, which remembers how its keys were written.
+    /// - `key`: The key.
+    /// - Returns: Nothing; fails only on allocation.
+    fn appendKey(result: *std.ArrayList(u8), allocator: std.mem.Allocator, dict: *const Dict, key: []const u8) !void {
+        if (string_style != .python) {
+            try result.append(allocator, '"');
+            try result.appendSlice(allocator, key);
+            return result.append(allocator, '"');
+        }
+        if (dict.intKey(key) != null or dict.floatKey(key) != null) return result.appendSlice(allocator, key);
+        try appendPythonQuoted(result, allocator, key);
+    }
+
+    /// Appends `text` quoted as Python's `repr()` quotes a string: in single
+    /// quotes, or double when it holds a single quote and no double one, with
+    /// backslashes, that quote and control characters escaped.
+    ///
+    /// - `result`: The text being built.
+    /// - `allocator`: Allocator `result` grows from.
+    /// - `text`: The string.
+    /// - Returns: Nothing; fails only on allocation.
+    fn appendPythonQuoted(result: *std.ArrayList(u8), allocator: std.mem.Allocator, text: []const u8) !void {
+        const quote: u8 = if (std.mem.findScalar(u8, text, '\'') != null and std.mem.findScalar(u8, text, '"') == null) '"' else '\'';
+        try result.append(allocator, quote);
+        for (text) |c| switch (c) {
+            '\\' => try result.appendSlice(allocator, "\\\\"),
+            '\n' => try result.appendSlice(allocator, "\\n"),
+            '\r' => try result.appendSlice(allocator, "\\r"),
+            '\t' => try result.appendSlice(allocator, "\\t"),
+            0...8, 11, 12, 14...31, 127 => try result.print(allocator, "\\x{x:0>2}", .{c}),
+            else => {
+                if (c == quote) try result.append(allocator, '\\');
+                try result.append(allocator, c);
+            },
+        };
+        try result.append(allocator, quote);
     }
 
     /// Converts the value to an integer, if possible.
@@ -1098,12 +1192,13 @@ pub const Value = union(enum) {
             .list => |l| {
                 // Deep copy list - create new list and copy all items
                 const new_list = try allocator.create(List);
-                errdefer allocator.destroy(new_list);
                 new_list.* = List.init(allocator);
+                // `List.deinit` frees the items copied so far and the node
+                errdefer new_list.deinit(allocator);
+                try new_list.items.ensureTotalCapacity(allocator, l.items.items.len);
 
                 for (l.items.items) |item| {
-                    const item_copy = try item.deepCopy(allocator);
-                    try new_list.items.append(allocator, item_copy);
+                    new_list.items.appendAssumeCapacity(try item.deepCopy(allocator));
                 }
 
                 return Self{ .list = new_list };
@@ -1112,8 +1207,9 @@ pub const Value = union(enum) {
             .dict => |d| if (d.shared) return Self{ .dict = d } else {
                 // Deep copy dict - create new dict and copy all key-value pairs
                 const new_dict = try allocator.create(Dict);
-                errdefer allocator.destroy(new_dict);
                 new_dict.* = Dict.init(allocator);
+                // `Dict.deinit` frees the entries copied so far and the node
+                errdefer new_dict.deinit(allocator);
 
                 var iter = d.map.iterator();
                 while (iter.next()) |entry| {
@@ -1320,6 +1416,9 @@ pub const Dict = struct {
     /// iterating, `items` and `dictsort` give back the integer, and `string`
     /// writes it unquoted. Empty for nearly every mapping.
     int_keys: std.StringArrayHashMapUnmanaged(i64) = .empty,
+    /// The keyword arguments of a call to a global, which come to it as one
+    /// trailing dict: tells `dict(d, k=v)` from `dict(d1, d2)`. Not copied.
+    is_kwargs: bool = false,
 
     const Self = @This();
 

@@ -385,6 +385,39 @@ test "llama mode always compiles to the AST path" {
     }
 }
 
+test "a call with keywords compiles to bytecode only for a macro the VM can pass them to" {
+    const allocator = std.testing.allocator;
+    var env = zigjinja.environment.Environment.init(allocator);
+    defer env.deinit();
+    var vars = std.StringHashMap(zigjinja.value.Value).init(allocator);
+    defer vars.deinit();
+
+    const cases = [_]struct { source: []const u8, bytecode: bool, expected: []const u8 }{
+        // the VM's keyword call reaches macros only, so these would render ""
+        .{ .source = "{% set ns = namespace(a=1) %}{{ ns.a }}", .bytecode = false, .expected = "1" },
+        .{ .source = "{{ dict(a=1) | tojson }}", .bytecode = false, .expected = "{\"a\": 1}" },
+        // a macro called with keywords keeps bytecode, before or after its definition
+        .{ .source = "{% macro m(x) %}<{{ x }}>{% endmacro %}{{ m(x=1) }}", .bytecode = true, .expected = "<1>" },
+        .{ .source = "{% macro a() %}{{ b(x=2) }}{% endmacro %}{% macro b(x) %}[{{ x }}]{% endmacro %}{{ a() }}", .bytecode = true, .expected = "[2]" },
+        // a call block's keywords would be dropped by the VM's caller call
+        .{ .source = "{% macro m(x, y=0) %}[{{ caller() }}{{ x }}{{ y }}]{% endmacro %}{% call m(1, y=2) %}c{% endcall %}", .bytecode = false, .expected = "[c12]" },
+        .{ .source = "{% macro m(x, y=0) %}[{{ caller() }}{{ x }}{{ y }}]{% endmacro %}{% call m(1) %}c{% endcall %}", .bytecode = true, .expected = "[c10]" },
+    };
+    for (cases) |case| {
+        // The environment's template cache owns the parsed template.
+        const template = try env.fromString(case.source, "keywords");
+        var compiled = try zigjinja.compiler.compile(&env, template, "keywords", allocator);
+        defer compiled.deinit();
+        try std.testing.expectEqual(case.bytecode, compiled.bytecode != null);
+
+        var ctx = try zigjinja.context.Context.init(&env, vars, "keywords", allocator);
+        defer ctx.deinit();
+        const out = try compiled.render(&ctx, allocator);
+        defer allocator.free(out);
+        try std.testing.expectEqualStrings(case.expected, out);
+    }
+}
+
 test "llama mode joins with ~ only when one side of the first pair is a string" {
     const allocator = std.testing.allocator;
     const cases = [_]struct { source: []const u8, expected: []const u8 }{

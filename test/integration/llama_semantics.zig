@@ -101,14 +101,15 @@ test "a string + anything writes the other side as llama.cpp's as_string" {
     });
 }
 
-test "only a list or a mapping iterates, and undefined is empty" {
+test "only a list, a mapping or a string iterates, and undefined is empty" {
     try expectRenders(&.{
         .{ .source = "{% for x in missing %}a{% endfor %}.", .expected = "." },
         .{ .source = "{% for k in {'a': 1, 'b': 2} %}{{ k }}{% endfor %}", .expected = "ab" },
         .{ .source = "{% for x in [1, 2] %}{{ loop.previtem }}{% endfor %}", .expected = "1" },
+        // v1.1.1: a string iterates as its bytes
+        .{ .source = "{% for c in 'ab' %}{{ c }}{{ loop.length }}{% endfor %}|{% for c in '' %}x{% else %}e{% endfor %}|{% for c in '\u{00e9}' %}{{ loop.length }}{% endfor %}|{% for c in 'abc' if c != 'b' %}{{ c }}{% endfor %}", .expected = "a2b2|e|22|ac" },
     });
     try expectRaises(&.{
-        "{% for c in 'ab' %}{{ c }}{% endfor %}",
         "{% for x in none %}{% endfor %}",
         "{% for x in 3 %}{% endfor %}",
     });
@@ -424,12 +425,14 @@ test "a native function bound as a variable is called" {
 // llama.cpp v1.1.0 (common/jinja @171527522); expectations from its
 // test-jinja.cpp and from its engine, through llamazig's jinja-diff probes.
 
-test "arithmetic is computed in doubles, // floors and % is fmod (v1.1.0)" {
+test "arithmetic is computed in doubles, // floors and % is Python's (v1.1.0, v1.1.1)" {
     try expectRenders(&.{
         .{ .source = "{% set a = 10 %}{% set b = 3 %}{{ 7 // 2 }},{{ -7 // 2 }},{{ 7 // -2 }},{{ (7.5 // 2) | string }},{{ a // b }}", .expected = "3,-4,-4,3.0,3" },
         // the most negative integer divided by -1 wraps
         .{ .source = "{% set m = -9223372036854775807 - 1 %}{{ m // -1 }}|{{ m // 2 }}", .expected = "-9223372036854775808|-4611686018427387904" },
-        .{ .source = "{{ -7 % 3 }},{{ 7 % -3 }},{{ 5 % 0 }},{{ (7.5 % 2) | string }}", .expected = "-1,1,0,1.5" },
+        // v1.1.1: the divisor's sign, an integer pair exactly, any other a float
+        .{ .source = "{% set a = -7 %}{% set b = -3 %}{{ 7 % 3 }},{{ a % 3 }},{{ 7 % b }},{{ a % b }},{{ 9007199254740993 % 2 }},{{ a % -1 }}", .expected = "1,2,-2,-1,1,0" },
+        .{ .source = "{% set b = -2 %}{% set c = -7.5 %}{{ (7.5 % 2) | string }},{{ (c % 2) | string }},{{ (7.5 % b) | string }},{{ (6.0 % b) | string }},{{ (6 % 3.0) | string }}", .expected = "1.5,0.5,-0.5,-0.0,0.0" },
         .{ .source = "{{ (1 / 0) | string }},{{ (1.0 // 0) | string }},{{ (7 / 2) | string }}", .expected = "inf,inf,3.5" },
         // an integer's double is infinite when it does not round-trip, and
         // an integer result saturates
@@ -438,6 +441,7 @@ test "arithmetic is computed in doubles, // floors and % is fmod (v1.1.0)" {
     });
     try expectRaises(&.{
         "{{ 1 // 0 }}",
+        "{{ 7 % 0 }}",
         "{{ true + 1 }}",
         "{{ 1 - true }}",
         "{{ [1] + 1 }}",
@@ -594,4 +598,91 @@ test "a slice of input or a repeated input string stays input" {
     try std.testing.expectEqual(zigjinja.provenance.Part{ .len = 1, .input = false }, parts[1]);
     try std.testing.expectEqual(zigjinja.provenance.Part{ .len = 10, .input = true }, parts[2]);
     try std.testing.expectEqual(zigjinja.provenance.Part{ .len = 2, .input = false }, parts[3]);
+}
+
+test "strip takes Unicode whitespace and code points, and none (v1.1.1)" {
+    try expectRenders(&.{
+        .{ .source = "{% set s = '\u{3000}\u{00a0}hello\u{2003}\u{202f}' %}[{{ s|trim }}]|[{{ s.strip() }}]|[{{ s.lstrip() }}]|[{{ s.rstrip() }}]", .expected = "[hello]|[hello]|[hello\u{2003}\u{202f}]|[\u{3000}\u{a0}hello]" },
+        .{ .source = "{% set t = '\u{3001}hi\u{3002}' %}{% set u = '\u{3000}\u{3001}hi\u{3000}' %}{% set c = '\u{3000}' %}[{{ t|trim(c) }}]|[{{ u|trim(c) }}]|[{{ u.rstrip(chars=c) }}]", .expected = "[\u{3001}hi\u{3002}]|[\u{3001}hi]|[\u{3000}\u{3001}hi]" },
+        .{ .source = "{% set v = '\u{3000}hello\u{00a0}' %}[{{ v|trim(none) }}]|[{{ v|trim(chars=none) }}]|[{{ v.lstrip(none) }}]", .expected = "[hello]|[hello]|[hello\u{a0}]" },
+    });
+    try expectRaises(&.{
+        "{{ 'hello'.strip(123) }}",
+        "{{ 'xx'.lstrip('x', 'y') }}",
+        "{{ 'xx'.rstrip(foo='x') }}",
+    });
+}
+
+test "format fills {} placeholders, as llama.cpp's does" {
+    try expectRenders(&.{
+        .{ .source = "{{ 'a{}b{}' | format(1, 'x') }}", .expected = "a1bx" },
+    });
+}
+
+test "replace with a count of 0 replaces nothing (v1.1.1)" {
+    try expectRenders(&.{
+        .{ .source = "{{ 'hello world'|replace('world', 'llama', 0) }}|{{ 'abc'|replace('', '-', 0) }}|{{ 'banana'|replace('a', 'X', -1) }}|{{ 'hello world'.replace('world', 'llama', 0) }}", .expected = "hello world|abc|bXnXnX|hello world" },
+    });
+}
+
+test "a function is truthy and has no attributes (v1.1.1)" {
+    try expectRenders(&.{
+        .{ .source = "{% set p = {'type': 'array'} %}{{ 'yes' if p['items'] else 'no' }}|{{ p['items']['type'] is defined }}|{{ p.keys is defined }}|{{ p.default is defined }}|{{ 'y' if 'abc'.upper else 'n' }}|{{ 'abc'.upper.foo is defined }}", .expected = "yes|false|true|false|y|false" },
+        .{ .source = "{% macro mm() %}m{% endmacro %}{{ 'y' if mm else 'n' }}{{ mm is defined }}", .expected = "ytrue" },
+        // a macro kept in a variable is still that macro
+        .{ .source = "{% macro mm(x) %}m{{ x }}{% endmacro %}{% set f = mm %}{{ f(1) }}|{{ f(x=2) }}", .expected = "m1|m2" },
+    });
+}
+
+test "a macro is a defined function under strict undefined too (v1.1.1)" {
+    const allocator = std.testing.allocator;
+    var env = zigjinja.environment.Environment.init(allocator);
+    defer env.deinit();
+    env.llama_cpp_semantics = true;
+    env.undefined_behavior = .strict;
+    var rt = zigjinja.runtime.Runtime.init(&env, allocator);
+    defer rt.deinit();
+    var vars = std.StringHashMap(zigjinja.value.Value).init(allocator);
+    defer vars.deinit();
+    const out = try rt.renderString("{% macro mm() %}m{% endmacro %}{{ mm is defined }}|{{ 'y' if mm else 'n' }}|{{ missing is defined }}", vars, "llama");
+    defer allocator.free(out);
+    try std.testing.expectEqualStrings("true|y|false", out);
+}
+
+test "dict and namespace take a mapping or pairs before keywords (v1.1.1)" {
+    try expectRenders(&.{
+        .{ .source = "{% set d = {'a': 1, 'b': 2} %}{{ dict(d, c=3)|tojson }}|{{ dict(d, a=9)|tojson }}|{{ dict([['x', 1], ['y', 2]])|tojson }}|{{ dict(k='v')|tojson }}|{{ namespace(d, b=5).b }}", .expected = "{\"a\": 1, \"b\": 2, \"c\": 3}|{\"a\": 9, \"b\": 2}|{\"x\": 1, \"y\": 2}|{\"k\": \"v\"}|5" },
+    });
+    try expectRaises(&.{
+        "{{ dict([1, 2]) }}",
+        "{{ dict('ab') }}",
+        "{{ dict({'a': 1}, {'b': 2}) }}",
+        "{{ dict(none, a=1) }}",
+    });
+}
+
+test "a string of no parts is not input (v1.1.1)" {
+    const allocator = std.testing.allocator;
+    var env = zigjinja.environment.Environment.init(allocator);
+    defer env.deinit();
+    env.llama_cpp_semantics = true;
+    var record = zigjinja.provenance.Provenance.init(allocator);
+    defer record.deinit();
+    zigjinja.provenance.active = &record;
+    defer zigjinja.provenance.active = null;
+    var rt = zigjinja.runtime.Runtime.init(&env, allocator);
+    defer rt.deinit();
+    var vars = std.StringHashMap(zigjinja.value.Value).init(allocator);
+    defer vars.deinit();
+    try vars.put("x", .{ .string = try record.markInput("   ") });
+    try vars.put("y", .{ .string = try record.markInput("ab") });
+    const out = try rt.renderString("{{ (x|trim).replace('', 'R') }}|{{ y.replace('', '-') }}", vars, "llama");
+    defer allocator.free(out);
+    const text = try record.decode(out);
+    try std.testing.expectEqualStrings("R|-a-b-", text);
+    // "R" is built from a string of no parts: template text; "-a-b-" from input
+    const parts = record.partsOf(text).?;
+    try std.testing.expectEqual(@as(usize, 2), parts.len);
+    try std.testing.expectEqual(zigjinja.provenance.Part{ .len = 2, .input = false }, parts[0]);
+    try std.testing.expectEqual(zigjinja.provenance.Part{ .len = 5, .input = true }, parts[1]);
 }

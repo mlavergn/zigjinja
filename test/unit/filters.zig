@@ -468,7 +468,7 @@ test "filter sum adds floats, an attribute and a start, as Jinja2's" {
     try std.testing.expectEqualStrings("3.5|3|13|3", out);
 }
 
-test "filter int saturates a float and takes NaN as 0" {
+test "filter int saturates a float and takes NaN as the default 0" {
     const allocator = std.testing.allocator;
     const cases = [_]struct { in: f64, out: i64 }{
         .{ .in = std.math.nan(f64), .out = 0 },
@@ -661,19 +661,25 @@ test "filter escape" {
 test "filter round positive" {
     const allocator = std.testing.allocator;
 
-    // Test 2.7 rounds to 3 (default precision=0 returns integer)
+    // Test 2.7 rounds to 3.0: a float, as Python's `round(2.7, 0)` gives
     const input1 = value.Value{ .float = 2.7 };
     var result1 = try callFilter(filters.BuiltinFilters.round, allocator, input1, &[_]value.Value{});
     defer result1.deinit(allocator);
-    try std.testing.expect(result1 == .integer);
-    try std.testing.expect(result1.integer == 3);
+    try std.testing.expectEqual(value.Value{ .float = 3.0 }, result1);
 
     // Test 2.1 rounds to 2
     const input2 = value.Value{ .float = 2.1 };
     var result2 = try callFilter(filters.BuiltinFilters.round, allocator, input2, &[_]value.Value{});
     defer result2.deinit(allocator);
-    try std.testing.expect(result2 == .integer);
-    try std.testing.expect(result2.integer == 2);
+    try std.testing.expectEqual(value.Value{ .float = 2.0 }, result2);
+
+    // An exact tie goes to the even neighbour, and an integer stays one
+    var result3 = try callFilter(filters.BuiltinFilters.round, allocator, .{ .float = 2.5 }, &[_]value.Value{});
+    defer result3.deinit(allocator);
+    try std.testing.expectEqual(value.Value{ .float = 2.0 }, result3);
+    var result4 = try callFilter(filters.BuiltinFilters.round, allocator, .{ .integer = 7 }, &[_]value.Value{});
+    defer result4.deinit(allocator);
+    try std.testing.expectEqual(value.Value{ .integer = 7 }, result4);
 }
 
 test "filter round with precision" {
@@ -934,8 +940,8 @@ test "filter min with empty list" {
     const list_val = value.Value{ .list = list };
     const result = try callFilter(filters.BuiltinFilters.min, allocator, list_val, &[_]value.Value{});
 
-    // Empty list returns null
-    try std.testing.expect(result == .null);
+    // Empty list returns undefined, as Jinja2's does
+    try std.testing.expect(result == .undefined);
 }
 
 test "filter max with empty list" {
@@ -948,8 +954,8 @@ test "filter max with empty list" {
     const list_val = value.Value{ .list = list };
     const result = try callFilter(filters.BuiltinFilters.max, allocator, list_val, &[_]value.Value{});
 
-    // Empty list returns null
-    try std.testing.expect(result == .null);
+    // Empty list returns undefined, as Jinja2's does
+    try std.testing.expect(result == .undefined);
 }
 
 // ============================================================================
@@ -1363,7 +1369,7 @@ test "template filter round" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try std.testing.expectEqualStrings("4", result);
+    try std.testing.expectEqualStrings("4.0", result);
 }
 
 test "template filter int" {

@@ -77,9 +77,9 @@ test "split filter follows Python str.split semantics" {
 }
 
 test "string predicate methods support chat-template guards" {
-    try expectRender("true", "{{ '<tool_response>x'.startswith('<tool_response>') }}");
-    try expectRender("false", "{{ '<tool_response>x'.endswith('</tool_response>') }}");
-    try expectRender("false", "{{ 'abc'.startswith('', 4) }}");
+    try expectRender("True", "{{ '<tool_response>x'.startswith('<tool_response>') }}");
+    try expectRender("False", "{{ '<tool_response>x'.endswith('</tool_response>') }}");
+    try expectRender("False", "{{ 'abc'.startswith('', 4) }}");
 }
 
 test "mapping items method supports tuple loop targets" {
@@ -228,7 +228,7 @@ test "and and or return an operand" {
 }
 
 test "default replaces only undefined and none, unless boolean" {
-    try expectRender("[X][][false][0][X][X]", "[{{ missing | default('X') }}][{{ '' | default('X') }}][{{ false | default('X') }}][{{ 0 | default('X') }}][{{ none | default('X') }}][{{ '' | default('X', true) }}]");
+    try expectRender("[X][][False][0][X][X]", "[{{ missing | default('X') }}][{{ '' | default('X') }}][{{ false | default('X') }}][{{ 0 | default('X') }}][{{ none | default('X') }}][{{ '' | default('X', true) }}]");
 }
 
 test "selectattr and rejectattr apply their test" {

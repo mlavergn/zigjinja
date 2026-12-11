@@ -5,6 +5,7 @@ const value_mod = @import("value.zig");
 const exceptions = @import("exceptions.zig");
 const context = @import("context.zig");
 const environment = @import("environment.zig");
+const filters = @import("filters.zig");
 const time = @import("time.zig");
 const semantics = @import("semantics.zig");
 const types = @import("bytecode_types.zig");
@@ -911,15 +912,11 @@ pub const BytecodeVM = struct {
 
     inline fn executeFilterInt(self: *Self) anyerror!void {
         const val = self.stack.pop() orelse Value{ .null = {} };
-        const int_val: i64 = switch (val) {
-            .integer => |i| i,
-            .float => |f| value_mod.floatToInt(f),
-            .string => |s| std.fmt.parseInt(i64, s, 10) catch 0,
-            .boolean => |b| if (b) @as(i64, 1) else 0,
-            else => 0,
-        };
-        val.deinit(self.allocator);
-        try self.stack.append(self.allocator, Value{ .integer = int_val });
+        defer val.deinit(self.allocator);
+        // the filter itself, so `| int` reads a string as the AST path does
+        var no_kwargs = std.StringHashMap(Value).init(self.allocator);
+        const result = try filters.BuiltinFilters.int(self.allocator, val, &.{}, &no_kwargs, self.context, self.environment);
+        try self.stack.append(self.allocator, result);
     }
 
     inline fn executeFastFilterTwo(self: *Self, instr: Instruction) anyerror!void {
@@ -1699,16 +1696,7 @@ pub const BytecodeVM = struct {
     pub fn executeUnaryOp(self: *Self, val: Value, op: u32) !Value {
         return switch (op) {
             0 => try val.deepCopy(self.allocator), // PLUS (no-op)
-            1 => blk: {
-                // MINUS - negate number
-                if (val.toInteger()) |i| {
-                    break :blk Value{ .integer = -i };
-                } else if (val.toFloat()) |f| {
-                    break :blk Value{ .float = -f };
-                } else {
-                    break :blk Value{ .null = {} };
-                }
-            },
+            1 => try semantics.negate(val), // MINUS
             2 => Value{ .boolean = !(val.isTruthy() catch false) }, // NOT
             else => try val.deepCopy(self.allocator),
         };

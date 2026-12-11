@@ -502,3 +502,62 @@ test "regression - power operator" {
 
     try std.testing.expectEqualStrings("256", result);
 }
+
+test "regression - unary minus keeps a float's fraction on every path" {
+    const allocator = std.testing.allocator;
+    var env = zigjinja.environment.Environment.init(allocator);
+    defer env.deinit();
+    var rt = zigjinja.runtime.Runtime.init(&env, allocator);
+    defer rt.deinit();
+    var vars = std.StringHashMap(zigjinja.value.Value).init(allocator);
+    defer vars.deinit();
+
+    // a literal is folded by the optimizer, a variable runs on the VM, and the
+    // `for ... if` loop forces the AST interpreter
+    const body = "{{ -2.5 }}|{% set x = 2.5 %}{{ -x }}|{{ -(1.5) }}|{{ -0.5 * 2 }}|{{ -3 }}|{{ -true }}";
+    const ast = "{% for _ in [1] if true %}" ++ body ++ "{% endfor %}";
+    for ([_][]const u8{ body, ast }) |source| {
+        const out = try rt.renderString(source, vars, "negate");
+        defer allocator.free(out);
+        try std.testing.expectEqualStrings("-2.5|-2.5|-1.5|-1.0|-3|-1", out);
+    }
+    // Python's unary `-` takes no string, numeric or not
+    for ([_][]const u8{ "{{ -'3' }}", "{% set s = '3' %}{{ -s }}", "{% for _ in [1] if true %}{{ -'3' }}{% endfor %}" }) |source| {
+        try std.testing.expectError(error.TypeError, rt.renderString(source, vars, "negate"));
+    }
+}
+
+test "regression - values print as Jinja2 prints them, and as llama.cpp does under its semantics" {
+    const allocator = std.testing.allocator;
+    var vars = std.StringHashMap(zigjinja.value.Value).init(allocator);
+    defer vars.deinit();
+
+    // the bytecode path, the AST path (forced by `for ... if`) and constants
+    // the optimizer folds (`'x' ~ none ~ false`) all write Python's `str()`
+    const body = "{{ none }}|{{ true }}|{{ 3.0 }}|{{ [1, 'a', none, true, 2.5] }}|{{ {'a': none, 'b': \"it's\", 'c': 'x\\ny'} }}|{{ 'x' ~ none ~ false }}|{{ 1e16 }}|{{ [none] | join }}";
+    const expected = "None|True|3.0|[1, 'a', None, True, 2.5]|{'a': None, 'b': \"it's\", 'c': 'x\\ny'}|xNoneFalse|1e+16|None";
+    {
+        var env = zigjinja.environment.Environment.init(allocator);
+        defer env.deinit();
+        var rt = zigjinja.runtime.Runtime.init(&env, allocator);
+        defer rt.deinit();
+        for ([_][]const u8{ body, "{% for _ in [1] if true %}" ++ body ++ "{% endfor %}" }) |source| {
+            const out = try rt.renderString(source, vars, "python");
+            defer allocator.free(out);
+            try std.testing.expectEqualStrings(expected, out);
+        }
+    }
+    {
+        var env = zigjinja.environment.Environment.init(allocator);
+        defer env.deinit();
+        env.llama_cpp_semantics = true;
+        var rt = zigjinja.runtime.Runtime.init(&env, allocator);
+        defer rt.deinit();
+        // output keeps llama.cpp's form; `~` writes Python's there too
+        const out = try rt.renderString("{{ none }}|{{ true }}|{{ 3.0 }}|{{ 'x' ~ true }}", vars, "llama");
+        defer allocator.free(out);
+        try std.testing.expectEqualStrings("|true|3|xTrue", out);
+    }
+    // a render restores the thread's style, Python's outside any render
+    try std.testing.expectEqual(zigjinja.value.StringStyle.python, zigjinja.value.string_style);
+}

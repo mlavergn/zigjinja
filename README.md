@@ -4,7 +4,7 @@ Zig Jinja - A Jinja2 implementation in pure Zig
 
 **A high-performance, Jinja2-compatible template engine for Zig.**
 
-Zig Jinja implements the Jinja syntax and runtime features used by web templates, code generators, configuration tools, and Hugging Face chat templates. It is written in Zig 0.17.0, has no runtime dependencies beyond the Zig standard library, and exposes both AST and bytecode-backed rendering paths.
+Zig Jinja implements the Jinja syntax and runtime features used by web templates, code generators, configuration tools, and Hugging Face chat templates. It is written in Zig 0.17.1, has no runtime dependencies beyond the Zig standard library, and exposes both AST and bytecode-backed rendering paths.
 
 The project targets practical Jinja2 compatibility. Its unit and integration suites cover inheritance, includes, imports, macros, filters, tests, autoescaping, slicing, and production chat-template fixtures. Compatibility is not claimed for every Python/Jinja2 extension or edge case; consumers should test their own templates against both engines.
 
@@ -54,7 +54,7 @@ zig build bench-check -Doptimize=ReleaseFast
 
 ## Requirements
 
-- Zig 0.17.0 or later
+- Zig 0.17.1 or later
 - No runtime dependencies outside the Zig standard library
 - Python 3 and Jinja2 only for the cross-language benchmark
 
@@ -141,9 +141,11 @@ defer allocator.free(output);
 - a list, mapping, none or boolean concatenated to a string, given to a string filter, or passed to `string` reads as Python writes it (`{'k': 'v'}`, `None`, `True`)
 - `tojson` keeps a mapping's insertion order and takes Hugging Face's arguments
 - `sort`, `indent`, `map`, `join`, `select`, `reject`, `selectattr`, `rejectattr` and `unique` follow llama.cpp
-- `==` uses llama.cpp's equivalence rules; arithmetic is computed in doubles (an integer result saturates), `//` floors, `%` is C's `fmod`, strings order by bytes, and comparing other mixed types is an error
+- `==` uses llama.cpp's equivalence rules; arithmetic is computed in doubles (an integer result saturates), `//` floors, `%` takes the divisor's sign as Python's does, strings order by bytes, and comparing other mixed types is an error
 - `sum`, `dictsort` and `divisibleby` follow llama.cpp, and a `caller` can be kept and called after its block
-- a filter or method the value's type lacks is an error
+- `strip`, `trim`, `lstrip` and `rstrip` strip Unicode whitespace or the code points of `chars`, and `replace` with a count of 0 replaces nothing
+- a string iterates in `for` as its bytes
+- a filter or method the value's type lacks is an error; one it has, read as a member (`'abc'.upper`), is a function, as is a macro read as a variable, which can then be called
 - `namespace()` is one shared object, not a copy
 - a template, macro call chain or output value nested deeper than llama.cpp's limit of 128 levels is an error
 
@@ -280,6 +282,7 @@ See [test/README.md](test/README.md) for the complete test-step list, benchmark 
 
 ## Compatibility notes
 
+- Values print as Jinja2 prints them, with Python's `str()`: `{{ none }}` is `None`, `{{ true }}` is `True`, `{{ 3.0 }}` is `3.0`, and a list or mapping writes its strings quoted (`[1, 'a', None]`). With `llama_cpp_semantics` set, output keeps llama.cpp's form instead: none empty, booleans lower-case. `Value.toString` called outside a render writes Python's form; `jinja.value.string_style` selects the other.
 - `compile` selects bytecode when the template uses supported statements and falls back to AST execution for unsupported bytecode features.
 - Imports, includes, inheritance, filter blocks, dict literals, method calls, and some complex assignments currently use the AST path.
 - Chat templates render as llama.cpp's own engine renders them: all 68 templates in its `models/templates/`, over a fixed set of conversations, agree in text, errors and input marking (llamazig's `make jinja-diff`). Where llama.cpp departs from Jinja2 the engine follows Jinja2 unless a shipped template depends on the difference: `default` treats none as missing, as llama.cpp does, while `split()` with no separator splits on whitespace runs, as Python does.

@@ -514,6 +514,104 @@ test "dict global function returns empty dict" {
     try std.testing.expectEqual(@as(usize, 0), result.dict.map.count());
 }
 
+/// One `dict(first)` through the global, its result freed.
+///
+/// - `allocator`: The allocator under test; owns the result until it is freed.
+/// - `first`: The positional argument; borrowed.
+fn dictGlobalOnce(allocator: std.mem.Allocator, first: jinja.Value) !void {
+    var args = [_]jinja.Value{first};
+    const result = try jinja.utils.dictGlobal(allocator, &args, null, null);
+    result.deinit(allocator);
+}
+
+/// One `namespace(first)` through the global, its result freed.
+///
+/// - `allocator`: The allocator under test; owns the result until it is freed.
+/// - `first`: The positional argument; borrowed.
+fn namespaceGlobalOnce(allocator: std.mem.Allocator, first: jinja.Value) !void {
+    var args = [_]jinja.Value{first};
+    const result = try jinja.utils.namespaceGlobal(allocator, &args, null, null);
+    result.deinit(allocator);
+}
+
+test "dict and namespace globals keep integer keys and free cleanly when an allocation fails" {
+    const allocator = std.testing.allocator;
+
+    // a mapping whose key was written as an integer
+    const mapping = try allocator.create(jinja.value.Dict);
+    mapping.* = jinja.value.Dict.init(allocator);
+    const mapping_val: jinja.Value = .{ .dict = mapping };
+    defer mapping_val.deinit(allocator);
+    try mapping.set("1", .{ .string = try allocator.dupe(u8, "one") });
+    try mapping.setIntKey("1", 1);
+
+    // a list of one pair whose key is an integer
+    const pairs = try allocator.create(jinja.value.List);
+    pairs.* = jinja.value.List.init(allocator);
+    const pairs_val: jinja.Value = .{ .list = pairs };
+    defer pairs_val.deinit(allocator);
+    const pair = try allocator.create(jinja.value.List);
+    pair.* = jinja.value.List.init(allocator);
+    try pairs.items.append(allocator, .{ .list = pair });
+    try pair.items.append(allocator, .{ .integer = 2 });
+    try pair.items.append(allocator, .{ .string = try allocator.dupe(u8, "two") });
+
+    for ([_]jinja.Value{ mapping_val, pairs_val }, [_]i64{ 1, 2 }) |first, key| {
+        var args = [_]jinja.Value{first};
+        const result = try jinja.utils.dictGlobal(allocator, &args, null, null);
+        defer result.deinit(allocator);
+        var text: [20]u8 = undefined;
+        try std.testing.expectEqual(key, result.dict.intKey(try std.fmt.bufPrint(&text, "{d}", .{key})).?);
+
+        // the copy is owned by the result once bound, so a failure binding
+        // its integer key must not free it a second time
+        try std.testing.checkAllAllocationFailures(allocator, dictGlobalOnce, .{first});
+        try std.testing.checkAllAllocationFailures(allocator, namespaceGlobalOnce, .{first});
+    }
+}
+
+/// One `cycler(item, item)` and one `joiner('; ')`, their results checked and freed.
+///
+/// - `allocator`: The allocator under test; owns the results until they are freed.
+/// - `item`: The value cycled; borrowed.
+fn cyclerJoinerOnce(allocator: std.mem.Allocator, item: jinja.Value) !void {
+    var args = [_]jinja.Value{ item, item };
+    const cycler = try jinja.utils.cyclerGlobal(allocator, &args, null, null);
+    defer cycler.deinit(allocator);
+    try std.testing.expectEqual(@as(usize, 2), cycler.dict.get("_items").?.list.items.items.len);
+    var sep = [_]jinja.Value{.{ .string = "; " }};
+    const joiner = try jinja.utils.joinerGlobal(allocator, &sep, null, null);
+    defer joiner.deinit(allocator);
+    try std.testing.expectEqualStrings("; ", joiner.dict.get("_sep").?.string);
+}
+
+/// One `Namespace` filled and copied with `toDict`, everything freed.
+///
+/// - `allocator`: The allocator under test; owns the namespace and the copy.
+fn namespaceToDictOnce(allocator: std.mem.Allocator) !void {
+    var ns = jinja.utils.Namespace.init(allocator);
+    defer ns.deinit();
+    // a failed `set` leaves the value with the caller
+    const one: jinja.Value = .{ .string = try allocator.dupe(u8, "one") };
+    ns.set("a", one) catch |err| {
+        one.deinit(allocator);
+        return err;
+    };
+    try ns.set("b", .{ .integer = 2 });
+    const dict = try ns.toDict();
+    defer dict.deinit(allocator);
+    try std.testing.expectEqualStrings("one", dict.dict.get("a").?.string);
+}
+
+test "cycler, joiner and Namespace.toDict free cleanly when an allocation fails" {
+    const allocator = std.testing.allocator;
+    const item: jinja.Value = .{ .string = "x" };
+    try cyclerJoinerOnce(allocator, item);
+    try std.testing.checkAllAllocationFailures(allocator, cyclerJoinerOnce, .{item});
+    try namespaceToDictOnce(allocator);
+    try std.testing.checkAllAllocationFailures(allocator, namespaceToDictOnce, .{});
+}
+
 test "lipsum global function returns lorem ipsum text" {
     const allocator = std.testing.allocator;
 

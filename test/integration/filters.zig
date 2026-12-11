@@ -615,7 +615,7 @@ test "round filter default (0 precision)" {
     defer allocator.free(result);
 
     // Should be "4"
-    try std.testing.expectEqualStrings("4", result);
+    try std.testing.expectEqualStrings("4.0", result);
 }
 
 // ----------------------------------------------------------------------------
@@ -786,8 +786,8 @@ test "format filter with multiple arguments" {
     var vars = std.StringHashMap(context.Value).init(allocator);
     defer vars.deinit();
 
-    // Test format with placeholders
-    const source = "{{ 'Hello {}, you have {} messages' | format('World', 5) }}";
+    // Jinja2's `format` is Python's `%` operator
+    const source = "{{ 'Hello %s, you have %d messages' | format('World', 5) }}";
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
@@ -835,4 +835,170 @@ test "slice filter with count argument" {
 
     // Should produce groups of length ~3-4 each (10/3 = 3,3,4 or similar distribution)
     try std.testing.expect(result.len > 0);
+}
+
+// ----------------------------------------------------------------------------
+// Keyword arguments of built-in filters
+// ----------------------------------------------------------------------------
+
+/// Renders `source` with no variables, once as written and once inside a
+/// `for ... if` loop, which forces the AST path, and checks both agree.
+///
+/// - `allocator`: Allocator the result is drawn from.
+/// - `source`: The template.
+/// - Returns: The rendered text, owned by the caller.
+fn renderBothBackends(allocator: std.mem.Allocator, source: []const u8) ![]const u8 {
+    var env = zigjinja.environment.Environment.init(allocator);
+    defer env.deinit();
+    var rt = zigjinja.runtime.Runtime.init(&env, allocator);
+    defer rt.deinit();
+    var vars = std.StringHashMap(zigjinja.value.Value).init(allocator);
+    defer vars.deinit();
+
+    const out = try rt.renderString(source, vars, "keywords");
+    errdefer allocator.free(out);
+    const wrapped = try std.mem.concat(allocator, u8, &.{ "{% for _ in [1] if true %}", source, "{% endfor %}" });
+    defer allocator.free(wrapped);
+    const out_ast = try rt.renderString(wrapped, vars, "keywords-ast");
+    defer allocator.free(out_ast);
+    try std.testing.expectEqualStrings(out, out_ast);
+    return out;
+}
+
+test "built-in filters bind keyword arguments as Jinja2 does" {
+    const allocator = std.testing.allocator;
+    // expectations are Jinja2's output
+    const cases = [_]struct { source: []const u8, expected: []const u8 }{
+        .{ .source = "{{ 'abcdefghijklmnopqrstuvwxyz' | truncate(length=5) }}|{{ 'abcdefghijklmnopqrstuvwxyz' | truncate(end='!', length=6) }}", .expected = "ab...|abcde!" },
+        .{ .source = "{{ 3.14159 | round(precision=2) }}|{{ [1, 2] | join(d='-') }}|[{{ 'x' | center(width=5) }}]", .expected = "3.14|1-2|[  x  ]" },
+        .{ .source = "{{ [3, 1, 2] | sort(reverse=true) | join(',') }}|{{ [{'n': 'b'}, {'n': 'a'}] | sort(attribute='n') | map(attribute='n') | join }}", .expected = "3,2,1|ab" },
+        .{ .source = "{{ [{'n': 'x'}, {'m': 1}] | map(attribute='n', default='d') | join(',') }}", .expected = "x,d" },
+        .{ .source = "{% for k, v in {'b': 1, 'a': 2} | dictsort(reverse=true) %}{{ k }}{% endfor %}|{% for k, v in {'b': 1, 'a': 2} | dictsort(by='value', reverse=true) %}{{ k }}{% endfor %}", .expected = "ba|ab" },
+        .{ .source = "{{ none | default('d', boolean=true) }}|{{ '' | default(default_value='x', boolean=true) }}", .expected = "d|x" },
+        .{ .source = "{% for b in [1, 2, 3] | batch(linecount=2, fill_with=0) %}{{ b | join }};{% endfor %}", .expected = "12;30;" },
+        // a filter called as a function takes its input first
+        .{ .source = "{{ truncate('abcdefghijklmnopqrstuvwxyz', 5) }}|{{ truncate('abcdefghijklmnopqrstuvwxyz', length=5) }}", .expected = "ab...|ab..." },
+    };
+    for (cases) |case| {
+        const out = try renderBothBackends(allocator, case.source);
+        defer allocator.free(out);
+        try std.testing.expectEqualStrings(case.expected, out);
+    }
+}
+
+test "a filter's keyword form renders as its positional form" {
+    const allocator = std.testing.allocator;
+    const pairs = [_][2][]const u8{
+        .{ "{{ 'a b c d' | split(sep=' ', maxsplit=1) | join('|') }}", "{{ 'a b c d' | split(' ', 1) | join('|') }}" },
+        .{ "{{ [{'g': 1}, {'g': 1}, {'g': 2}] | groupby(attribute='g') | length }}", "{{ [{'g': 1}, {'g': 1}, {'g': 2}] | groupby('g') | length }}" },
+        .{ "{{ 'aaaa bbbb cccc' | wordwrap(width=5) }}", "{{ 'aaaa bbbb cccc' | wordwrap(5) }}" },
+        .{ "{{ [1, 2, 3] | slice(slices=2, fill_with=0) | list }}", "{{ [1, 2, 3] | slice(2, 0) | list }}" },
+        .{ "{{ 'hello' | replace(old='l', new='L') }}", "{{ 'hello' | replace('l', 'L') }}" },
+        .{ "{{ {'k': 1} | attr(name='k') }}", "{{ {'k': 1} | attr('k') }}" },
+    };
+    for (pairs) |pair| {
+        const by_name = try renderBothBackends(allocator, pair[0]);
+        defer allocator.free(by_name);
+        const by_position = try renderBothBackends(allocator, pair[1]);
+        defer allocator.free(by_position);
+        try std.testing.expectEqualStrings(by_position, by_name);
+    }
+}
+
+test "indent takes a width, first and blank as Jinja2 does" {
+    const allocator = std.testing.allocator;
+    const out = try renderBothBackends(allocator, "{{ 'a\n\nb' | indent(2) }}|{{ 'a\nb' | indent(width=2, first=true) }}|{{ 'a\n\nb' | indent('>', blank=true) }}");
+    defer allocator.free(out);
+    try std.testing.expectEqualStrings("a\n\n  b|  a\n  b|a\n>\n>b", out);
+}
+
+test "a filter parameter given twice, or required and skipped, raises" {
+    for ([_][]const u8{
+        "{{ 'x' | truncate(5, length=3) }}",
+        "{{ 'x' | int(0, default=1) }}",
+        "{{ [1] | batch(fill_with=0) | list }}",
+        "{{ [1] | join(',', d='-') }}",
+        "{{ 'x' | center(5, '') }}",
+    }) |source| {
+        try expectRaisesBothBackends(error.TypeError, source);
+    }
+}
+
+/// Checks `source` raises `expected` as written and inside a `for ... if`
+/// loop, which forces the AST path; `renderBothBackends` stops at the first.
+///
+/// - `expected`: The error both renders raise.
+/// - `source`: The template.
+fn expectRaisesBothBackends(expected: anyerror, source: []const u8) !void {
+    const allocator = std.testing.allocator;
+    try std.testing.expectError(expected, renderBothBackends(allocator, source));
+    const wrapped = try std.mem.concat(allocator, u8, &.{ "{% for _ in [1] if true %}", source, "{% endfor %}" });
+    defer allocator.free(wrapped);
+    try std.testing.expectError(expected, renderBothBackends(allocator, wrapped));
+}
+
+/// Checks each case renders its expected text on both backends.
+///
+/// - `cases`: The sources and Jinja2's output for each.
+fn expectRendersBothBackends(cases: []const [2][]const u8) !void {
+    const allocator = std.testing.allocator;
+    for (cases) |case| {
+        const out = try renderBothBackends(allocator, case[0]);
+        defer allocator.free(out);
+        try std.testing.expectEqualStrings(case[1], out);
+    }
+}
+
+test "sort, min and max order as Jinja2 does, and min and max copy" {
+    try expectRendersBothBackends(&.{
+        .{ "{{ [10, 9, 100] | sort | join(',') }}|{{ ['b', 'A', 'c'] | sort | join }}|{{ ['b', 'A', 'c'] | sort(case_sensitive=true) | join }}", "9,10,100|Abc|Abc" },
+        .{ "{{ ([{'v': 2}, {'v': 1}] | max(attribute='v')).v }}|{{ ([{'v': 2}, {'v': 1}] | min(attribute='v')).v }}", "2|1" },
+        .{ "{{ ['b', 'a'] | max }}|{{ ['b', 'A'] | min }}|{{ [3, 1.5, 2] | min }}|{{ [[1], [2]] | max | first }}|[{{ [] | max }}]", "b|A|1.5|2|[]" },
+        // a list held in a variable outlives the filter's input copy
+        .{ "{% set l = [{'v': 2}, {'v': 1}] %}{{ (l | max(attribute='v')).v }}", "2" },
+    });
+    // Python cannot order a mapping, or a number against a string
+    try expectRaisesBothBackends(error.TypeError, "{{ [{'v': 2}, {'v': 1}] | max }}");
+    try expectRaisesBothBackends(error.TypeError, "{{ [1, 'a'] | sort | join }}");
+}
+
+test "select and reject take a test, and map a filter" {
+    try expectRendersBothBackends(&.{
+        .{ "{{ [1, 2, 3, 4] | select('odd') | join }}|{{ [1, none, 2] | reject('none') | join }}|{{ [1, 2, 3, 4] | select('divisibleby', 2) | join }}|{{ [0, 1] | select | join }}", "13|12|24|1" },
+        .{ "{{ ['a', 'b'] | map('upper') | join }}|{{ ['aa', 'ba'] | map('replace', 'a', 'o') | join(',') }}|{{ [{'n': 'x'}, {}] | map(attribute='n', default='d') | join(',') }}", "AB|oo,bo|x,d" },
+    });
+    try expectRaisesBothBackends(error.RuntimeError, "{{ ['a'] | map('nosuchfilter') | list }}");
+    try expectRaisesBothBackends(error.RuntimeError, "{{ [1] | select('nosuchtest') | list }}");
+}
+
+test "format is Python's % operator" {
+    try expectRendersBothBackends(&.{
+        .{ "{{ '%s-%s' | format(1, 2) }}|{{ '%(name)s is %(age)d' | format(name='x', age=3) }}", "1-2|x is 3" },
+        .{ "[{{ '%5.2f|%-5d|%05d|%+d|%x|%#x|%o|%e' | format(3.14159, 42, 42, 5, 255, 255, 8, 1500000.0) }}]", "[ 3.14|42   |00042|+5|ff|0xff|10|1.500000e+06]" },
+        .{ "{{ '%g|%g|%g|%g|%g|%g|%.3g' | format(0.0001, 0.00001, 123456789.0, 100000.0, 1000000.0, 0.5, 9.9999) }}", "0.0001|1e-05|1.23457e+08|100000|1e+06|0.5|10" },
+        .{ "{{ '%.2s|%r|%c|%%|%05.1f' | format('abc', 'x', 65, 2.5) }}", "ab|'x'|A|%|002.5" },
+    });
+    // Python: not enough arguments, not all converted, a number required
+    try expectRaisesBothBackends(error.TypeError, "{{ '%s %s' | format(1) }}");
+    try expectRaisesBothBackends(error.TypeError, "{{ '%s' | format(1, 2) }}");
+    try expectRaisesBothBackends(error.TypeError, "{{ '%d' | format('x') }}");
+}
+
+test "reverse reverses a list's items, a string's code points and a mapping's keys" {
+    try expectRendersBothBackends(&.{
+        .{ "{{ [1, 2] | reverse | join(',') }}|{{ [1, 2] | reverse | first }}|{{ 'abc' | reverse }}|{{ 'h\u{e9}llo' | reverse }}|{{ {'a': 1, 'b': 2} | reverse | join }}|[{{ missing | reverse | join }}]", "2,1|2|cba|oll\u{e9}h|ba|[]" },
+        // the input list is copied, not reversed in place
+        .{ "{% set l = [1, 2] %}{% for x in l | reverse %}{{ x }}{% endfor %}|{{ l | join }}", "21|12" },
+    });
+    try expectRaisesBothBackends(error.TypeError, "{{ 5 | reverse }}");
+}
+
+test "int, float, round and unique follow Jinja2" {
+    try expectRendersBothBackends(&.{
+        .{ "{{ 'abc' | int(default=7) }}|{{ ' 42 ' | int }}|{{ '3.7' | int }}|{{ '1e3' | int }}|{{ '0x1A' | int(base=16) }}|{{ '0x1A' | int }}|{{ 'ff' | int(base=16) }}|{{ 'x' | int(default='n/a') }}", "7|42|3|1000|26|0|255|n/a" },
+        .{ "{{ 'abc' | float(default=1.5) }}|{{ ' 2.5 ' | float }}|{{ none | float(9) }}", "1.5|2.5|9" },
+        .{ "{{ 3.14159 | round(2) }}|{{ 3.14159 | round(2, 'floor') }}|{{ (2.6 | round) is float }}|{{ 3 | round is integer }}|{{ 2.5 | round }}|{{ 3.5 | round }}|{{ 1234.5 | round(-2) }}", "3.14|3.14|True|True|2.0|4.0|1200.0" },
+        .{ "{{ ['B', 'b', 'a', 'A'] | unique | join }}|{{ ['B', 'b'] | unique(case_sensitive=true) | join }}|{{ [{'n': 'X'}, {'n': 'x'}, {'n': 'y'}] | unique(attribute='n') | map(attribute='n') | join }}", "Ba|Bb|Xy" },
+    });
+    try expectRaisesBothBackends(error.RuntimeError, "{{ 1 | round(method='up') }}");
 }

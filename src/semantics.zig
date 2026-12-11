@@ -256,6 +256,22 @@ pub inline fn evalBinary(allocator: std.mem.Allocator, left: Value, right: Value
     };
 }
 
+/// Negates a value as Python's unary `-` does, for every execution backend
+/// and the optimizer alike: an integer (the most negative one wraps), a float
+/// with its fraction kept, a boolean as the integer it is.
+///
+/// - `value`: The operand, borrowed.
+/// - Returns: The negation; fails with `error.TypeError` for anything that is
+///   not a number, a numeric string included.
+pub fn negate(value: Value) exceptions.TemplateError!Value {
+    return switch (value) {
+        .integer => |number| .{ .integer = -%number },
+        .float => |number| .{ .float = -number },
+        .boolean => |flag| .{ .integer = -@as(i64, @intFromBool(flag)) },
+        else => exceptions.TemplateError.TypeError,
+    };
+}
+
 /// Builds an undefined value that remembers the name it stands for.
 ///
 /// - `allocator`: Allocator the name copy is drawn from.

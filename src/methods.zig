@@ -17,6 +17,7 @@ const std = @import("std");
 const value_mod = @import("value.zig");
 const provenance = @import("provenance.zig");
 const exceptions = @import("exceptions.zig");
+const llama_repr = @import("llama_repr.zig");
 
 /// A method call's arguments.
 pub const Args = struct {
@@ -274,63 +275,130 @@ pub const Methods = struct {
         };
     }
 
-    /// llama.cpp's `string::strip`: strips the first part, dropping it and moving
-    /// on to the next while it strips to nothing; the same from the end.
+    /// Python's `str.isspace()` of one code point, as llama.cpp tests it
+    /// (`is_unicode_whitespace`, string.cpp:210 @1579b0254).
+    ///
+    /// - `cp`: The code point.
+    /// - Returns: True for whitespace.
+    fn isUnicodeSpace(cp: u21) bool {
+        return (cp >= 0x0009 and cp <= 0x000D) or
+            (cp >= 0x001C and cp <= 0x0020) or
+            cp == 0x0085 or
+            cp == 0x00A0 or
+            cp == 0x1680 or
+            (cp >= 0x2000 and cp <= 0x200A) or
+            cp == 0x2028 or
+            cp == 0x2029 or
+            cp == 0x202F or
+            cp == 0x205F or
+            cp == 0x3000;
+    }
+
+    /// The code points of `chars`, a malformed byte skipped so it never
+    /// matches a raw byte of the input (`decode_utf8_cpts`, string.cpp:224
+    /// @1579b0254).
+    ///
+    /// - `allocator`: Allocator the list is drawn from.
+    /// - `chars`: The bytes to decode.
+    /// - Returns: The code points, owned by the caller.
+    fn decodeCodepoints(allocator: std.mem.Allocator, chars: []const u8) Error!std.ArrayList(u21) {
+        var cps: std.ArrayList(u21) = .empty;
+        errdefer cps.deinit(allocator);
+        var pos: usize = 0;
+        while (pos < chars.len) {
+            if (llama_repr.LlamaRepr.parseUtf8(chars, pos)) |cp| {
+                try cps.append(allocator, cp.cp);
+                pos += cp.len;
+            } else pos += 1;
+        }
+        return cps;
+    }
+
+    /// llama.cpp's `string::strip` (string.cpp:240 @1579b0254): over the whole
+    /// string, code point by code point, Python's whitespace or the code
+    /// points of `chars`; on the left it stops at the first malformed byte,
+    /// on the right a malformed byte is kept. Every part keeps the bytes of
+    /// it that remain, and a part left with none -- an empty one anywhere
+    /// included -- is dropped, so a string stripped to nothing has no parts.
+    ///
+    /// The arguments are checked as `string_strip_impl` checks them
+    /// (value.cpp:742 @1579b0254): `chars` is none or a string.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `input`: The string to strip; borrowed.
+    /// - `left`: Whether to strip the start.
+    /// - `right`: Whether to strip the end.
+    /// - `args`: The call's arguments: `chars`, positional or keyword.
+    /// - Returns: The stripped string, owned by the caller, its parts kept.
     fn strip(allocator: std.mem.Allocator, input: []const u8, left: bool, right: bool, args: Args) Error!value_mod.Value {
         const chars: ?[]const u8 = if (args.get("chars", 0)) |val| switch (val) {
             .undefined, .null => null,
             else => try stringArg(val),
         } else null;
-        const Span = struct { start: usize, end: usize, part: provenance.Part };
 
         var one: [1]provenance.Part = undefined;
         const parts = partsOf(input, &one);
-        var spans: std.ArrayList(Span) = .empty;
-        defer spans.deinit(allocator);
-        var at: usize = 0;
-        for (parts) |part| {
-            try spans.append(allocator, .{ .start = at, .end = at + part.len, .part = part });
-            at += part.len;
-        }
+        // a string of no parts strips to itself
+        if (parts.len == 0) return try same(allocator, input);
 
+        var char_cps: std.ArrayList(u21) = .empty;
+        defer char_cps.deinit(allocator);
+        if (chars) |c| char_cps = try decodeCodepoints(allocator, c);
+        const set: ?[]const u21 = if (chars != null) char_cps.items else null;
         const matches = struct {
-            fn f(set: ?[]const u8, c: u8) bool {
-                return if (set) |s| std.mem.findScalar(u8, s, c) != null else isSpace(c);
+            fn f(cps: ?[]const u21, cp: u21) bool {
+                const list = cps orelse return isUnicodeSpace(cp);
+                return std.mem.findScalar(u21, list, cp) != null;
             }
         }.f;
 
+        var start: usize = 0;
+        var end: usize = input.len;
         if (left) {
-            while (spans.items.len > 0) {
-                const span = &spans.items[0];
-                while (span.start < span.end and matches(chars, input[span.start])) span.start += 1;
-                if (span.start < span.end) break;
-                _ = spans.orderedRemove(0);
+            while (start < end) {
+                const cp = llama_repr.LlamaRepr.parseUtf8(input, start) orelse break;
+                if (!matches(set, cp.cp)) break;
+                start += cp.len;
             }
         }
         if (right) {
-            while (spans.items.len > 0) {
-                const span = &spans.items[spans.items.len - 1];
-                while (span.end > span.start and matches(chars, input[span.end - 1])) span.end -= 1;
-                if (span.end > span.start) break;
-                _ = spans.pop();
+            var new_end = start;
+            var pos = start;
+            while (pos < end) {
+                if (llama_repr.LlamaRepr.parseUtf8(input, pos)) |cp| {
+                    pos += cp.len;
+                    if (!matches(set, cp.cp)) new_end = pos;
+                } else {
+                    pos += 1;
+                    new_end = pos;
+                }
             }
-        }
-
-        // llama.cpp erases a part stripped empty: no parts, which output nothing
-        // and count as all input to whatever is built from them next
-        if (spans.items.len == 0) {
-            if (provenance.active) |record| return .{ .string = try record.mark("", &.{}) };
+            end = new_end;
         }
 
         var bytes: std.ArrayList(u8) = .empty;
         defer bytes.deinit(allocator);
         var out_parts: std.ArrayList(provenance.Part) = .empty;
         defer out_parts.deinit(allocator);
-        for (spans.items) |span| {
-            try bytes.appendSlice(allocator, input[span.start..span.end]);
-            var part = span.part;
-            part.len = span.end - span.start;
-            try out_parts.append(allocator, part);
+        var offset: usize = 0;
+        for (parts) |part| {
+            const part_start = offset;
+            const part_end = offset + part.len;
+            offset = part_end;
+            const keep_start = @max(part_start, start);
+            const keep_end = @min(part_end, end);
+            if (keep_start < keep_end) {
+                try bytes.appendSlice(allocator, input[keep_start..keep_end]);
+                var kept = part;
+                kept.len = keep_end - keep_start;
+                try out_parts.append(allocator, kept);
+            }
+        }
+
+        // no part left: a string of no parts, which outputs nothing and marks
+        // nothing built from it
+        if (out_parts.items.len == 0) {
+            if (provenance.active) |record| return .{ .string = try record.mark("", &.{}) };
         }
         return result(allocator, bytes.items, out_parts.items);
     }
@@ -412,15 +480,20 @@ pub const Methods = struct {
         if (args.pos.len < 2) return exceptions.TemplateError.TypeError;
         const old = try stringArg(args.pos[0]);
         const new = try stringArg(args.pos[1]);
+        var count: i64 = -1;
         if (args.pos.len > 2) switch (args.pos[2]) {
-            // llama.cpp implements no count.
-            .integer => |count| if (count > 0) return exceptions.TemplateError.RuntimeError,
+            // llama.cpp implements no positive count.
+            .integer => |n| {
+                if (n > 0) return exceptions.TemplateError.RuntimeError;
+                count = n;
+            },
             else => return exceptions.TemplateError.TypeError,
         };
 
         var out: std.ArrayList(u8) = .empty;
         defer out.deinit(allocator);
-        if (std.mem.eql(u8, old, new)) {
+        // a count of 0 replaces nothing (v1.1.1, value.cpp:881 @1579b0254)
+        if (count == 0 or std.mem.eql(u8, old, new)) {
             try out.appendSlice(allocator, input);
         } else if (old.len == 0) {
             try out.appendSlice(allocator, new);

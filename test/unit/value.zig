@@ -40,12 +40,23 @@ test "value toString for boolean" {
     const val_true = value.Value{ .boolean = true };
     const str_true = try val_true.toString(allocator);
     defer allocator.free(str_true);
-    try std.testing.expectEqualStrings("true", str_true);
+    try std.testing.expectEqualStrings("True", str_true);
 
     const val_false = value.Value{ .boolean = false };
     const str_false = try val_false.toString(allocator);
     defer allocator.free(str_false);
-    try std.testing.expectEqualStrings("false", str_false);
+    try std.testing.expectEqualStrings("False", str_false);
+
+    // llama.cpp's engine writes them lower-case, and none as nothing
+    const saved = zigjinja.value.string_style;
+    zigjinja.value.string_style = .llamaCpp;
+    defer zigjinja.value.string_style = saved;
+    const str_llama = try val_true.toString(allocator);
+    defer allocator.free(str_llama);
+    try std.testing.expectEqualStrings("true", str_llama);
+    const str_none = try (value.Value{ .null = {} }).toString(allocator);
+    defer allocator.free(str_none);
+    try std.testing.expectEqualStrings("", str_none);
 }
 
 test "value toString rejects a cyclic list" {
@@ -404,4 +415,38 @@ test "custom object - typeName" {
     defer val.deinit(allocator);
 
     try std.testing.expectEqualStrings("TestUser", custom.typeName());
+}
+
+/// One `deepCopy` of `source`, checked equal and freed.
+///
+/// - `allocator`: The allocator under test; owns the copy until it is freed.
+/// - `source`: The value copied; borrowed.
+fn deepCopyOnce(allocator: std.mem.Allocator, source: zigjinja.value.Value) !void {
+    const copy = try source.deepCopy(allocator);
+    defer copy.deinit(allocator);
+    try std.testing.expect(try copy.isEqual(source));
+    try std.testing.expectEqual(@as(i64, 7), copy.dict.intKey("k").?);
+}
+
+test "deepCopy of a nested list and dict frees what it copied when an allocation fails" {
+    const allocator = std.testing.allocator;
+
+    // {"k": ["a", {"n": "b"}]}, with "k" remembered as written
+    const inner = try allocator.create(zigjinja.value.Dict);
+    inner.* = zigjinja.value.Dict.init(allocator);
+    const inner_val: zigjinja.value.Value = .{ .dict = inner };
+    try inner.set("n", .{ .string = try allocator.dupe(u8, "b") });
+    const list = try allocator.create(zigjinja.value.List);
+    list.* = zigjinja.value.List.init(allocator);
+    try list.items.append(allocator, .{ .string = try allocator.dupe(u8, "a") });
+    try list.items.append(allocator, inner_val);
+    const outer = try allocator.create(zigjinja.value.Dict);
+    outer.* = zigjinja.value.Dict.init(allocator);
+    const source: zigjinja.value.Value = .{ .dict = outer };
+    defer source.deinit(allocator);
+    try outer.set("k", .{ .list = list });
+    try outer.setIntKey("k", 7);
+
+    try deepCopyOnce(allocator, source);
+    try std.testing.checkAllAllocationFailures(allocator, deepCopyOnce, .{source});
 }

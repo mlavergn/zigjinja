@@ -4,10 +4,12 @@
 //! two must not be tokenized alike: a control token the template wrote is
 //! meant, and one inside a message is an injection. llama.cpp's engine
 //! (`common/jinja/string.h`) answers this by carrying, on every string, a list
-//! of parts each flagged `is_input`, propagated through the operations that
-//! keep the input's bytes. This module is that scheme for zigjinja, and it
-//! follows llama.cpp's propagation rules so the two engines mark the same
-//! bytes.
+//! of parts each with a `mark`, propagated through the operations that keep
+//! the input's bytes. Since v1.1.1 the mark is a bit field whose `MARK_INPUT`
+//! bit is set on all input, other bits left to the caller; llama.cpp's chat
+//! code sets only that bit, so a part here is input or not. This module is
+//! that scheme for zigjinja, and it follows llama.cpp's propagation rules so
+//! the two engines mark the same bytes.
 //!
 //! # How a mark travels
 //!
@@ -150,13 +152,17 @@ pub const Provenance = struct {
     }
 
     /// Reports whether every part of `bytes` is input -- llama.cpp's
-    /// `all_parts_are_input`, which decides whether a derived string is
-    /// marked.
+    /// `common_mark() != 0` (string.cpp:116 @1579b0254), which decides
+    /// whether a derived string is marked. A string of no parts has no
+    /// common mark since v1.1.1, so is not input (v1.1.0's
+    /// `all_parts_are_input` held it was).
     ///
     /// - `bytes`: The string to look up.
-    /// - Returns: True when every part is input; false for an unmarked string.
+    /// - Returns: True when it has parts and every one is input; false for an
+    ///   unmarked string.
     pub fn allInput(self: *const Self, bytes: []const u8) bool {
         const parts = self.partsOf(bytes) orelse return false;
+        if (parts.len == 0) return false;
         for (parts) |part| if (!part.input) return false;
         return true;
     }
@@ -183,8 +189,10 @@ pub const Provenance = struct {
         return one;
     }
 
-    /// Marks `derived` input when every part of `source` is input, and otherwise
-    /// leaves it as it is: llama.cpp's `mark_input_based_on`.
+    /// Marks `derived` input when every part of `source` is input (`allInput`),
+    /// and otherwise leaves it as it is: llama.cpp's `mark_input_based_on`
+    /// (string.cpp:145 @1579b0254), which adds the bits common to all of
+    /// `source`'s parts, here the one input bit.
     ///
     /// - `derived`: The string built from `source`.
     /// - `source`: The string it was built from.

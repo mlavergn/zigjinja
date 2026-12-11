@@ -105,6 +105,63 @@ const appendOwnedCopy = support.appendOwnedCopy;
 const appendOwnedString = support.appendOwnedString;
 const deinitGroups = support.deinitGroups;
 
+/// The test named `name`: the environment's, which holds the builtins and any
+/// the caller registered, or a builtin when there is no environment.
+///
+/// - `env`: The environment, if any.
+/// - `name`: The test's name, as written.
+/// - Returns: The test, or null when none has that name.
+fn testNamed(env: ?*anyopaque, name: []const u8) ?tests_mod.TestFn {
+    if (env) |e| return @as(*environment_mod.Environment, @ptrCast(@alignCast(e))).getTestFn(name);
+    return tests_mod.BuiltinTestMap.get(name);
+}
+
+/// The filter named `name`: the environment's, which holds the builtins and
+/// any the caller registered, or a builtin when there is no environment.
+///
+/// - `env`: The environment, if any.
+/// - `name`: The filter's name, as written.
+/// - Returns: The filter, or null when none has that name.
+fn filterNamed(env: ?*anyopaque, name: []const u8) ?FilterFn {
+    if (env) |e| return @as(*environment_mod.Environment, @ptrCast(@alignCast(e))).getFilterFn(name);
+    return BuiltinFilterMap.get(name);
+}
+
+/// `select`/`reject` outside llama.cpp semantics: the items that pass the
+/// named test with its arguments, or that are truthy without one, or with
+/// `reject` the items that do not, as Jinja2's `select_or_reject` keeps them.
+///
+/// - `allocator`: Allocator the result is drawn from.
+/// - `val`: The list to filter.
+/// - `args`: An optional test name, then that test's arguments.
+/// - `ctx`: Passed to the test.
+/// - `env`: The environment the test is looked up in and passed.
+/// - `reject`: True to keep the items that fail.
+/// - Returns: A new list, owned by the caller; empty for none or undefined,
+///   a deep copy of any other non-list; fails with `error.TypeError` on a
+///   non-string test name and `error.RuntimeError` on an unknown one.
+fn selectOrReject(allocator: std.mem.Allocator, val: Value, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque, reject: bool) FilterError!Value {
+    const test_fn: ?tests_mod.TestFn = if (args.len == 0) null else switch (args[0]) {
+        .string => |name| testNamed(env, name) orelse return exceptions.TemplateError.RuntimeError,
+        else => return exceptions.TemplateError.TypeError,
+    };
+    const test_args = if (args.len > 0) args[1..] else args;
+    return switch (val) {
+        .list => |l| {
+            const result_list = try createList(allocator, l.items.items.len);
+            errdefer (Value{ .list = result_list }).deinit(allocator);
+            for (l.items.items) |item| {
+                const passes = if (test_fn) |f| f(item, test_args, ctx, env) else item.isTruthy() catch false;
+                if (passes != reject) try appendOwnedCopy(allocator, result_list, item);
+            }
+            return Value{ .list = result_list };
+        },
+        // Nothing to filter: llama.cpp's none and undefined give an empty list.
+        .null, .undefined => Value{ .list = try createList(allocator, 0) },
+        else => try val.deepCopy(allocator),
+    };
+}
+
 /// `selectattr(attr)` and `selectattr(attr, test, *args)`: whether `item`'s
 /// attribute is truthy, or passes the named built-in test with `args`. A
 /// missing attribute is undefined, as in Jinja2.
@@ -112,7 +169,7 @@ fn attributeMatches(item: Value, args: []const Value, ctx: ?*anyopaque, env: ?*a
     if (args.len == 0 or args[0] != .string) return exceptions.TemplateError.TypeError;
     if (args.len == 1) return attributeTruthy(item, args[0].string);
     if (args[1] != .string) return exceptions.TemplateError.TypeError;
-    const test_fn = tests_mod.BuiltinTestMap.get(args[1].string) orelse return exceptions.TemplateError.RuntimeError;
+    const test_fn = testNamed(env, args[1].string) orelse return exceptions.TemplateError.RuntimeError;
     const attr: Value = switch (item) {
         .dict => |dict| dict.get(args[0].string) orelse .{ .undefined = .{ .name = args[0].string, .behavior = .lenient } },
         else => .{ .undefined = .{ .name = args[0].string, .behavior = .lenient } },
@@ -324,6 +381,52 @@ pub inline fn getBuiltinFilter(name: []const u8) ?FilterFn {
 }
 
 /// Built-in filters, each a `FilterFn`.
+/// One parameter of a builtin filter: its Jinja2 name, and the value it takes
+/// when a later parameter is given and it is not, or null for one Jinja2
+/// requires.
+const FilterParam = struct {
+    /// Jinja2's name for the parameter.
+    name: []const u8,
+    /// The value an omitted parameter takes; null when it is required.
+    default: ?Value = null,
+};
+
+/// Binds a builtin filter's keyword arguments to the positions it reads, as
+/// Python binds a call: `truncate(end='!')` reads as `truncate(255, false,
+/// '!')`, a parameter skipped before the last one given taking its default.
+/// Keywords that name no parameter are left in `kwargs` for the filter.
+///
+/// - `slots`: Storage for the bound arguments, `params.len` long.
+/// - `args`: The positional arguments; borrowed, as is everything returned.
+/// - `kwargs`: The keyword arguments; borrowed.
+/// - `env`: The environment, if any; under `llama_cpp_semantics` nothing is bound.
+/// - `params`: The filter's parameters in Jinja2's order.
+/// - Returns: `args` when no keyword names an unfilled parameter, else the
+///   bound arguments in `slots`; fails with `error.TypeError` for a parameter
+///   given both by position and by keyword, or a required one skipped.
+fn bindKeywords(slots: []Value, args: []Value, kwargs: *const std.StringHashMap(Value), env: ?*anyopaque, comptime params: []const FilterParam) FilterError![]Value {
+    // llama.cpp's builtins bind their own arguments (`llamaArg`)
+    if (kwargs.count() == 0 or BuiltinFilters.llamaMode(env)) return args;
+    for (params[0..@min(args.len, params.len)]) |param| {
+        if (kwargs.contains(param.name)) return exceptions.TemplateError.TypeError;
+    }
+    if (args.len >= params.len) return args;
+
+    var bound = args.len;
+    for (params[args.len..], args.len..) |param, i| {
+        if (kwargs.get(param.name)) |given| {
+            slots[i] = given;
+            bound = i + 1;
+        }
+    }
+    if (bound == args.len) return args;
+    @memcpy(slots[0..args.len], args);
+    for (params[args.len..bound], args.len..) |param, i| {
+        if (!kwargs.contains(param.name)) slots[i] = param.default orelse return exceptions.TemplateError.TypeError;
+    }
+    return slots[0..bound];
+}
+
 pub const BuiltinFilters = struct {
     /// Return the absolute value of a number.
     ///
@@ -410,14 +513,15 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: The filter's input.
-    /// - `args`: `default_value`, then `boolean`.
-    /// - `kwargs`: `boolean`, which takes precedence over the positional one.
+    /// - `raw_args`: `default_value`, then `boolean`, by position.
+    /// - `kwargs`: The same by name; a keyword `boolean` takes precedence over the positional one.
     /// - `ctx`: Unused.
     /// - `env`: Unused.
     /// - Returns: A deep copy of the default (`''` when none is given) or of `val`, owned by the caller.
-    pub fn default(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+    pub fn default(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        var arg_slots: [2]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{ .{ .name = "default_value", .default = .{ .string = "" } }, .{ .name = "boolean", .default = .{ .boolean = false } } });
         _ = ctx;
-        _ = env;
 
         // `default(value, default_value='', boolean=false)`: only an undefined
         // value is replaced -- or, with `boolean`, any falsy one. None counts as
@@ -546,32 +650,76 @@ pub const BuiltinFilters = struct {
         return Value{ .integer = @intCast(len) };
     }
 
-    /// Reverse a string, byte by byte.
+    /// Reverse a sequence, as Jinja2's `reverse` does: a list's items, a
+    /// string's code points, a mapping's keys.
     ///
     /// - `allocator`: Allocator the result is drawn from.
-    /// - `val`: The filter's input, stringified; a list is stringified too, not reversed.
+    /// - `val`: The filter's input.
     /// - `args`: Unused.
     /// - `kwargs`: Unused.
     /// - `ctx`: Unused.
     /// - `env`: Unused.
-    /// - Returns: A new string, owned by the caller.
+    /// - Returns: A reversed list of copies, or a reversed string, owned by the caller; an empty list for undefined; fails with `error.TypeError` for a value that is no sequence.
     pub fn reverse(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = args;
         _ = kwargs;
         _ = ctx;
         _ = env;
 
-        const str = try val.toString(allocator);
-        defer allocator.free(str);
-
-        var result = try allocator.alloc(u8, str.len);
-        errdefer allocator.free(result);
-
-        for (str, 0..) |c, i| {
-            result[str.len - 1 - i] = c;
+        switch (val) {
+            .list => |l| {
+                const elements = l.items.items;
+                const result = try createList(allocator, elements.len);
+                errdefer (Value{ .list = result }).deinit(allocator);
+                var i = elements.len;
+                while (i > 0) {
+                    i -= 1;
+                    result.items.appendAssumeCapacity(try elements[i].deepCopy(allocator));
+                }
+                return .{ .list = result };
+            },
+            .dict => |d| {
+                const keys = d.map.keys();
+                const result = try createList(allocator, keys.len);
+                errdefer (Value{ .list = result }).deinit(allocator);
+                var i = keys.len;
+                while (i > 0) {
+                    i -= 1;
+                    result.items.appendAssumeCapacity(try d.keyValue(allocator, keys[i]));
+                }
+                return .{ .list = result };
+            },
+            .string => |text| return .{ .string = try reverseCodepoints(allocator, text) },
+            .markup => |markup| {
+                const content = try reverseCodepoints(allocator, markup.content);
+                errdefer allocator.free(content);
+                const reversed = try allocator.create(value_mod.Markup);
+                reversed.* = .{ .content = content };
+                return .{ .markup = reversed };
+            },
+            .undefined => return .{ .list = try createList(allocator, 0) },
+            else => return exceptions.TemplateError.TypeError,
         }
+    }
 
-        return Value{ .string = result };
+    /// A string with its code points in reverse order, as Python's `s[::-1]`
+    /// gives it; bytes of malformed UTF-8 are reversed one by one.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `text`: The string; borrowed.
+    /// - Returns: The reversed string, owned by the caller.
+    fn reverseCodepoints(allocator: std.mem.Allocator, text: []const u8) ![]u8 {
+        const result = try allocator.alloc(u8, text.len);
+        var read: usize = 0;
+        var write = text.len;
+        while (read < text.len) {
+            const len = std.unicode.utf8ByteSequenceLength(text[read]) catch 1;
+            const step = if (read + len <= text.len and std.unicode.utf8ValidateSlice(text[read .. read + len])) len else 1;
+            write -= step;
+            @memcpy(result[write .. write + step], text[read .. read + step]);
+            read += step;
+        }
+        return result;
     }
 
     /// Replace every occurrence of old with new.
@@ -580,15 +728,15 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: The filter's input, stringified.
-    /// - `args`: `old`, then `new`, both stringified.
-    /// - `kwargs`: Unused.
+    /// - `raw_args`: `old`, then `new`, both stringified.
+    /// - `kwargs`: `old` and `new` by name.
     /// - `ctx`: Unused.
     /// - `env`: Unused.
     /// - Returns: A new string, owned by the caller; a deep copy of `val` when fewer than two arguments are given.
-    pub fn replace(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
+    pub fn replace(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        var arg_slots: [2]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{ .{ .name = "old" }, .{ .name = "new" } });
         _ = ctx;
-        _ = env;
 
         if (args.len < 2) {
             return try val.deepCopy(allocator);
@@ -678,15 +826,15 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: The filter's input, stringified.
-    /// - `args`: `sep`, stringified, then `maxsplit` (negative means unlimited).
-    /// - `kwargs`: Unused.
+    /// - `raw_args`: `sep`, stringified, then `maxsplit` (negative means unlimited).
+    /// - `kwargs`: `sep` and `maxsplit` by name.
     /// - `ctx`: Unused.
     /// - `env`: Unused.
     /// - Returns: A list of owned strings, owned by the caller; fails with `error.TypeError` on an empty separator.
-    pub fn split(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
+    pub fn split(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        var arg_slots: [2]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{ .{ .name = "sep", .default = .{ .null = {} } }, .{ .name = "maxsplit", .default = .{ .integer = -1 } } });
         _ = ctx;
-        _ = env;
 
         const str = try val.toString(allocator);
         defer allocator.free(str);
@@ -843,15 +991,15 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: Dict to read from.
-    /// - `args`: Attribute name, stringified.
-    /// - `kwargs`: Unused.
+    /// - `raw_args`: Attribute name, stringified.
+    /// - `kwargs`: `name` (for `attr`) or `attribute` (for `groupby`) by name.
     /// - `ctx`: Unused.
     /// - `env`: Unused.
     /// - Returns: The attribute's value borrowed from `val`, not copied; none when `val` is not a dict or lacks the key; a deep copy of `val` when no name is given.
-    pub fn attr(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
+    pub fn attr(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        var arg_slots: [1]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{.{ .name = "name" }});
         _ = ctx;
-        _ = env;
 
         if (args.len == 0) {
             return try val.deepCopy(allocator);
@@ -875,23 +1023,26 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: The filter's input, stringified.
-    /// - `args`: `width`, clamped to `max_filter_width` (default the input's length), then a fill string whose first byte pads.
-    /// - `kwargs`: Unused.
+    /// - `raw_args`: `width`, clamped to `max_filter_width` (default 80), then a fill string of at least one byte, whose first byte pads.
+    /// - `kwargs`: `width` by name.
     /// - `ctx`: Unused.
     /// - `env`: Unused.
     /// - Returns: A new string, owned by the caller; the input unchanged when already as wide.
-    pub fn center(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
+    pub fn center(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        var arg_slots: [1]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{.{ .name = "width", .default = .{ .integer = 80 } }});
         _ = ctx;
-        _ = env;
 
         const str = try val.toString(allocator);
         defer allocator.free(str);
 
-        const raw_width = if (args.len > 0) (args[0].toInteger() orelse @as(i64, @intCast(str.len))) else @as(i64, @intCast(str.len));
+        const raw_width = if (args.len > 0) (args[0].toInteger() orelse 80) else 80;
         const width = std.math.clamp(raw_width, 0, max_filter_width);
-        const fillchar = if (args.len > 1) (try args[1].toString(allocator))[0] else ' ';
-        if (args.len > 1) allocator.free(try args[1].toString(allocator));
+        const fill = if (args.len > 1) try args[1].toString(allocator) else null;
+        defer if (fill) |f| allocator.free(f);
+        // Python's `str.center` takes exactly one fill character
+        if (fill) |f| if (f.len == 0) return exceptions.TemplateError.TypeError;
+        const fillchar: u8 = if (fill) |f| f[0] else ' ';
 
         if (width <= @as(i64, @intCast(str.len))) {
             return Value{ .string = try allocator.dupe(u8, str) };
@@ -964,20 +1115,92 @@ pub const BuiltinFilters = struct {
         return escape(allocator, val, args, kwargs, ctx, env);
     }
 
-    /// String formatting (simple version - supports `{}` placeholders).
+    /// Formats a string as Jinja2's `format` does, with Python's `%`
+    /// operator: `value % args`, or `value % kwargs` for `%(name)s`.
+    /// Under `llama_cpp_semantics` it is llama.cpp's, which fills `{}`
+    /// placeholders in order.
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: Format string, stringified.
-    /// - `args`: Values for the placeholders in order, each stringified.
-    /// - `kwargs`: Unused.
+    /// - `args`: Values for the conversions, in order.
+    /// - `kwargs`: Values for `%(name)` conversions; not with `args`.
     /// - `ctx`: Unused.
-    /// - `env`: Unused.
-    /// - Returns: A new string, owned by the caller; a placeholder past the last argument expands to nothing.
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's `{}` placeholders.
+    /// - Returns: A new string, owned by the caller; fails with `error.TypeError` when the arguments do not match the conversions, as Python's `%` does.
     pub fn format(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
         _ = ctx;
-        _ = env;
+        if (llamaMode(env)) return formatBraces(allocator, val, args);
+        if (args.len > 0 and kwargs.count() > 0) return exceptions.TemplateError.TypeError;
 
+        const format_str = try val.toString(allocator);
+        defer allocator.free(format_str);
+        var result = std.ArrayList(u8).empty;
+        defer result.deinit(allocator);
+        try result.ensureTotalCapacity(allocator, format_str.len);
+
+        var next_arg: usize = 0;
+        var i: usize = 0;
+        while (i < format_str.len) {
+            const c = format_str[i];
+            i += 1;
+            if (c != '%') {
+                try result.append(allocator, c);
+                continue;
+            }
+            if (i >= format_str.len) return exceptions.TemplateError.TypeError;
+
+            // %(name) takes its value from the keyword arguments
+            var named: ?Value = null;
+            if (format_str[i] == '(') {
+                const close = std.mem.findScalarPos(u8, format_str, i, ')') orelse return exceptions.TemplateError.TypeError;
+                named = kwargs.get(format_str[i + 1 .. close]) orelse return exceptions.TemplateError.TypeError;
+                i = close + 1;
+            }
+            var spec: PrintfSpec = .{};
+            while (i < format_str.len) : (i += 1) switch (format_str[i]) {
+                '-' => spec.left = true,
+                '+' => spec.plus = true,
+                ' ' => spec.space = true,
+                '0' => spec.zero = true,
+                '#' => spec.alternate = true,
+                else => break,
+            };
+            while (i < format_str.len and std.ascii.isDigit(format_str[i])) : (i += 1) spec.width = spec.width * 10 + (format_str[i] - '0');
+            if (i < format_str.len and format_str[i] == '.') {
+                i += 1;
+                var precision: usize = 0;
+                while (i < format_str.len and std.ascii.isDigit(format_str[i])) : (i += 1) precision = precision * 10 + (format_str[i] - '0');
+                spec.precision = precision;
+            }
+            if (i >= format_str.len) return exceptions.TemplateError.TypeError;
+            const conversion = format_str[i];
+            i += 1;
+            if (conversion == '%') {
+                try result.append(allocator, '%');
+                continue;
+            }
+
+            const arg = named orelse blk: {
+                if (kwargs.count() > 0 or next_arg >= args.len) return exceptions.TemplateError.TypeError;
+                next_arg += 1;
+                break :blk args[next_arg - 1];
+            };
+            try appendPrintf(allocator, &result, arg, conversion, spec);
+        }
+        // Python: "not all arguments converted during string formatting"
+        if (next_arg < args.len) return exceptions.TemplateError.TypeError;
+
+        return Value{ .string = try result.toOwnedSlice(allocator) };
+    }
+
+    /// llama.cpp's `format` (value.cpp:903 @1579b0254): each `{}` takes the
+    /// next argument, stringified.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: Format string, stringified.
+    /// - `args`: Values for the placeholders in order.
+    /// - Returns: A new string, owned by the caller; a placeholder past the last argument expands to nothing.
+    fn formatBraces(allocator: std.mem.Allocator, val: Value, args: []Value) !Value {
         const format_str = try val.toString(allocator);
         defer allocator.free(format_str);
 
@@ -1006,49 +1229,222 @@ pub const BuiltinFilters = struct {
         return Value{ .string = try result.toOwnedSlice(allocator) };
     }
 
-    /// Indent every line after the first with a prefix.
+    /// One `%` conversion's flags, width and precision.
+    const PrintfSpec = struct {
+        /// `-`: pad on the right.
+        left: bool = false,
+        /// `+`: sign positive numbers.
+        plus: bool = false,
+        /// ` `: a space before positive numbers.
+        space: bool = false,
+        /// `0`: pad numbers with zeros after the sign.
+        zero: bool = false,
+        /// `#`: `0x`/`0o` prefixes, trailing zeros kept by `g`.
+        alternate: bool = false,
+        /// Minimum field width.
+        width: usize = 0,
+        /// Digits after the point, or a string's maximum length.
+        precision: ?usize = null,
+    };
+
+    /// Appends `arg` converted as Python's `%` converts it.
+    ///
+    /// - `allocator`: Allocator `result` grows from.
+    /// - `result`: The output.
+    /// - `arg`: The value to convert; borrowed.
+    /// - `conversion`: The conversion character (`s`, `d`, `f`, ...).
+    /// - `spec`: Its flags, width and precision.
+    /// - Returns: Nothing; fails with `error.TypeError` for a value the conversion does not take, or an unknown conversion.
+    fn appendPrintf(allocator: std.mem.Allocator, result: *std.ArrayList(u8), arg: Value, conversion: u8, spec: PrintfSpec) !void {
+        var body = std.ArrayList(u8).empty;
+        defer body.deinit(allocator);
+        var negative = false;
+        var numeric = true;
+        var prefix: []const u8 = "";
+        switch (conversion) {
+            's', 'r' => {
+                numeric = false;
+                const text = try arg.toString(allocator);
+                defer allocator.free(text);
+                const quoted = conversion == 'r' and (arg == .string or arg == .markup);
+                if (quoted) try body.append(allocator, '\'');
+                try body.appendSlice(allocator, text);
+                if (quoted) try body.append(allocator, '\'');
+                if (spec.precision) |p| if (body.items.len > p) body.shrinkRetainingCapacity(p);
+            },
+            'c' => {
+                numeric = false;
+                switch (arg) {
+                    .integer => |code| {
+                        const cp = std.math.cast(u21, code) orelse return exceptions.TemplateError.TypeError;
+                        var buf: [4]u8 = undefined;
+                        const len = std.unicode.utf8Encode(cp, &buf) catch return exceptions.TemplateError.TypeError;
+                        try body.appendSlice(allocator, buf[0..len]);
+                    },
+                    .string => |text| {
+                        if (std.unicode.utf8CountCodepoints(text) catch 0 != 1) return exceptions.TemplateError.TypeError;
+                        try body.appendSlice(allocator, text);
+                    },
+                    else => return exceptions.TemplateError.TypeError,
+                }
+            },
+            'd', 'i', 'u', 'x', 'X', 'o' => {
+                const n: i64 = switch (arg) {
+                    .integer => |n| n,
+                    .boolean => |b| @intFromBool(b),
+                    .float => |f| if (std.math.isFinite(f)) value_mod.floatToInt(@trunc(f)) else return exceptions.TemplateError.TypeError,
+                    else => return exceptions.TemplateError.TypeError,
+                };
+                negative = n < 0;
+                const magnitude = @abs(n);
+                switch (conversion) {
+                    'x' => try body.print(allocator, "{x}", .{magnitude}),
+                    'X' => try body.print(allocator, "{X}", .{magnitude}),
+                    'o' => try body.print(allocator, "{o}", .{magnitude}),
+                    else => try body.print(allocator, "{d}", .{magnitude}),
+                }
+                if (spec.alternate) prefix = switch (conversion) {
+                    'x' => "0x",
+                    'X' => "0X",
+                    'o' => "0o",
+                    else => "",
+                };
+                if (spec.precision) |p| while (body.items.len < p) try body.insert(allocator, 0, '0');
+            },
+            'f', 'F', 'e', 'E', 'g', 'G' => {
+                const f: f64 = switch (arg) {
+                    .integer => |n| @floatFromInt(n),
+                    .float => |f| f,
+                    .boolean => |b| if (b) 1 else 0,
+                    else => return exceptions.TemplateError.TypeError,
+                };
+                negative = std.math.signbit(f) and !std.math.isNan(f);
+                try appendFloat(allocator, &body, @abs(f), conversion, spec.precision orelse 6, spec.alternate);
+            },
+            else => return exceptions.TemplateError.TypeError,
+        }
+
+        const sign: []const u8 = if (!numeric) "" else if (negative) "-" else if (spec.plus) "+" else if (spec.space) " " else "";
+        const len = sign.len + prefix.len + body.items.len;
+        const pad = if (spec.width > len) spec.width - len else 0;
+        if (!spec.left and !(spec.zero and numeric)) try result.appendNTimes(allocator, ' ', pad);
+        try result.appendSlice(allocator, sign);
+        try result.appendSlice(allocator, prefix);
+        if (!spec.left and spec.zero and numeric) try result.appendNTimes(allocator, '0', pad);
+        try result.appendSlice(allocator, body.items);
+        if (spec.left) try result.appendNTimes(allocator, ' ', pad);
+    }
+
+    /// Appends a non-negative float as Python's `%f`, `%e` or `%g` writes it:
+    /// `inf` and `nan` as words, an exponent signed and at least two digits.
+    ///
+    /// - `allocator`: Allocator `body` grows from.
+    /// - `body`: The output.
+    /// - `f`: The magnitude; its sign is written by the caller.
+    /// - `conversion`: `f`, `F`, `e`, `E`, `g` or `G`.
+    /// - `precision`: Digits after the point (`f`, `e`) or significant digits (`g`).
+    /// - `alternate`: Whether `g` keeps trailing zeros.
+    /// - Returns: Nothing; fails only on allocation.
+    fn appendFloat(allocator: std.mem.Allocator, body: *std.ArrayList(u8), f: f64, conversion: u8, precision: usize, alternate: bool) !void {
+        const capital = std.ascii.isUpper(conversion);
+        if (std.math.isInf(f) or std.math.isNan(f)) {
+            const word: []const u8 = if (std.math.isNan(f)) "nan" else "inf";
+            for (word) |c| try body.append(allocator, if (capital) std.ascii.toUpper(c) else c);
+            return;
+        }
+        const kind = std.ascii.toLower(conversion);
+        if (kind == 'f') return body.print(allocator, "{d:.[1]}", .{ f, @min(precision, 100) });
+        if (kind == 'e') return appendScientific(allocator, body, f, @min(precision, 100), capital);
+
+        // %g: scientific when the exponent is below -4 or not below the precision
+        const significant = @max(@min(precision, 100), 1);
+        var exponent: i64 = if (f == 0) 0 else @intFromFloat(@floor(std.math.log10(f)));
+        // rounding to `significant` digits can carry into the next power of ten
+        var probe: [128]u8 = undefined;
+        const rounded = std.fmt.bufPrint(&probe, "{e:.[1]}", .{ f, significant - 1 }) catch "";
+        if (std.mem.findScalar(u8, rounded, 'e')) |at| exponent = std.fmt.parseInt(i64, rounded[at + 1 ..], 10) catch exponent;
+        const start = body.items.len;
+        if (exponent < -4 or exponent >= @as(i64, @intCast(significant))) {
+            try appendScientific(allocator, body, f, significant - 1, capital);
+        } else {
+            try body.print(allocator, "{d:.[1]}", .{ f, @as(usize, @intCast(@as(i64, @intCast(significant)) - 1 - exponent)) });
+        }
+        if (alternate) return;
+        // strip trailing zeros of the fraction, and a point left bare
+        const text = body.items[start..];
+        const mantissa_end = std.mem.findAny(u8, text, "eE") orelse text.len;
+        if (std.mem.findScalar(u8, text[0..mantissa_end], '.') == null) return;
+        var cut = mantissa_end;
+        while (cut > 0 and text[cut - 1] == '0') cut -= 1;
+        if (cut > 0 and text[cut - 1] == '.') cut -= 1;
+        const tail_len = text.len - mantissa_end;
+        std.mem.copyForwards(u8, body.items[start + cut ..], text[mantissa_end..]);
+        body.shrinkRetainingCapacity(start + cut + tail_len);
+    }
+
+    /// Appends a non-negative float in Python's `%e` form, `1.500000e+06`.
+    ///
+    /// - `allocator`: Allocator `body` grows from.
+    /// - `body`: The output.
+    /// - `f`: The magnitude.
+    /// - `precision`: Digits after the point.
+    /// - `capital`: Whether the exponent marker is `E`.
+    /// - Returns: Nothing; fails only on allocation.
+    fn appendScientific(allocator: std.mem.Allocator, body: *std.ArrayList(u8), f: f64, precision: usize, capital: bool) !void {
+        const start = body.items.len;
+        try body.print(allocator, "{e:.[1]}", .{ f, precision });
+        // Zig writes `1.5e6`; Python signs the exponent and gives it two digits
+        const at = start + (std.mem.findScalar(u8, body.items[start..], 'e') orelse return);
+        const exponent = std.fmt.parseInt(i64, body.items[at + 1 ..], 10) catch 0;
+        body.shrinkRetainingCapacity(at);
+        try body.print(allocator, "{c}{c}{d:0>2}", .{ @as(u8, if (capital) 'E' else 'e'), @as(u8, if (exponent < 0) '-' else '+'), @abs(exponent) });
+    }
+
+    /// Indent every non-empty line after the first with a prefix, as Jinja2's
+    /// `do_indent` does: blank lines too with `blank`, the first too with `first`.
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: The filter's input, stringified.
-    /// - `args`: Prefix, stringified (default four spaces); under llama.cpp semantics `width`, `first`, `blank`.
-    /// - `kwargs`: Used only under llama.cpp semantics: `width`, `first`, `blank`.
+    /// - `raw_args`: `width`, a prefix string or a count of spaces (default 4), `first`, then `blank`, as Jinja2 takes them; under llama.cpp semantics llama.cpp's `width`, `first`, `blank`.
+    /// - `kwargs`: The same by name.
     /// - `ctx`: Unused.
     /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's behaviour.
     /// - Returns: A new string, owned by the caller.
-    pub fn indent(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        if (llamaMode(env)) return indentLlama(allocator, val, args, kwargs);
+    pub fn indent(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        if (llamaMode(env)) return indentLlama(allocator, val, raw_args, kwargs);
+        var arg_slots: [3]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{ .{ .name = "width", .default = .{ .integer = 4 } }, .{ .name = "first", .default = .{ .boolean = false } }, .{ .name = "blank", .default = .{ .boolean = false } } });
         _ = ctx;
 
         const str = try val.toString(allocator);
         defer allocator.free(str);
 
-        const prefix_str = if (args.len > 0) (try args[0].toString(allocator)) else "    ";
-        defer if (args.len > 0) allocator.free(prefix_str);
-        const prefix = if (args.len > 0) prefix_str else "    ";
+        // `width` is a prefix string or a count of spaces, as in Jinja2
+        var prefix: std.ArrayList(u8) = .empty;
+        defer prefix.deinit(allocator);
+        const width: Value = if (args.len > 0) args[0] else .{ .integer = 4 };
+        switch (width) {
+            .string => |text| try prefix.appendSlice(allocator, text),
+            .markup => |markup| try prefix.appendSlice(allocator, markup.content),
+            else => {
+                const spaces = width.toInteger() orelse return exceptions.TemplateError.TypeError;
+                try prefix.appendNTimes(allocator, ' ', @intCast(std.math.clamp(spaces, 0, max_filter_width)));
+            },
+        }
+        const indent_first = args.len > 1 and try args[1].isTruthy();
+        const blank = args.len > 2 and try args[2].isTruthy();
 
+        // Jinja2's `do_indent`: every line after the first gets the prefix,
+        // an empty one only with `blank`, the first only with `first`.
         var result = std.ArrayList(u8).empty;
         defer result.deinit(allocator);
-
-        var line_start: usize = 0;
-        var is_first_line = true;
-
-        for (str, 0..) |c, i| {
-            if (c == '\n') {
-                if (!is_first_line) {
-                    try result.appendSlice(allocator, prefix);
-                }
-                try result.appendSlice(allocator, str[line_start .. i + 1]);
-                line_start = i + 1;
-                is_first_line = false;
-            }
-        }
-
-        // Last line
-        if (line_start < str.len) {
-            if (!is_first_line) {
-                try result.appendSlice(allocator, prefix);
-            }
-            try result.appendSlice(allocator, str[line_start..]);
+        if (indent_first) try result.appendSlice(allocator, prefix.items);
+        var lines = std.mem.splitScalar(u8, str, '\n');
+        try result.appendSlice(allocator, lines.first());
+        while (lines.next()) |line| {
+            try result.append(allocator, '\n');
+            if (blank or line.len > 0) try result.appendSlice(allocator, prefix.items);
+            try result.appendSlice(allocator, line);
         }
 
         return Value{ .string = try result.toOwnedSlice(allocator) };
@@ -1058,14 +1454,16 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: List whose items are stringified.
-    /// - `args`: Separator, stringified (default empty); under llama.cpp semantics `d`, `attribute`.
-    /// - `kwargs`: Used only under llama.cpp semantics: `d`, `attribute`.
+    /// - `raw_args`: Separator `d`, stringified (default empty); under llama.cpp semantics `d`, `attribute`.
+    /// - `kwargs`: `d` by name; under llama.cpp semantics `d` and `attribute`.
     /// - `ctx`: Unused.
     /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's behaviour.
     /// - Returns: A new string, owned by the caller; a non-list comes back stringified.
-    pub fn join(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+    pub fn join(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = ctx;
-        if (llamaMode(env) and val == .list) return joinLlama(allocator, val, args, kwargs);
+        if (llamaMode(env) and val == .list) return joinLlama(allocator, val, raw_args, kwargs);
+        var arg_slots: [1]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{.{ .name = "d", .default = .{ .string = "" } }});
 
         const separator_str = if (args.len > 0) (try args[0].toString(allocator)) else "";
         defer if (args.len > 0) allocator.free(separator_str);
@@ -1222,20 +1620,20 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: The filter's input, stringified.
-    /// - `args`: `length` (default the input's length, clamped between the suffix length and `max_filter_width`), `killwords`, then the suffix (default `...`).
-    /// - `kwargs`: Unused.
+    /// - `raw_args`: `length` (default 255, clamped between the suffix length and `max_filter_width`), `killwords`, then the suffix `end` (default `...`).
+    /// - `kwargs`: `length`, `killwords` and `end` by name.
     /// - `ctx`: Unused.
     /// - `env`: Unused.
     /// - Returns: A new string, owned by the caller; the input unchanged when it already fits.
-    pub fn truncate(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
+    pub fn truncate(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        var arg_slots: [3]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{ .{ .name = "length", .default = .{ .integer = 255 } }, .{ .name = "killwords", .default = .{ .boolean = false } }, .{ .name = "end", .default = .{ .string = "..." } } });
         _ = ctx;
-        _ = env;
 
         const str = try val.toString(allocator);
         defer allocator.free(str);
 
-        const raw_max_length = if (args.len > 0) (args[0].toInteger() orelse @as(i64, @intCast(str.len))) else @as(i64, @intCast(str.len));
+        const raw_max_length = if (args.len > 0) (args[0].toInteger() orelse 255) else 255;
         const killwords = if (args.len > 1) (args[1].toBoolean() catch false) else false;
         const end_str_val = if (args.len > 2) (try args[2].toString(allocator)) else "...";
         defer if (args.len > 2) allocator.free(end_str_val);
@@ -1420,15 +1818,15 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: The filter's input, stringified.
-    /// - `args`: `width`, clamped to 1..`max_filter_width` (default 79), then `break_long_words`, read and ignored.
-    /// - `kwargs`: Unused.
+    /// - `raw_args`: `width`, clamped to 1..`max_filter_width` (default 79), then `break_long_words`, read and ignored.
+    /// - `kwargs`: `width` and `break_long_words` by name.
     /// - `ctx`: Unused.
     /// - `env`: Unused.
     /// - Returns: A new string, owned by the caller; whitespace runs collapse to single spaces or line breaks.
-    pub fn wordwrap(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
+    pub fn wordwrap(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        var arg_slots: [2]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{ .{ .name = "width", .default = .{ .integer = 79 } }, .{ .name = "break_long_words", .default = .{ .boolean = true } } });
         _ = ctx;
-        _ = env;
 
         const str = try val.toString(allocator);
         defer allocator.free(str);
@@ -1538,15 +1936,15 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: List to batch.
-    /// - `args`: `linecount`, clamped to 1..`max_filter_width` (default 1), then `fill_with` (default none).
-    /// - `kwargs`: Unused.
+    /// - `raw_args`: `linecount`, clamped to 1..`max_filter_width` (default 1), then `fill_with` (default none).
+    /// - `kwargs`: `linecount` and `fill_with` by name.
     /// - `ctx`: Unused.
     /// - `env`: Unused.
     /// - Returns: A list of lists, owned by the caller; a non-list comes back as a one-item list.
-    pub fn batch(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
+    pub fn batch(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        var arg_slots: [2]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{ .{ .name = "linecount" }, .{ .name = "fill_with", .default = .{ .null = {} } } });
         _ = ctx;
-        _ = env;
 
         const raw_batch_size = if (args.len > 0) (args[0].toInteger() orelse 1) else 1;
         const batch_size: usize = @intCast(std.math.clamp(raw_batch_size, 1, max_filter_width));
@@ -1703,39 +2101,45 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Map over items: take an attribute of each, or stringify each (simplified).
+    /// Map over items, as Jinja2's `map` does: `map(attribute='x', default=d)`
+    /// takes an attribute of each, `map('name', ...)` applies the filter of
+    /// that name with the rest of the arguments, and `map()` stringifies each.
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: List to map.
-    /// - `args`: Attribute name, stringified; a non-dict item passes through, a missing key gives none. Under llama.cpp semantics `attribute`.
-    /// - `kwargs`: Used only under llama.cpp semantics: `attribute`, `default`.
-    /// - `ctx`: Unused.
-    /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's behaviour.
-    /// - Returns: A new list, owned by the caller; empty for none or undefined, a one-item list of any other non-list.
+    /// - `args`: A filter name, then that filter's arguments; under llama.cpp semantics llama.cpp's.
+    /// - `kwargs`: `attribute` and `default`, or the filter's keyword arguments.
+    /// - `ctx`: Passed to the filter.
+    /// - `env`: The environment, if any; the filter is looked up in it, and under `llama_cpp_semantics` llama.cpp's behaviour applies.
+    /// - Returns: A new list, owned by the caller; empty for none or undefined, a one-item list of any other non-list; fails with `error.RuntimeError` on an unknown filter and `error.TypeError` on a name that is not a string.
     pub fn map(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         if (llamaMode(env)) return mapLlama(allocator, val, args, kwargs);
-        _ = ctx;
 
-        const attr_name = if (args.len > 0) (try args[0].toString(allocator)) else "";
-        defer if (args.len > 0) allocator.free(attr_name);
+        // Jinja2's `prepare_map`: an `attribute` keyword without positional
+        // arguments picks attributes; otherwise the first argument names a filter
+        const attribute: ?Value = if (args.len == 0) kwargs.get("attribute") else null;
+        const filter_fn: ?FilterFn = if (attribute != null or args.len == 0) null else switch (args[0]) {
+            .string => |name| filterNamed(env, name) orelse return exceptions.TemplateError.RuntimeError,
+            else => return exceptions.TemplateError.TypeError,
+        };
+        const attr_name = if (attribute) |a| try a.toString(allocator) else null;
+        defer if (attr_name) |name| allocator.free(name);
+        const missing: Value = kwargs.get("default") orelse .{ .null = {} };
 
         return switch (val) {
             .list => |l| {
                 const result_list = try createList(allocator, l.items.items.len);
+                errdefer (Value{ .list = result_list }).deinit(allocator);
 
                 for (l.items.items) |item| {
-                    if (args.len > 0) {
-                        // Get attribute
-                        const mapped_val = switch (item) {
-                            .dict => |d| d.get(attr_name) orelse Value{ .null = {} },
-                            else => item,
-                        };
-                        result_list.items.appendAssumeCapacity(try mapped_val.deepCopy(allocator));
-                    } else {
-                        // Just convert to string
-                        const item_str = try item.toString(allocator);
-                        result_list.items.appendAssumeCapacity(Value{ .string = item_str });
-                    }
+                    const mapped = if (attr_name) |name| switch (item) {
+                        .dict => |d| try (d.get(name) orelse missing).deepCopy(allocator),
+                        else => try item.deepCopy(allocator),
+                    } else if (filter_fn) |f|
+                        try f(allocator, item, args[1..], kwargs, ctx, env)
+                    else
+                        Value{ .string = try item.toString(allocator) };
+                    result_list.items.appendAssumeCapacity(mapped);
                 }
 
                 return Value{ .list = result_list };
@@ -1749,35 +2153,19 @@ pub const BuiltinFilters = struct {
         };
     }
 
-    /// Reject truthy items, keeping the falsy ones.
+    /// Reject the items that pass a test, or the truthy ones without one.
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: List to filter.
-    /// - `args`: Unused, a test name not being supported; under llama.cpp semantics a test name and its arguments.
+    /// - `args`: An optional test name, then its arguments; under llama.cpp semantics llama.cpp's.
     /// - `kwargs`: Unused.
-    /// - `ctx`: Used only under llama.cpp semantics: passed to the test.
+    /// - `ctx`: Passed to the test.
     /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's behaviour and is passed to the test.
-    /// - Returns: A new list, owned by the caller; empty for none or undefined, a deep copy of any other non-list.
+    /// - Returns: A new list, owned by the caller; empty for none or undefined, a deep copy of any other non-list; fails with `error.RuntimeError` on an unknown test.
     pub fn reject(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         if (llamaMode(env) and val == .list) return selectOrRejectLlama(allocator, val, args, ctx, env, true, false);
-
-        return switch (val) {
-            .list => |l| {
-                const result_list = try createList(allocator, l.items.items.len);
-
-                for (l.items.items) |item| {
-                    if (!(item.isTruthy() catch false)) {
-                        try appendOwnedCopy(allocator, result_list, item);
-                    }
-                }
-
-                return Value{ .list = result_list };
-            },
-            // Nothing to filter: llama.cpp's none and undefined give an empty list.
-            .null, .undefined => Value{ .list = try createList(allocator, 0) },
-            else => try val.deepCopy(allocator),
-        };
+        return selectOrReject(allocator, val, args, ctx, env, true);
     }
 
     /// Reject items by attribute: keep those whose attribute fails the check.
@@ -1854,35 +2242,19 @@ pub const BuiltinFilters = struct {
         return Value{ .list = result_list };
     }
 
-    /// Select truthy items.
+    /// Select the items that pass a test, or the truthy ones without one.
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: List to filter.
-    /// - `args`: Unused, a test name not being supported; under llama.cpp semantics a test name and its arguments.
+    /// - `args`: An optional test name, then its arguments; under llama.cpp semantics llama.cpp's.
     /// - `kwargs`: Unused.
-    /// - `ctx`: Used only under llama.cpp semantics: passed to the test.
+    /// - `ctx`: Passed to the test.
     /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's behaviour and is passed to the test.
-    /// - Returns: A new list, owned by the caller; empty for none or undefined, a deep copy of any other non-list.
+    /// - Returns: A new list, owned by the caller; empty for none or undefined, a deep copy of any other non-list; fails with `error.RuntimeError` on an unknown test.
     pub fn select(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = kwargs;
         if (llamaMode(env) and val == .list) return selectOrRejectLlama(allocator, val, args, ctx, env, false, false);
-
-        return switch (val) {
-            .list => |l| {
-                const result_list = try createList(allocator, l.items.items.len);
-
-                for (l.items.items) |item| {
-                    if (item.isTruthy() catch false) {
-                        try appendOwnedCopy(allocator, result_list, item);
-                    }
-                }
-
-                return Value{ .list = result_list };
-            },
-            // Nothing to filter: llama.cpp's none and undefined give an empty list.
-            .null, .undefined => Value{ .list = try createList(allocator, 0) },
-            else => try val.deepCopy(allocator),
-        };
+        return selectOrReject(allocator, val, args, ctx, env, false);
     }
 
     /// Select items by attribute: keep those whose attribute passes the check.
@@ -1922,15 +2294,15 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: List or string to slice.
-    /// - `args`: Chunk size, clamped to 1..`max_filter_width` (default 1), then `fill_with` (default none).
-    /// - `kwargs`: Unused.
+    /// - `raw_args`: Chunk size `slices`, clamped to 1..`max_filter_width` (default 1), then `fill_with` (default none).
+    /// - `kwargs`: `slices` and `fill_with` by name.
     /// - `ctx`: Unused.
     /// - `env`: Unused.
     /// - Returns: A new list of chunks, owned by the caller; a one-item list of any other type.
-    pub fn slice(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
+    pub fn slice(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        var arg_slots: [2]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{ .{ .name = "slices" }, .{ .name = "fill_with", .default = .{ .null = {} } } });
         _ = ctx;
-        _ = env;
 
         const raw_slice_size = if (args.len > 0) (args[0].toInteger() orelse 1) else 1;
         const slice_size: usize = @intCast(std.math.clamp(raw_slice_size, 1, max_filter_width));
@@ -2011,13 +2383,68 @@ pub const BuiltinFilters = struct {
         return current;
     }
 
-    fn ownedSortKey(allocator: std.mem.Allocator, item: Value, attribute: ?[]const u8, case_sensitive: bool) ![]u8 {
-        const key_value = sortAttributeValue(item, attribute);
-        const key = @constCast(try key_value.toString(allocator));
-        if (!case_sensitive) {
-            for (key) |*byte| byte.* = std.ascii.toLower(byte.*);
+    /// Python's ordering of two values, as Jinja2's `sort`, `min` and `max`
+    /// compare them: numbers (booleans among them) by value, strings by their
+    /// bytes with ASCII case folded unless `case_sensitive`, lists item by item
+    /// and then by length.
+    ///
+    /// - `a`: The left value; borrowed.
+    /// - `b`: The right value; borrowed.
+    /// - `case_sensitive`: Whether case decides between two strings.
+    /// - Returns: How `a` orders against `b`; fails with `error.TypeError` for
+    ///   a pair Python cannot order (`1` and `'a'`, a mapping, none).
+    fn jinjaOrder(a: Value, b: Value, case_sensitive: bool) FilterError!std.math.Order {
+        if (a == .integer and b == .integer) return std.math.order(a.integer, b.integer);
+        if (jinjaNumber(a)) |x| {
+            if (jinjaNumber(b)) |y| return std.math.order(x, y);
         }
-        return key;
+        if (jinjaText(a)) |x| {
+            if (jinjaText(b)) |y| {
+                if (case_sensitive) return std.mem.order(u8, x, y);
+                const shared = @min(x.len, y.len);
+                for (x[0..shared], y[0..shared]) |p, q| {
+                    const order = std.math.order(std.ascii.toLower(p), std.ascii.toLower(q));
+                    if (order != .eq) return order;
+                }
+                return std.math.order(x.len, y.len);
+            }
+        }
+        if (a == .list and b == .list) {
+            const x = a.list.items.items;
+            const y = b.list.items.items;
+            const shared = @min(x.len, y.len);
+            for (x[0..shared], y[0..shared]) |p, q| {
+                const order = try jinjaOrder(p, q, case_sensitive);
+                if (order != .eq) return order;
+            }
+            return std.math.order(x.len, y.len);
+        }
+        return exceptions.TemplateError.TypeError;
+    }
+
+    /// A number or boolean as Python orders it, or null for anything else.
+    ///
+    /// - `v`: The value.
+    /// - Returns: Its value as a float, booleans as 0 and 1.
+    fn jinjaNumber(v: Value) ?f64 {
+        return switch (v) {
+            .integer => |i| @floatFromInt(i),
+            .float => |f| f,
+            .boolean => |b| if (b) 1 else 0,
+            else => null,
+        };
+    }
+
+    /// A string's text, or null for anything else.
+    ///
+    /// - `v`: The value.
+    /// - Returns: The text, borrowed from `v`.
+    fn jinjaText(v: Value) ?[]const u8 {
+        return switch (v) {
+            .string => |text| text,
+            .markup => |markup| markup.content,
+            else => null,
+        };
     }
 
     /// llama.cpp's `sort` (value.cpp): `reverse`, `case_sensitive` and
@@ -2134,43 +2561,43 @@ pub const BuiltinFilters = struct {
 
         if (val != .list) return try val.deepCopy(allocator);
 
+        // keys are borrowed from `val`, which outlives the sort
         const Entry = struct {
             value: Value,
-            key: []u8,
+            key: Value,
         };
         var entries = std.ArrayList(Entry).empty;
         defer entries.deinit(allocator);
         try entries.ensureTotalCapacity(allocator, val.list.items.items.len);
-        errdefer {
-            for (entries.items) |*entry| {
-                entry.value.deinit(allocator);
-                allocator.free(entry.key);
-            }
-        }
+        errdefer for (entries.items) |*entry| entry.value.deinit(allocator);
 
         for (val.list.items.items) |item| {
-            var item_copy = try item.deepCopy(allocator);
-            errdefer item_copy.deinit(allocator);
-            const key = try ownedSortKey(allocator, item, attribute, case_sensitive);
-            entries.appendAssumeCapacity(.{ .value = item_copy, .key = key });
+            entries.appendAssumeCapacity(.{ .value = try item.deepCopy(allocator), .key = sortAttributeValue(item, attribute) });
         }
 
         const SortContext = struct {
             reverse: bool,
+            case_sensitive: bool,
+            failed: ?FilterError = null,
 
-            fn lessThan(sort_context: @This(), left: Entry, right: Entry) bool {
-                const order = std.mem.order(u8, left.key, right.key);
+            fn lessThan(sort_context: *@This(), left: Entry, right: Entry) bool {
+                const order = jinjaOrder(left.key, right.key, sort_context.case_sensitive) catch |err| {
+                    sort_context.failed = err;
+                    return false;
+                };
                 return if (sort_context.reverse) order == .gt else order == .lt;
             }
         };
-        std.sort.block(Entry, entries.items, SortContext{ .reverse = reverse_order }, SortContext.lessThan);
+        var sort_context: SortContext = .{ .reverse = reverse_order, .case_sensitive = case_sensitive };
+        std.sort.block(Entry, entries.items, &sort_context, SortContext.lessThan);
+        if (sort_context.failed) |err| return err;
 
         const result = try allocator.create(value_mod.List);
         result.* = value_mod.List.init(allocator);
         errdefer result.deinit(allocator);
         try result.items.ensureTotalCapacity(allocator, entries.items.len);
         for (entries.items) |entry| result.items.appendAssumeCapacity(entry.value);
-        for (entries.items) |entry| allocator.free(entry.key);
+        entries.clearRetainingCapacity();
         return .{ .list = result };
     }
 
@@ -2178,13 +2605,15 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Owns the returned value.
     /// - `val`: The filter's input.
-    /// - `args`: The positional arguments after the input.
-    /// - `kwargs`: The keyword arguments.
+    /// - `raw_args`: `reverse`, `case_sensitive`, then `attribute`, by position.
+    /// - `kwargs`: The same by name; under llama.cpp semantics llama.cpp's own.
     /// - `ctx`: The template context, if any.
     /// - `env`: The environment, if any; decides which semantics apply.
     /// - Returns: The sorted copy, owned by `allocator`.
-    pub fn sort(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        if (llamaMode(env)) return sortLlama(allocator, val, args, kwargs);
+    pub fn sort(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        if (llamaMode(env)) return sortLlama(allocator, val, raw_args, kwargs);
+        var arg_slots: [3]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{ .{ .name = "reverse", .default = .{ .boolean = false } }, .{ .name = "case_sensitive", .default = .{ .boolean = false } }, .{ .name = "attribute", .default = .{ .null = {} } } });
         return sortJinja2(allocator, val, args, kwargs, ctx, env);
     }
 
@@ -2433,39 +2862,46 @@ pub const BuiltinFilters = struct {
         return current;
     }
 
-    /// Get unique items, keeping first occurrences in order.
+    /// Get unique items, keeping first occurrences in order, as Jinja2's
+    /// `unique` does: strings compared without regard to ASCII case unless
+    /// `case_sensitive`, by an `attribute` path when one is given.
     ///
     /// - `allocator`: Allocator the result is drawn from.
-    /// - `val`: List to deduplicate, compared by equality.
-    /// - `args`: `case_sensitive`, read and ignored; under llama.cpp semantics `attribute` after it.
-    /// - `kwargs`: Used only under llama.cpp semantics: `case_sensitive`, `attribute`.
+    /// - `val`: List to deduplicate.
+    /// - `raw_args`: `case_sensitive` (default false), then `attribute`; under llama.cpp semantics llama.cpp's.
+    /// - `kwargs`: The same by name.
     /// - `ctx`: Unused.
     /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's behaviour.
-    /// - Returns: A new list, owned by the caller; a deep copy of a non-list.
-    pub fn unique(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        if (llamaMode(env) and val == .list) return uniqueLlama(allocator, val, args, kwargs);
+    /// - Returns: A new list of copies, owned by the caller; a deep copy of a non-list.
+    pub fn unique(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        if (llamaMode(env) and val == .list) return uniqueLlama(allocator, val, raw_args, kwargs);
         _ = ctx;
-
-        _ = if (args.len > 0) (try args[0].toBoolean()) else true; // case_sensitive - not used in current implementation
+        var arg_slots: [2]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{ .{ .name = "case_sensitive", .default = .{ .boolean = false } }, .{ .name = "attribute", .default = .{ .null = {} } } });
+        const case_sensitive = args.len > 0 and try args[0].isTruthy();
+        const attribute: ?[]const u8 = if (args.len > 1) switch (args[1]) {
+            .string => |text| text,
+            .null, .undefined => null,
+            else => return exceptions.TemplateError.TypeError,
+        } else null;
 
         return switch (val) {
             .list => |l| {
                 const result_list = try createList(allocator, l.items.items.len);
+                errdefer (Value{ .list = result_list }).deinit(allocator);
 
+                // keys are borrowed from `val`
                 var seen = std.ArrayList(Value).empty;
                 defer seen.deinit(allocator);
                 try seen.ensureTotalCapacity(allocator, l.items.items.len);
 
                 for (l.items.items) |item| {
-                    var is_duplicate = false;
-                    for (seen.items) |seen_item| {
-                        if (try item.isEqual(seen_item)) {
-                            is_duplicate = true;
-                            break;
-                        }
-                    }
+                    const key = sortAttributeValue(item, attribute);
+                    const is_duplicate = for (seen.items) |seen_key| {
+                        if (try sameKey(key, seen_key, case_sensitive)) break true;
+                    } else false;
                     if (!is_duplicate) {
-                        seen.appendAssumeCapacity(item);
+                        seen.appendAssumeCapacity(key);
                         result_list.items.appendAssumeCapacity(try item.deepCopy(allocator));
                     }
                 }
@@ -2474,6 +2910,20 @@ pub const BuiltinFilters = struct {
             },
             else => try val.deepCopy(allocator),
         };
+    }
+
+    /// Whether two `unique` keys are the same: two strings compared without
+    /// regard to ASCII case unless `case_sensitive`, anything else by equality.
+    ///
+    /// - `a`: One key; borrowed.
+    /// - `b`: The other; borrowed.
+    /// - `case_sensitive`: Whether case tells two strings apart.
+    /// - Returns: True when they are the same key.
+    fn sameKey(a: Value, b: Value, case_sensitive: bool) !bool {
+        if (!case_sensitive) {
+            if (jinjaText(a)) |x| if (jinjaText(b)) |y| return std.ascii.eqlIgnoreCase(x, y);
+        }
+        return a.isEqual(b);
     }
 
     /// llama.cpp's `unique` (value.cpp): the first item of each `value_compare`
@@ -2518,128 +2968,252 @@ pub const BuiltinFilters = struct {
     // Number Filters
     // ============================================================================
 
-    /// Convert to float.
+    /// Convert to float, as Jinja2's `float` does.
     ///
-    /// - `val`: The filter's input.
-    /// - `args`: Unused.
-    /// - `kwargs`: Unused.
+    /// - `allocator`: Allocator a returned default is copied with.
+    /// - `val`: The filter's input: a number, a boolean, or a string Python's `float()` reads.
+    /// - `raw_args`: `default`, returned when `val` converts to no float (default 0.0).
+    /// - `kwargs`: `default` by name.
     /// - `ctx`: Unused.
-    /// - `env`: Unused.
-    /// - Returns: The float, or 0.0 when `val` converts to no number.
-    pub fn float(_: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = args;
-        _ = kwargs;
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` `default` is not read.
+    /// - Returns: The float, or a copy of `default`, owned by the caller.
+    pub fn float(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = ctx;
-        _ = env;
-
-        if (val.toFloat()) |f| {
-            return Value{ .float = f };
-        }
-        if (val.toInteger()) |i| {
-            return Value{ .float = @as(f64, @floatFromInt(i)) };
-        }
-        return Value{ .float = 0.0 };
-    }
-
-    /// Convert to integer, truncating a float.
-    ///
-    /// - `val`: The filter's input.
-    /// - `args`: Unused.
-    /// - `kwargs`: Unused.
-    /// - `ctx`: Unused.
-    /// - `env`: Unused.
-    /// - Returns: The integer, or 0 when `val` converts to no number.
-    pub fn int(_: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = args;
-        _ = kwargs;
-        _ = ctx;
-        _ = env;
-
-        if (val.toInteger()) |i| {
-            return Value{ .integer = i };
-        }
-        if (val.toFloat()) |f| {
-            return Value{ .integer = value_mod.floatToInt(f) };
-        }
-        return Value{ .integer = 0 };
-    }
-
-    /// Round a number to a precision.
-    ///
-    /// - `val`: The filter's input.
-    /// - `args`: `precision` in decimal places (default 0).
-    /// - `kwargs`: Unused.
-    /// - `ctx`: Unused.
-    /// - `env`: Unused.
-    /// - Returns: An integer at precision 0, else a float; an integer input comes back unchanged, a non-number as 0.0.
-    pub fn round(_: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
-        _ = ctx;
-        _ = env;
-
-        const precision = if (args.len > 0) (args[0].toInteger() orelse 0) else 0;
-
-        const float_val = val.toFloat() orelse {
-            if (val.toInteger()) |i| {
-                return Value{ .integer = i };
-            }
+        var arg_slots: [1]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{.{ .name = "default", .default = .{ .float = 0.0 } }});
+        if (llamaMode(env)) {
+            if (val.toFloat()) |f| return Value{ .float = f };
+            if (val.toInteger()) |i| return Value{ .float = @floatFromInt(i) };
             return Value{ .float = 0.0 };
-        };
-
-        const multiplier = std.math.pow(f64, 10.0, @as(f64, @floatFromInt(precision)));
-        const rounded = @round(float_val * multiplier) / multiplier;
-
-        if (precision == 0) {
-            return Value{ .integer = value_mod.floatToInt(rounded) };
-        } else {
-            return Value{ .float = rounded };
         }
+
+        const parsed: ?f64 = switch (val) {
+            .float => |f| f,
+            .integer => |i| @floatFromInt(i),
+            .boolean => |b| if (b) 1 else 0,
+            .string => |text| pythonFloat(text),
+            .markup => |markup| pythonFloat(markup.content),
+            else => null,
+        };
+        if (parsed) |f| return Value{ .float = f };
+        return if (args.len > 0) try args[0].deepCopy(allocator) else Value{ .float = 0.0 };
     }
 
-    /// The numerically smallest or largest list item, borrowed.
-    fn extreme(val: Value, find_minimum: bool) Value {
-        if (val != .list or val.list.items.items.len == 0) return if (val == .list) .{ .null = {} } else val;
-        var selected = val.list.items.items[0];
-        for (val.list.items.items[1..]) |item| {
-            const selected_number = selected.toFloat() orelse continue;
-            const item_number = item.toFloat() orelse continue;
-            if ((find_minimum and item_number < selected_number) or (!find_minimum and item_number > selected_number)) {
-                selected = item;
+    /// Python's `float(text)`: the number with surrounding whitespace ignored,
+    /// `inf` and `nan` included, or null for text that is no number.
+    ///
+    /// - `text`: The text.
+    /// - Returns: The number, or null.
+    fn pythonFloat(text: []const u8) ?f64 {
+        const trimmed = std.mem.trim(u8, text, &std.ascii.whitespace);
+        if (trimmed.len == 0) return null;
+        // `parseFloat` reads hex floats (`0x1A`), which Python's `float()` does not
+        if (std.mem.findAny(u8, trimmed, "xX") != null) return null;
+        return std.fmt.parseFloat(f64, trimmed) catch null;
+    }
+
+    /// Convert to integer, as Jinja2's `int` does: a string is read in `base`,
+    /// or failing that as a float and truncated.
+    ///
+    /// - `allocator`: Allocator a returned default is copied with.
+    /// - `val`: The filter's input.
+    /// - `raw_args`: `default`, returned when `val` converts to no integer (default 0), then the string's `base` (default 10, 0 to read a prefix).
+    /// - `kwargs`: `default` and `base` by name.
+    /// - `ctx`: Unused.
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` neither argument is read.
+    /// - Returns: The integer, or a copy of `default`, owned by the caller; fails with `error.TypeError` for a base that is not 0 or 2 to 36.
+    pub fn int(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        _ = ctx;
+        var arg_slots: [2]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{ .{ .name = "default", .default = .{ .integer = 0 } }, .{ .name = "base", .default = .{ .integer = 10 } } });
+        if (llamaMode(env)) {
+            if (val.toInteger()) |i| return Value{ .integer = i };
+            if (val.toFloat()) |f| return Value{ .integer = value_mod.floatToInt(f) };
+            return Value{ .integer = 0 };
+        }
+
+        const base: u8 = if (args.len > 1) blk: {
+            const b = args[1].toInteger() orelse return exceptions.TemplateError.TypeError;
+            if (b != 0 and (b < 2 or b > 36)) return exceptions.TemplateError.TypeError;
+            break :blk @intCast(b);
+        } else 10;
+        // NaN is no integer, so it takes `default`, as Python's `int()` fails
+        // on it; an infinity saturates as every float conversion here does
+        const truncated = struct {
+            fn f(x: f64) ?i64 {
+                return if (std.math.isNan(x)) null else value_mod.floatToInt(@trunc(x));
+            }
+        }.f;
+        const parsed: ?i64 = switch (val) {
+            .integer => |i| i,
+            .boolean => |b| @intFromBool(b),
+            .float => |f| truncated(f),
+            .string => |text| pythonInt(text, base) orelse if (pythonFloat(text)) |f| truncated(f) else null,
+            .markup => |markup| pythonInt(markup.content, base) orelse if (pythonFloat(markup.content)) |f| truncated(f) else null,
+            else => null,
+        };
+        if (parsed) |i| return Value{ .integer = i };
+        return if (args.len > 0) try args[0].deepCopy(allocator) else Value{ .integer = 0 };
+    }
+
+    /// Python's `int(text, base)`: the integer with surrounding whitespace
+    /// ignored and a `0x`, `0o` or `0b` prefix allowed where `base` matches
+    /// it (any of them for base 0), or null for text that is no integer.
+    ///
+    /// - `text`: The text.
+    /// - `base`: 0, or 2 to 36.
+    /// - Returns: The integer, or null.
+    fn pythonInt(text: []const u8, base: u8) ?i64 {
+        var digits = std.mem.trim(u8, text, &std.ascii.whitespace);
+        var negative = false;
+        if (digits.len > 0 and (digits[0] == '-' or digits[0] == '+')) {
+            negative = digits[0] == '-';
+            digits = digits[1..];
+        }
+        var radix = base;
+        if (digits.len > 2 and digits[0] == '0') {
+            const marked: u8 = switch (std.ascii.toLower(digits[1])) {
+                'x' => 16,
+                'o' => 8,
+                'b' => 2,
+                else => 0,
+            };
+            if (marked != 0) {
+                // a prefix must match the base, which `parseInt` does not check
+                if (base != 0 and base != marked) return null;
+                radix = marked;
+                digits = digits[2..];
             }
         }
-        return selected;
+        if (radix == 0) radix = 10;
+        if (digits.len == 0 or digits[0] == '_' or digits[0] == '+' or digits[0] == '-') return null;
+        const magnitude = std.fmt.parseInt(i64, digits, radix) catch return null;
+        return if (negative) -magnitude else magnitude;
     }
 
-    /// Minimum value of a list, compared numerically.
+    /// Round a number, as Jinja2's `round` does: `common` is Python's
+    /// `round`, ties to even; `ceil` and `floor` round up or down.
     ///
-    /// - `val`: List to search; items that convert to no number are skipped.
-    /// - `args`: Unused.
-    /// - `kwargs`: Unused.
+    /// - `val`: The filter's input.
+    /// - `raw_args`: `precision` in decimal places (default 0), then `method`: `common`, `ceil` or `floor` (default `common`).
+    /// - `kwargs`: `precision` and `method` by name.
     /// - `ctx`: Unused.
-    /// - `env`: Unused.
-    /// - Returns: The item borrowed from `val`, not copied; none for an empty list; a non-list `val` itself.
-    pub fn min(_: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = args;
-        _ = kwargs;
+    /// - `env`: The environment, if any.
+    /// - Returns: A float; an integer for an integer input rounded `common`, as Python's `round` gives; fails with `error.RuntimeError` for an unknown method and `error.TypeError` for a non-number.
+    pub fn round(_: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = ctx;
-        _ = env;
-        return extreme(val, true);
+        var arg_slots: [2]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{ .{ .name = "precision", .default = .{ .integer = 0 } }, .{ .name = "method", .default = .{ .string = "common" } } });
+
+        const precision = if (args.len > 0) (args[0].toInteger() orelse return exceptions.TemplateError.TypeError) else 0;
+        const method = if (args.len > 1) switch (args[1]) {
+            .string => |text| text,
+            else => return exceptions.TemplateError.RuntimeError,
+        } else "common";
+        const common = std.mem.eql(u8, method, "common");
+        if (!common and !std.mem.eql(u8, method, "ceil") and !std.mem.eql(u8, method, "floor")) {
+            return exceptions.TemplateError.RuntimeError;
+        }
+
+        const number: f64 = switch (val) {
+            .integer => |i| @floatFromInt(i),
+            .float => |f| f,
+            .boolean => |b| if (b) 1 else 0,
+            else => return exceptions.TemplateError.TypeError,
+        };
+        const multiplier = std.math.pow(f64, 10.0, @floatFromInt(std.math.clamp(precision, -308, 308)));
+        const scaled = number * multiplier;
+        const rounded = if (!common)
+            (if (std.mem.eql(u8, method, "ceil")) @ceil(scaled) else @floor(scaled))
+        else if (@abs(scaled - @trunc(scaled)) == 0.5)
+            // an exact tie goes to the even neighbour, as Python's `round` does
+            2.0 * @round(scaled / 2.0)
+        else
+            @round(scaled);
+        const result = rounded / multiplier;
+
+        if (common and val == .integer) return Value{ .integer = value_mod.floatToInt(result) };
+        return Value{ .float = result };
     }
 
-    /// Maximum value of a list, compared numerically.
+    /// Smallest item of a list, as Jinja2 orders it (`sort`).
     ///
-    /// - `val`: List to search; items that convert to no number are skipped.
-    /// - `args`: Unused.
-    /// - `kwargs`: Unused.
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: List to search.
+    /// - `raw_args`: `case_sensitive` (default false), then an `attribute` path to compare by.
+    /// - `kwargs`: The same by name.
     /// - `ctx`: Unused.
-    /// - `env`: Unused.
-    /// - Returns: The item borrowed from `val`, not copied; none for an empty list; a non-list `val` itself.
-    pub fn max(_: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = args;
-        _ = kwargs;
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` llama.cpp's comparison applies.
+    /// - Returns: A copy of the item, owned by the caller; undefined for an empty list; fails with `error.TypeError` for a non-list or items that cannot be ordered.
+    pub fn min(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = ctx;
-        _ = env;
-        return extreme(val, false);
+        return extreme(allocator, val, raw_args, kwargs, env, true);
+    }
+
+    /// Largest item of a list, as Jinja2 orders it (`sort`).
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: List to search.
+    /// - `raw_args`: `case_sensitive` (default false), then an `attribute` path to compare by.
+    /// - `kwargs`: The same by name.
+    /// - `ctx`: Unused.
+    /// - `env`: The environment, if any; under `llama_cpp_semantics` llama.cpp's comparison applies.
+    /// - Returns: A copy of the item, owned by the caller; undefined for an empty list; fails with `error.TypeError` for a non-list or items that cannot be ordered.
+    pub fn max(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        _ = ctx;
+        return extreme(allocator, val, raw_args, kwargs, env, false);
+    }
+
+    /// The first smallest or largest item of a list, copied: Jinja2's
+    /// `do_min`/`do_max`, or llama.cpp's (value.cpp:1312 @1579b0254), which
+    /// takes `attribute` at position 2, ignores `case_sensitive` and orders as
+    /// its `value_compare` does.
+    ///
+    /// - `allocator`: Allocator the result is drawn from.
+    /// - `val`: The list.
+    /// - `raw_args`: `case_sensitive`, then `attribute`.
+    /// - `kwargs`: The same by name.
+    /// - `env`: The environment, if any.
+    /// - `find_minimum`: True for `min`, false for `max`.
+    /// - Returns: A copy of the item, owned by the caller; undefined for an
+    ///   empty list.
+    fn extreme(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), env: ?*anyopaque, comptime find_minimum: bool) !Value {
+        var arg_slots: [2]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{ .{ .name = "case_sensitive", .default = .{ .boolean = false } }, .{ .name = "attribute", .default = .{ .null = {} } } });
+        if (val != .list) return exceptions.TemplateError.TypeError;
+        const items_in = val.list.items.items;
+        if (items_in.len == 0) return undefinedIn(env);
+
+        const llama = llamaMode(env);
+        const attribute_value: ?Value = if (llama) llamaArg(args, kwargs, "attribute", 2) else if (args.len > 1) args[1] else null;
+        const attribute: ?[]const u8 = if (attribute_value) |a| switch (a) {
+            .string => |text| text,
+            .null, .undefined => null,
+            else => return exceptions.TemplateError.TypeError,
+        } else null;
+        const case_sensitive = !llama and args.len > 0 and try args[0].isTruthy();
+
+        var selected = items_in[0];
+        for (items_in[1..]) |item| {
+            const candidate = sortAttributeValue(item, attribute);
+            const current = sortAttributeValue(selected, attribute);
+            const replaces = if (llama)
+                try llama_repr.LlamaRepr.compareLess(allocator, if (find_minimum) candidate else current, if (find_minimum) current else candidate)
+            else
+                try jinjaOrder(candidate, current, case_sensitive) == if (find_minimum) std.math.Order.lt else std.math.Order.gt;
+            if (replaces) selected = item;
+        }
+        return try selected.deepCopy(allocator);
+    }
+
+    /// An undefined value with the environment's undefined behavior, as a
+    /// filter answers when there is nothing to return (`min` of `[]`).
+    ///
+    /// - `env`: The environment, if any.
+    /// - Returns: The undefined; it owns nothing.
+    fn undefinedIn(env: ?*anyopaque) Value {
+        const behavior = if (env) |e| @as(*const environment_mod.Environment, @ptrCast(@alignCast(e))).undefined_behavior else .lenient;
+        return .{ .undefined = .{ .name = "", .behavior = behavior } };
     }
 
     // ============================================================================
@@ -2652,14 +3226,16 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: Dict to sort.
-    /// - `args`: `case_sensitive` (default false), then `by`: `key` or `value` (default `key`).
-    /// - `kwargs`: Used only under llama.cpp semantics: `case_sensitive`, `by`, `reverse`.
+    /// - `raw_args`: `case_sensitive` (default false), `by`: `key` or `value` (default `key`), then `reverse` (default false).
+    /// - `kwargs`: The same by name.
     /// - `ctx`: Unused.
     /// - `env`: The environment, if any; under `llama_cpp_semantics` switches to llama.cpp's ordering.
     /// - Returns: A list of two-item lists, owned by the caller; a deep copy of a non-dict; fails with `error.TypeError` when `by` is neither `key` nor `value`.
-    pub fn dictsort(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+    pub fn dictsort(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
         _ = ctx;
-        if (llamaMode(env) and val == .dict) return dictsortLlama(allocator, val.dict, args, kwargs);
+        if (llamaMode(env) and val == .dict) return dictsortLlama(allocator, val.dict, raw_args, kwargs);
+        var arg_slots: [3]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{ .{ .name = "case_sensitive", .default = .{ .boolean = false } }, .{ .name = "by", .default = .{ .string = "key" } }, .{ .name = "reverse", .default = .{ .boolean = false } } });
 
         if (val != .dict) return try val.deepCopy(allocator);
         const case_sensitive = args.len > 0 and try args[0].toBoolean();
@@ -2667,6 +3243,7 @@ pub const BuiltinFilters = struct {
         if (!std.mem.eql(u8, by, "key") and !std.mem.eql(u8, by, "value")) {
             return exceptions.TemplateError.TypeError;
         }
+        const descending = args.len > 2 and try args[2].toBoolean();
 
         const Entry = struct {
             key: []const u8,
@@ -2695,12 +3272,15 @@ pub const BuiltinFilters = struct {
             });
         }
 
+        // Descending keeps equal keys in order, as Python's `reverse=True` does.
         const SortContext = struct {
-            fn lessThan(_: @This(), left: Entry, right: Entry) bool {
-                return std.mem.order(u8, left.sort_key, right.sort_key) == .lt;
+            descending: bool,
+            fn lessThan(self: @This(), left: Entry, right: Entry) bool {
+                const wanted: std.math.Order = if (self.descending) .gt else .lt;
+                return std.mem.order(u8, left.sort_key, right.sort_key) == wanted;
             }
         };
-        std.sort.block(Entry, entries.items, SortContext{}, SortContext.lessThan);
+        std.sort.block(Entry, entries.items, SortContext{ .descending = descending }, SortContext.lessThan);
 
         const result = try allocator.create(value_mod.List);
         result.* = value_mod.List.init(allocator);
@@ -2892,15 +3472,15 @@ pub const BuiltinFilters = struct {
     ///
     /// - `allocator`: Allocator the result is drawn from.
     /// - `val`: List to group; a non-dict item, or one missing the attribute, groups under none.
-    /// - `args`: Attribute name, stringified.
-    /// - `kwargs`: Unused.
+    /// - `raw_args`: Attribute name, stringified.
+    /// - `kwargs`: `name` (for `attr`) or `attribute` (for `groupby`) by name.
     /// - `ctx`: Unused.
     /// - `env`: Unused.
     /// - Returns: A list of groups, each a list of deep copies, owned by the caller; a deep copy of a non-list.
-    pub fn groupby(allocator: std.mem.Allocator, val: Value, args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
-        _ = kwargs;
+    pub fn groupby(allocator: std.mem.Allocator, val: Value, raw_args: []Value, kwargs: *const std.StringHashMap(Value), ctx: ?*anyopaque, env: ?*anyopaque) !Value {
+        var arg_slots: [1]Value = undefined;
+        const args = try bindKeywords(&arg_slots, raw_args, kwargs, env, &.{.{ .name = "attribute" }});
         _ = ctx;
-        _ = env;
 
         const attr_name = if (args.len > 0) (try args[0].toString(allocator)) else "";
         defer if (args.len > 0) allocator.free(attr_name);

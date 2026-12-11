@@ -965,6 +965,10 @@ pub const Environment = struct {
 
         // Optimize if enabled
         if (self.optimized) {
+            // constants fold to the text a render of this environment writes
+            const saved_style = value_mod.string_style;
+            value_mod.string_style = .of(self.llama_cpp_semantics);
+            defer value_mod.string_style = saved_style;
             var opt = optimizer_mod.Optimizer.init(self.allocator);
             try opt.optimize(template);
         }

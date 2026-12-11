@@ -15,7 +15,7 @@
 
 {%- set file_count = entries | selectattr("is_file") | length -%}
 {%- set dir_count = entries | length - file_count -%}
-{%- set total_bytes = entries | map("size") | sum -%}
+{%- set total_bytes = entries | map(attribute="size") | sum -%}
 
 # {{ title | default("Environment Report") }}
 
@@ -57,7 +57,7 @@ Nothing visible here.
 {% for section in sections -%}
 {{ loop.index }}. **{{ section.name | title }}** — {{ section.summary }}{% if not section.enabled %} _(disabled)_{% endif %}
 {% endfor %}
-Enabled: {{ sections | selectattr("enabled") | map("name") | join(", ") }}.
+Enabled: {{ sections | selectattr("enabled") | map(attribute="name") | join(", ") }}.
 
 ## What this exercises
 

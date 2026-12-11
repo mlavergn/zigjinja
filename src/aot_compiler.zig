@@ -21,6 +21,7 @@ const parser = @import("parser.zig");
 const nodes = @import("nodes.zig");
 const lexer = @import("lexer.zig");
 const environment = @import("environment.zig");
+const llama_repr = @import("llama_repr.zig");
 
 /// Generates Zig source code from Jinja templates.
 pub const AotCompiler = struct {
@@ -385,17 +386,20 @@ pub const AotCompiler = struct {
                 try self.writeFmt("{d}", .{literal.value});
                 try self.write("});\n");
             },
+            // literals are written as Jinja2 writes them, Python's `str()`
             .float_literal => |literal| {
-                try self.write("try writer.print(\"{d}\", .{");
-                try self.writeFmt("{d}", .{literal.value});
-                try self.write("});\n");
+                const text = llama_repr.LlamaRepr.floatRepr(self.allocator, literal.value) catch return error.OutOfMemory;
+                defer self.allocator.free(text);
+                try self.write("try writer.writeAll(\"");
+                try self.write(text);
+                try self.write("\");\n");
             },
             .boolean_literal => |literal| {
                 try self.write("try writer.writeAll(\"");
-                try self.write(if (literal.value) "true" else "false");
+                try self.write(if (literal.value) "True" else "False");
                 try self.write("\");\n");
             },
-            .null_literal => try self.write("// null literal - no output\n"),
+            .null_literal => try self.write("try writer.writeAll(\"None\");\n"),
             .name => |name| {
                 try self.write("if (ctx.get(\"");
                 try self.write(name.name);

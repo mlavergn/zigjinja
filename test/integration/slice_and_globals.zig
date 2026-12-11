@@ -355,6 +355,31 @@ test "namespace global: creates namespace object" {
     try std.testing.expectEqualStrings("namespace", result);
 }
 
+test "dict and namespace globals: a mapping or pairs, then keywords" {
+    const allocator = std.testing.allocator;
+
+    var env = zigjinja.environment.Environment.init(allocator);
+    defer env.deinit();
+
+    var rt = zigjinja.runtime.Runtime.init(&env, allocator);
+    defer rt.deinit();
+
+    var vars = std.StringHashMap(zigjinja.value.Value).init(allocator);
+    defer vars.deinit();
+
+    const source =
+        \\{% set d = {'a': 1} %}{{ dict(d, c=3) | tojson }}|{{ dict([['x', 1], [2, 'y']]) | tojson }}|{{ namespace(d, b=5).b }}
+    ;
+    const result = try rt.renderString(source, vars, "test");
+    defer allocator.free(result);
+    try std.testing.expectEqualStrings("{\"a\": 1, \"c\": 3}|{\"2\": \"y\", \"x\": 1}|5", result);
+
+    // as Python's dict() does, anything but one mapping or list of pairs raises
+    for ([_][]const u8{ "{{ dict('ab') }}", "{{ dict({'a': 1}, {'b': 2}) }}", "{{ dict([1, 2]) }}" }) |bad| {
+        try std.testing.expectError(error.RuntimeError, rt.renderString(bad, vars, "test"));
+    }
+}
+
 // ============================================================================
 // VARIABLE REASSIGNMENT TESTS
 // Critical for HuggingFace/Llama 3.2 templates that use patterns like:

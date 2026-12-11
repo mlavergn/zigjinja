@@ -625,16 +625,15 @@ pub const Namespace = struct {
     pub fn toDict(self: *Self) !Value {
         const Dict = value_mod.Dict;
         const dict = try self.allocator.create(Dict);
-        errdefer self.allocator.destroy(dict);
         dict.* = Dict.init(self.allocator);
+        // `Dict.deinit` destroys the node too
         errdefer dict.deinit(self.allocator);
 
         var iter = self.vars.iterator();
         while (iter.next()) |entry| {
             // dict.set() will duplicate the key, so we don't need to do it here
             // Deep copy the value to avoid ownership issues
-            const val_copy = try entry.value_ptr.*.deepCopy(self.allocator);
-            try dict.set(entry.key_ptr.*, val_copy);
+            try setOwned(self.allocator, dict, entry.key_ptr.*, try entry.value_ptr.*.deepCopy(self.allocator));
         }
 
         return Value{ .dict = dict };
@@ -751,49 +750,117 @@ pub fn rangeGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque
     return Value{ .list = list };
 }
 
-/// Implements the `dict(**kwargs)` template global.
+/// Implements the `dict(...)` template global: `dict(foo='bar')`,
+/// `dict(existing, foo='bar')`, `dict([['k', v], ...], foo='bar')`.
 ///
-/// In templates: `dict(foo='bar', baz=123)` is `{'foo': 'bar', 'baz': 123}`.
-///
-/// Note: In the current implementation, dict() receives positional arguments
-/// since keyword arguments are passed as a separate dict. The implementation
-/// handles both cases:
-/// - Empty args: returns empty dict
-/// - Single dict arg: returns a copy of that dict (for dict(existing_dict))
-/// - Multiple args: treats as key-value pairs (for programmatic use)
+/// As llama.cpp's `toobject` builds it (value.cpp:380 @1579b0254): a first
+/// positional mapping is copied, a first positional list of pairs inserted
+/// pair by pair, then the keyword arguments, a key already present replaced
+/// where it stands. Any other positional argument raises, as does a pair
+/// that is not a list of two.
 ///
 /// - `allocator`: Allocator the dict and its copies are drawn from.
-/// - `args`: Positional arguments; only a single dict argument is read.
+/// - `args`: Positional arguments, then the keyword arguments as one dict
+///   flagged `is_kwargs`; borrowed.
 /// - `ctx`: Render context; ignored.
 /// - `env`: Environment; ignored.
-/// - Returns: An owned `.dict`; fails only on allocation.
+/// - Returns: An owned `.dict`; fails with `error.RuntimeError` on an argument
+///   llama.cpp rejects.
 pub fn dictGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
     _ = env;
 
-    // Create result dictionary
     const dict = try allocator.create(value_mod.Dict);
-    errdefer allocator.destroy(dict);
     dict.* = value_mod.Dict.init(allocator);
+    // `Dict.deinit` destroys the node too
     errdefer dict.deinit(allocator);
-
-    // If single dict argument, copy it (like dict(existing_dict))
-    if (args.len == 1) {
-        if (args[0] == .dict) {
-            const src_dict = args[0].dict;
-            var iter = src_dict.map.iterator();
-            while (iter.next()) |entry| {
-                const val_copy = try entry.value_ptr.*.deepCopy(allocator);
-                errdefer val_copy.deinit(allocator);
-                try dict.set(entry.key_ptr.*, val_copy);
-            }
-        }
-        // If it's not a dict, just return empty dict
-    }
-    // For other cases (empty args, or compiler passes kwargs separately),
-    // return the dict as-is (kwargs handling is done by the compiler)
-
+    try fillMapping(allocator, dict, args);
     return Value{ .dict = dict };
+}
+
+/// Binds `val` at `key` in `dict`, which owns it from then on; when binding
+/// fails, `val` is freed, so the caller never holds a value it cannot tell
+/// whether it still owns.
+///
+/// - `allocator`: Allocator `val` was drawn from.
+/// - `dict`: The mapping bound into.
+/// - `key`: The key; borrowed and copied when new.
+/// - `val`: The value; owned by `dict` on success, freed on failure.
+fn setOwned(allocator: std.mem.Allocator, dict: *value_mod.Dict, key: []const u8, val: Value) GlobalError!void {
+    dict.set(key, val) catch |err| {
+        val.deinit(allocator);
+        return err;
+    };
+}
+
+/// Fills `dict` from a `dict()` or `namespace()` call's arguments, as
+/// llama.cpp's `toobject` does (value.cpp:380 @1579b0254). See `dictGlobal`.
+///
+/// - `allocator`: Allocator the copied keys and values are drawn from.
+/// - `dict`: The mapping to fill.
+/// - `args`: The call's arguments, keywords last as one dict flagged
+///   `is_kwargs`; borrowed.
+fn fillMapping(allocator: std.mem.Allocator, dict: *value_mod.Dict, args: []const Value) GlobalError!void {
+    var iter_first = false;
+    if (args.len > 0 and !(args[0] == .dict and args[0].dict.is_kwargs)) switch (args[0]) {
+        .list => |list| {
+            iter_first = true;
+            for (list.items.items) |pair| {
+                if (pair != .list or pair.list.items.items.len != 2) return error.RuntimeError;
+                try setMappingEntry(allocator, dict, pair.list.items.items[0], pair.list.items.items[1]);
+            }
+        },
+        .dict => |src| {
+            iter_first = true;
+            try copyMappingEntries(allocator, dict, src);
+        },
+        else => {},
+    };
+    for (args) |arg| {
+        if (arg == .dict and arg.dict.is_kwargs) {
+            try copyMappingEntries(allocator, dict, arg.dict);
+        } else if (!iter_first) {
+            return error.RuntimeError;
+        }
+        iter_first = false;
+    }
+}
+
+/// Copies every entry of `src` into `dict`, deep, keeping integer and float
+/// keys what they were written as.
+///
+/// - `allocator`: Allocator the copied values are drawn from.
+/// - `dict`: The mapping copied into.
+/// - `src`: The mapping copied from; borrowed.
+fn copyMappingEntries(allocator: std.mem.Allocator, dict: *value_mod.Dict, src: *const value_mod.Dict) GlobalError!void {
+    var iter = src.map.iterator();
+    while (iter.next()) |entry| {
+        try setOwned(allocator, dict, entry.key_ptr.*, try entry.value_ptr.*.deepCopy(allocator));
+        if (src.intKey(entry.key_ptr.*)) |i| try dict.setIntKey(entry.key_ptr.*, i);
+        if (src.floatKey(entry.key_ptr.*)) |f| try dict.setFloatKey(entry.key_ptr.*, f);
+    }
+}
+
+/// Binds one `[key, value]` pair of `dict([...])`: a string key as itself,
+/// an integer as its text remembered as an integer, anything else as its
+/// text.
+///
+/// - `allocator`: Allocator the key's text and the value's copy are drawn from.
+/// - `dict`: The mapping bound into.
+/// - `key`: The pair's key; borrowed.
+/// - `val`: The pair's value; borrowed and copied deep.
+fn setMappingEntry(allocator: std.mem.Allocator, dict: *value_mod.Dict, key: Value, val: Value) GlobalError!void {
+    const text: []const u8 = switch (key) {
+        .string => |k| k,
+        .integer => |i| try std.fmt.allocPrint(allocator, "{d}", .{i}),
+        else => key.toString(allocator) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return error.RuntimeError,
+        },
+    };
+    defer if (key != .string) allocator.free(text);
+    try setOwned(allocator, dict, text, try val.deepCopy(allocator));
+    if (key == .integer) try dict.setIntKey(text, key.integer);
 }
 
 /// Implements the `lipsum(n=5, html=True, min=20, max=100)` template global.
@@ -967,24 +1034,29 @@ pub fn cyclerGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaqu
     // Create a dict to represent the cycler object
     // This will have 'items', 'pos', and methods as attributes
     const dict = try allocator.create(value_mod.Dict);
-    errdefer allocator.destroy(dict);
     dict.* = value_mod.Dict.init(allocator);
+    // `Dict.deinit` destroys the node too
     errdefer dict.deinit(allocator);
 
     // Store items as a list
     const items_list = try allocator.create(value_mod.List);
-    errdefer allocator.destroy(items_list);
     items_list.* = value_mod.List.init(allocator);
-    errdefer items_list.deinit(allocator);
-
-    for (args) |arg| {
-        const copied = try arg.deepCopy(allocator);
-        try items_list.append(copied);
+    const items = Value{ .list = items_list };
+    {
+        // the dict owns the list once `setOwned` takes it
+        errdefer items.deinit(allocator);
+        for (args) |arg| {
+            const copied = try arg.deepCopy(allocator);
+            items_list.append(copied) catch |err| {
+                copied.deinit(allocator);
+                return err;
+            };
+        }
     }
 
-    try dict.set("_items", Value{ .list = items_list });
-    try dict.set("_pos", Value{ .integer = 0 });
-    try dict.set("_type", Value{ .string = try allocator.dupe(u8, "cycler") });
+    try setOwned(allocator, dict, "_items", items);
+    try setOwned(allocator, dict, "_pos", Value{ .integer = 0 });
+    try setOwned(allocator, dict, "_type", Value{ .string = try allocator.dupe(u8, "cycler") });
 
     return Value{ .dict = dict };
 }
@@ -1018,13 +1090,13 @@ pub fn joinerGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaqu
 
     // Create a dict to represent the joiner object
     const dict = try allocator.create(value_mod.Dict);
-    errdefer allocator.destroy(dict);
     dict.* = value_mod.Dict.init(allocator);
+    // `Dict.deinit` destroys the node too
     errdefer dict.deinit(allocator);
 
-    try dict.set("_sep", Value{ .string = try allocator.dupe(u8, sep) });
-    try dict.set("_used", Value{ .boolean = false });
-    try dict.set("_type", Value{ .string = try allocator.dupe(u8, "joiner") });
+    try setOwned(allocator, dict, "_sep", Value{ .string = try allocator.dupe(u8, sep) });
+    try setOwned(allocator, dict, "_used", Value{ .boolean = false });
+    try setOwned(allocator, dict, "_type", Value{ .string = try allocator.dupe(u8, "joiner") });
 
     return Value{ .dict = dict };
 }
@@ -1032,9 +1104,10 @@ pub fn joinerGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaqu
 /// Implements the `namespace(**kwargs)` template global.
 ///
 /// Builds a dict tagged `_type: "namespace"` that templates can assign
-/// attributes to and read them from. A single dict argument seeds it with deep
-/// copies of its entries. Under `llama_cpp_semantics` the dict is marked
-/// `shared`, so copies of it alias one mapping.
+/// attributes to and read them from. Its arguments seed it as `dict()`'s do
+/// (`fillMapping`): a mapping or a list of pairs, then keywords. Under
+/// `llama_cpp_semantics` the dict is marked `shared`, so copies of it alias
+/// one mapping.
 ///
 /// Example:
 ///   {% set ns = namespace(count=0) %}
@@ -1044,36 +1117,31 @@ pub fn joinerGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaqu
 ///   {{ ns.count }}
 ///
 /// - `allocator`: Allocator the dict and copies are drawn from.
-/// - `args`: Optionally a single dict of initial attributes; borrowed.
+/// - `args`: Optionally a mapping or a list of pairs, then the keyword
+///   arguments as one dict flagged `is_kwargs`; borrowed.
 /// - `ctx`: Render context; ignored.
 /// - `env`: The `Environment`, or null; read only for `llama_cpp_semantics`.
-/// - Returns: An owned `.dict`; fails only on allocation.
+/// - Returns: An owned `.dict`; fails with `error.RuntimeError` on an argument
+///   llama.cpp rejects.
 pub fn namespaceGlobal(allocator: std.mem.Allocator, args: []Value, ctx: ?*anyopaque, env: ?*anyopaque) GlobalError!Value {
     _ = ctx;
 
     // Create a dict to represent the namespace object
     const dict = try allocator.create(value_mod.Dict);
-    errdefer allocator.destroy(dict);
     dict.* = value_mod.Dict.init(allocator);
+    // `Dict.deinit` destroys the node too
     errdefer dict.deinit(allocator);
 
     // Mark this as a namespace for special handling
-    try dict.set("_type", Value{ .string = try allocator.dupe(u8, "namespace") });
+    try setOwned(allocator, dict, "_type", Value{ .string = try allocator.dupe(u8, "namespace") });
     // llama.cpp's namespace is one object however it is passed around.
     if (env) |e| {
         const environment: *const environment_mod.Environment = @ptrCast(@alignCast(e));
         dict.shared = environment.llama_cpp_semantics;
     }
 
-    // If single dict argument, copy its contents
-    if (args.len == 1 and args[0] == .dict) {
-        const src_dict = args[0].dict;
-        var iter = src_dict.map.iterator();
-        while (iter.next()) |entry| {
-            const val_copy = try entry.value_ptr.*.deepCopy(allocator);
-            try dict.set(entry.key_ptr.*, val_copy);
-        }
-    }
+    // the arguments as `dict()` reads them (llama.cpp's `toobject`)
+    try fillMapping(allocator, dict, args);
 
     return Value{ .dict = dict };
 }

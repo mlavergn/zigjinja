@@ -31,13 +31,27 @@ pub const LlamaRepr = struct {
     /// or allocation.
     pub const Error = exceptions.TemplateError || std.mem.Allocator.Error;
 
-    const string_builtins = [_][]const u8{ "default", "upper", "lower", "strip", "rstrip", "lstrip", "title", "capitalize", "length", "startswith", "endswith", "split", "rsplit", "replace", "format", "int", "float", "string", "slice", "safe", "tojson", "indent", "join" };
-    const number_builtins = [_][]const u8{ "default", "abs", "int", "float", "safe", "string", "tojson" };
-    const bool_builtins = [_][]const u8{ "default", "int", "float", "safe", "string", "tojson" };
-    const array_builtins = [_][]const u8{ "default", "list", "first", "last", "length", "slice", "selectattr", "select", "rejectattr", "reject", "join", "string", "tojson", "map", "append", "pop", "sort", "reverse", "min", "max", "unique", "sum" };
-    const object_builtins = [_][]const u8{ "default", "get", "keys", "values", "items", "list", "tojson", "string", "length", "dictsort", "join" };
-    const none_builtins = [_][]const u8{ "default", "tojson", "string", "safe", "items", "map", "reject", "rejectattr", "select", "selectattr", "unique" };
-    const undefined_builtins = [_][]const u8{ "default", "capitalize", "first", "items", "join", "last", "length", "list", "lower", "map", "max", "min", "reject", "rejectattr", "replace", "reverse", "safe", "select", "selectattr", "sort", "string", "strip", "sum", "title", "truncate", "unique", "upper", "wordcount" };
+    /// One type's builtin names as a set, for a lookup that costs one
+    /// comparison rather than one per name.
+    ///
+    /// - `names`: The type's builtin names.
+    /// - Returns: The set, built at compile time.
+    fn builtinSet(comptime names: []const []const u8) std.StaticStringMap(void) {
+        const entries = comptime blk: {
+            var kvs: [names.len]struct { []const u8 } = undefined;
+            for (names, 0..) |n, i| kvs[i] = .{n};
+            break :blk kvs;
+        };
+        return .initComptime(entries);
+    }
+
+    const string_builtins = builtinSet(&.{ "default", "upper", "lower", "strip", "rstrip", "lstrip", "title", "capitalize", "length", "startswith", "endswith", "split", "rsplit", "replace", "format", "int", "float", "string", "slice", "safe", "tojson", "indent", "join" });
+    const number_builtins = builtinSet(&.{ "default", "abs", "int", "float", "safe", "string", "tojson" });
+    const bool_builtins = builtinSet(&.{ "default", "int", "float", "safe", "string", "tojson" });
+    const array_builtins = builtinSet(&.{ "default", "list", "first", "last", "length", "slice", "selectattr", "select", "rejectattr", "reject", "join", "string", "tojson", "map", "append", "pop", "sort", "reverse", "min", "max", "unique", "sum" });
+    const object_builtins = builtinSet(&.{ "default", "get", "keys", "values", "items", "list", "tojson", "string", "length", "dictsort", "join" });
+    const none_builtins = builtinSet(&.{ "default", "tojson", "string", "safe", "items", "map", "reject", "rejectattr", "select", "selectattr", "unique" });
+    const undefined_builtins = builtinSet(&.{ "default", "capitalize", "first", "items", "join", "last", "length", "list", "lower", "map", "max", "min", "reject", "rejectattr", "replace", "reverse", "safe", "select", "selectattr", "sort", "string", "strip", "sum", "title", "truncate", "unique", "upper", "wordcount" });
 
     /// Writes `v` as llama.cpp's `value_t::as_string()` does.
     ///
@@ -274,7 +288,7 @@ pub const LlamaRepr = struct {
     /// - Returns: True when the builtin exists, or for a type llama.cpp has
     ///   no table for.
     pub fn hasBuiltin(v: value_mod.Value, name: []const u8) bool {
-        const table: []const []const u8 = switch (v) {
+        const table: *const std.StaticStringMap(void) = switch (v) {
             .string, .markup => &string_builtins,
             .integer, .float => &number_builtins,
             .boolean => &bool_builtins,
@@ -285,8 +299,7 @@ pub const LlamaRepr = struct {
             .undefined => &undefined_builtins,
             else => return true,
         };
-        for (table) |t| if (std.mem.eql(u8, t, name)) return true;
-        return false;
+        return table.has(name);
     }
 
     /// What one of llama.cpp's builtins accepts besides its input, as its
@@ -308,6 +321,8 @@ pub const LlamaRepr = struct {
             .string, .markup, .undefined => {
                 for (case_names) |n| if (std.mem.eql(u8, n, name)) return no_args_rule;
                 if (std.mem.eql(u8, name, "strip")) return strip_rule;
+                // v1.1.1: lstrip and rstrip check theirs as strip does (value.cpp:742 @1579b0254)
+                if (v != .undefined and (std.mem.eql(u8, name, "lstrip") or std.mem.eql(u8, name, "rstrip"))) return strip_rule;
                 if (v == .undefined and std.mem.eql(u8, name, "join")) return join_rule;
             },
             .list => if (std.mem.eql(u8, name, "join")) return join_rule,
@@ -720,7 +735,11 @@ pub const LlamaRepr = struct {
 
     /// `common_parse_utf8_codepoint`: the code point at `pos` and its length,
     /// or null for a malformed or cut sequence.
-    fn parseUtf8(s: []const u8, pos: usize) ?struct { cp: u21, len: usize } {
+    ///
+    /// - `s`: The bytes.
+    /// - `pos`: Where the code point starts; below `s.len`.
+    /// - Returns: The code point and its length in bytes, or null.
+    pub fn parseUtf8(s: []const u8, pos: usize) ?struct { cp: u21, len: usize } {
         const c0 = s[pos];
         if (c0 & 0x80 == 0) return .{ .cp = c0, .len = 1 };
         if (c0 & 0x40 == 0) return null;

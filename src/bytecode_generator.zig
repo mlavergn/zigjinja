@@ -40,6 +40,10 @@ pub const BytecodeGenerator = struct {
     /// Set when the template uses an expression the VM cannot run; the
     /// compiler then renders it on the AST path instead.
     unsupported: bool = false,
+    /// Names called with keyword arguments, borrowed from the AST; `generate`
+    /// checks them against the template's macros once every macro is known,
+    /// and frees the list.
+    keyword_calls: std.ArrayList([]const u8) = .empty,
 
     const Self = @This();
 
@@ -71,8 +75,21 @@ pub const BytecodeGenerator = struct {
     /// - Returns: The program, owned by the caller (release with `Bytecode.deinit`);
     ///   fails only on allocation.
     pub fn generate(self: *Self, template: *nodes.Template) !Bytecode {
+        defer {
+            self.keyword_calls.deinit(self.allocator);
+            self.keyword_calls = .empty;
+        }
+
         // Generate bytecode for template body
         try self.generateStatements(template.body.items);
+
+        // `CALL_MACRO` is the VM's only call that carries keyword arguments,
+        // and it answers a name that is no macro with "": a global or filter
+        // called with keywords (`namespace(a=1)`, `lipsum(n=1)`) runs on the
+        // AST path, which passes them.
+        for (self.keyword_calls.items) |name| {
+            if (!self.definesMacro(name)) self.unsupported = true;
+        }
 
         // Add END instruction
         try self.bytecode.addInstruction(.END, 0);
@@ -393,7 +410,9 @@ pub const BytecodeGenerator = struct {
             kwargs_count += 1;
         }
 
-        // Generate CALL_MACRO instruction
+        // Generate CALL_MACRO instruction; `generate` checks the name is a
+        // macro when keywords ride on it
+        if (kwargs_count > 0) try self.keyword_calls.append(self.allocator, macro_name);
         const name_idx = try self.bytecode.addName(macro_name);
         const arg_count: u32 = @intCast(call.args.items.len);
         // Encode: bits [0-7] = arg_count, bits [8-15] = kwargs_count, bits [16-31] = name_idx
@@ -406,19 +425,28 @@ pub const BytecodeGenerator = struct {
 
     /// Generate bytecode for call block (macro call with body)
     fn generateCallBlock(self: *Self, call_block: *nodes.CallBlock) !void {
-        // Extract macro name from call expression
+        // `CALL_MACRO_WITH_CALLER` names its macro and carries positional
+        // arguments only: any other callee, or keyword arguments, renders on
+        // the AST path rather than dropping the call or its keywords.
         const macro_name = switch (call_block.call_expr) {
             .name => |n| n.name,
             .call_expr => |call| blk: {
+                if (call.kwargs.count() > 0) {
+                    self.unsupported = true;
+                    return;
+                }
                 break :blk switch (call.func) {
                     .name => |n| n.name,
                     else => {
-                        // Complex expression - skip for now
+                        self.unsupported = true;
                         return;
                     },
                 };
             },
-            else => return,
+            else => {
+                self.unsupported = true;
+                return;
+            },
         };
 
         // Generate caller body as a nested bytecode section
@@ -695,7 +723,8 @@ pub const BytecodeGenerator = struct {
 
     fn generateFilter(self: *Self, filter: *nodes.FilterExpr) std.mem.Allocator.Error!void {
         try self.generateExpression(filter.node);
-        if (filter.args.items.len == 0) {
+        // a fast opcode takes no arguments, keyword ones included
+        if (filter.args.items.len == 0 and filter.kwargs.count() == 0) {
             if (fast_filter_opcodes.get(filter.name)) |opcode| {
                 return self.bytecode.addInstruction(opcode, 0);
             }
@@ -768,8 +797,20 @@ pub const BytecodeGenerator = struct {
         if (call.kwargs.count() == 0) {
             return self.bytecode.addInstruction(.CALL_GLOBAL, (argument_count << 16) | (name_index & 0xFFFF));
         }
+        try self.keyword_calls.append(self.allocator, name);
         const keyword_count = try self.generateKeywordArguments(&call.kwargs);
         try self.bytecode.addInstruction(.CALL_MACRO, (name_index << 16) | (keyword_count << 8) | (argument_count & 0xFF));
+    }
+
+    /// Reports whether the template defines a macro named `name`.
+    ///
+    /// - `name`: The name called.
+    /// - Returns: True when a `{% macro %}` of that name was generated.
+    fn definesMacro(self: *const Self, name: []const u8) bool {
+        for (self.bytecode.macros.items) |macro| {
+            if (std.mem.eql(u8, macro.name, name)) return true;
+        }
+        return false;
     }
 
     fn generateAttributeCall(self: *Self, call: *nodes.CallExpr) std.mem.Allocator.Error!void {

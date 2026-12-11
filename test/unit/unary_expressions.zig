@@ -85,7 +85,7 @@ test "logical NOT true" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try std.testing.expectEqualStrings("false", result);
+    try std.testing.expectEqualStrings("False", result);
 }
 
 test "logical NOT false" {
@@ -105,7 +105,7 @@ test "logical NOT false" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try std.testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("True", result);
 }
 
 test "logical NOT zero" {
@@ -125,7 +125,7 @@ test "logical NOT zero" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try std.testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("True", result);
 }
 
 test "logical NOT non-zero" {
@@ -145,7 +145,7 @@ test "logical NOT non-zero" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try std.testing.expectEqualStrings("false", result);
+    try std.testing.expectEqualStrings("False", result);
 }
 
 test "unary negation in expression" {
@@ -185,5 +185,5 @@ test "unary NOT in expression" {
     const result = try rt.renderString(source, vars, "test");
     defer allocator.free(result);
 
-    try std.testing.expectEqualStrings("true", result);
+    try std.testing.expectEqualStrings("True", result);
 }
